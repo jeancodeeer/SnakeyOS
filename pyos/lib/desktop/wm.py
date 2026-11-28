@@ -12,6 +12,7 @@ from desktop import theme as T, ui, icons
 wm = None
 START = []          # [(app name, arg...)] opened when the desktop starts
 SCRIPT = []         # [(ms after start, fn)]: scripted actions (demos, tests)
+HEADLESS_IDLE = 10000   # ms: with no screen, the desktop ends after this long with nothing to do
 
 
 class App:
@@ -1099,6 +1100,10 @@ class WindowManager:
         last_gc = t0
         self.cpu_load = 0.0                             # share of the time spent working (0..1), for the monitor
         drew_at = t0
+        # without a screen nobody can close the desktop: it ends by itself
+        # once nothing has been scripted for HEADLESS_IDLE ms
+        headless = pygame.display.get_driver() == "dummy"
+        busy_at = t0
         while self.running:
             frame_start = time.ticks_ms()
             for ev in pygame.event.get():
@@ -1125,6 +1130,10 @@ class WindowManager:
                 except Exception as e:
                     self.error(e)
                 self.dirty = True
+                busy_at = now
+            if headless and not script and time.ticks_diff(now, busy_at) > HEADLESS_IDLE:
+                self.running = False
+                break
             for win in list(self.windows):
                 try:
                     if win.app and win.app.tick(now):
