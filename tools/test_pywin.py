@@ -36,6 +36,34 @@ gl = (tuple(surf.get_at((32, 32))[:3]), tuple(surf.get_at((2, 2))[:3]))
 """
 
 
+# Winsock and DirectX called the way a program calls them, all in Python
+DXNET_SCRIPT = r"""
+import struct, pywin
+from pywin import mem, process
+from pywin.dlls import module
+for n in ('ws2_32','ddraw','urlmon','winhttp','wininet','d3d9','dinput8','dsound','xinput1_4'): module(n)
+p = process.Process('/share/pywin/ejemplos/hola.exe', cwd='/disk')
+from pywin.dlls import ws2_32 as W, directx as D
+b = p.heap.alloc(512)
+r = [W.WSAStartup(p, 0x202, b), hex(W.htons(p, 0x1234)), hex(W.inet_addr(p, (mem.put_cstr(b+400, '10.0.2.2'), b+400)[1]))]
+s = W.socket(p, 2, 1, 6); r.append(s not in (0, 0xFFFFFFFFFFFFFFFF)); r.append(W.closesocket(p, s))
+d3d = D.Direct3D9(p); par = p.heap.alloc(64); mem.zero(par, 64); mem.put32(par, 64); mem.put32(par+4, 48); out = p.heap.alloc(8)
+r.append(d3d.CreateDevice(0, 0, 1, 0, 0, par, out)); dev = p.state['com'][mem.u64(out)][0]
+dev.Clear(0, 0, 0, 1, 0xFF0000, 0, 0); dev.SetFVF(0, 0x44)
+v = p.heap.alloc(60)
+for i, (x, y) in enumerate(((0, 0), (63, 0), (0, 47))): mem.write(v + 20*i, struct.pack('<ffffI', x, y, 0, 1, 0xFF00FF00))
+dev.DrawPrimitiveUP(0, 4, 1, v, 20); r.append(tuple(dev.back.get_at((5, 5))[:3])); r.append(tuple(dev.back.get_at((60, 45))[:3]))
+dd = D.DirectDraw(p); desc = p.heap.alloc(136); mem.zero(desc, 136); mem.put32(desc, 136); mem.put32(desc+4, 7); mem.put32(desc+8, 4); mem.put32(desc+12, 4); mem.put32(desc+112, 0x40)
+r.append(dd.CreateSurface(0, desc, out, 0)); sf = p.state['com'][mem.u64(out)][0]
+r.append(sf.Lock(0, 0, desc, 0, 0)); mem.put32(mem.u64(desc+40), 0x123456); sf.Unlock(0, 0); r.append(tuple(sf.picture().get_at((0, 0))[:3]))
+di = D.DirectInput8(p); g = p.heap.alloc(16); from pywin.com import guid_bytes; mem.write(g, guid_bytes(D.GUID_SYSKEYBOARD))
+r.append(di.CreateDevice(0, g, out, 0)); kb = p.state['com'][mem.u64(out)][0]; st = p.heap.alloc(256); r.append(kb.GetDeviceState(0, 256, st))
+r.append(D.XInputGetState(p, 0, st)); ds = D.DirectSound(p); bd = p.heap.alloc(48); mem.zero(bd, 48); mem.put32(bd, 40); mem.put32(bd+8, 4000)
+r.append(ds.CreateSoundBuffer(0, bd, out, 0))
+print('DXNET', r)
+"""
+
+
 DESKTOP_SCRIPT = r"""
 from desktop import wm
 from pywin import host
@@ -126,6 +154,11 @@ def main():
                     "[(p.rsplit('/', 1)[-1], c(p)['missing']) for p in f() if '/ejemplos/' in p]", 120)
         check("PyWin has every function the example programs use",
               out.count(", [])") >= 11 and "', ['" not in out, out)
+        m.cmd("f = open('/disk/dxnet.py', 'w'); f.write(%r); f.close()" % DXNET_SCRIPT, 30)
+        out = m.cmd("exec(open('/disk/dxnet.py').read(), {})", 120)
+        check("Winsock, Direct3D 9, DirectDraw, DirectInput, XInput, DirectSound",
+              "DXNET [0, '0x3412', '0x202000a', True, 0, 0, (0, 255, 0), (255, 0, 0), 0, 0, (18, 52, 86), 0, 0, 1167, 0]"
+              in out, out)
         piece = ""
         for line in GL_SCRIPT.strip().splitlines(True):
             if len(piece) + len(line) > 400 and not line.startswith(" "):

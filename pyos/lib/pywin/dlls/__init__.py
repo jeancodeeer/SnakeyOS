@@ -35,13 +35,17 @@ class Dll:
 
 # DLL names that are served by another one
 SAME_AS = {"kernelbase": "kernel32", "ucrtbase": "msvcrt", "msvcr100": "msvcrt", "msvcr110": "msvcrt",
-           "msvcr120": "msvcrt", "vcruntime140": "msvcrt", "msvcp_win": "msvcrt", "crtdll": "msvcrt"}
+           "msvcr120": "msvcrt", "vcruntime140": "msvcrt", "msvcp_win": "msvcrt", "crtdll": "msvcrt",
+           "wsock32": "ws2_32", "xinput1_4": "xinput1_3", "xinput9_1_0": "xinput1_3", "xinput1_2": "xinput1_3",
+           "xinput1_1": "xinput1_3"}
 MODULES = ("kernel32", "msvcrt", "user32", "gdi32", "opengl32", "glu32", "advapi32", "shell32", "comdlg32",
            "shlwapi", "comctl32", "uxtheme", "dwmapi", "ole32", "oleaut32", "crypt32", "wintrust", "bcrypt",
-           "version", "dbghelp", "imm32", "sensapi", "wininet", "msimg32")
+           "version", "dbghelp", "imm32", "sensapi", "wininet", "msimg32", "ws2_32", "winhttp", "urlmon", "ddraw", "d3d9", "dinput8", "dsound",
+           "xinput1_3")
 # small DLLs that live in the file of a bigger one, as dll_<name>
 IN_FILE = {"dwmapi": "uxtheme", "oleaut32": "ole32", "wintrust": "crypt32", "bcrypt": "crypt32",
-           "dbghelp": "misc", "imm32": "misc", "sensapi": "misc", "wininet": "misc", "version": "misc",
+           "dbghelp": "misc", "imm32": "misc", "sensapi": "misc", "wininet": "inet", "winhttp": "inet",
+           "ddraw": "directx", "d3d9": "directx", "dinput8": "directx", "dsound": "directx", "xinput1_3": "directx", "version": "misc",
            "msimg32": "gdi32"}
 _loaded = {}
 

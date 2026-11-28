@@ -6,6 +6,7 @@ keyboard into the JeanCode window and checks the streamed answer.
 
     python tools/test_jeancode.py          (screenshots: build/jeancode*.png)
 """
+
 import http.server
 import json
 import queue
@@ -30,8 +31,11 @@ class FakeAPI(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         ok = self.headers.get("Authorization") == "Bearer test-key"
-        data = json.dumps({"data": [{"id": "jean-marvel"}, {"id": "jean-grey"}]} if ok
-                          else {"error": {"message": "Invalid API key"}}).encode()
+        data = json.dumps(
+            {"data": [{"id": "jean-marvel"}, {"id": "jean-grey"}]}
+            if ok
+            else {"error": {"message": "Invalid API key"}}
+        ).encode()
         self.send_response(200 if ok else 401)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -43,15 +47,39 @@ class FakeAPI(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         for piece in ANSWER:
-            self.wfile.write(("data: %s\n\n" % json.dumps({"choices": [{"delta": {"content": piece}}]})).encode())
+            self.wfile.write(
+                (
+                    "data: %s\n\n"
+                    % json.dumps({"choices": [{"delta": {"content": piece}}]})
+                ).encode()
+            )
             self.wfile.flush()
         self.wfile.write(b"data: [DONE]\n\n")
 
 
 class Machine(T.Machine):
     def __init__(self, disk, port):
-        cmd = run.qemu_command(["-display", "none", "-serial", "mon:stdio"] + run.bridge_serial(port), disk=disk)
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        serial_port, monitor_port = T.free_port(), T.free_port()
+        cmd = run.qemu_command(
+            [
+                "-display",
+                "none",
+                "-serial",
+                "tcp:127.0.0.1:%d,server=on,wait=off" % serial_port,
+                "-monitor",
+                "tcp:127.0.0.1:%d,server=on,wait=off" % monitor_port,
+            ]
+            + run.bridge_serial(port),
+            disk=disk,
+        )
+        self.proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.serial = T._connect(serial_port)
+        self.mon = T._connect(monitor_port)
         self.q = queue.Queue()
         self.log = bytearray()
         threading.Thread(target=self._pump, daemon=True).start()
@@ -69,8 +97,12 @@ def shot(m, name):
 def main():
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    ep = {"provider": "custom", "url": "http://127.0.0.1:%d/v1" % srv.server_address[1],
-          "key": "test-key", "model": "jean-marvel"}
+    ep = {
+        "provider": "custom",
+        "url": "http://127.0.0.1:%d/v1" % srv.server_address[1],
+        "key": "test-key",
+        "model": "jean-marvel",
+    }
     mkfs.pack(ROOT / "pyfs", ROOT / "build" / "pyfs.img")
     disk = run.make_disk(ROOT / "build" / "jeancode-disk.img", fresh=True)
     port = run.free_port()
@@ -79,28 +111,50 @@ def main():
     check = T.check
     try:
         m.until(T.PROMPT, 60)
-        out = m.cmd("from jeancode import net, chat; t = net.transport(); t.ready()", 30)
+        out = m.cmd(
+            "from jeancode import net, chat; t = net.transport(); t.ready()", 30
+        )
         check("the bridge answers on COM2", "(True, '')" in out, out)
         m.cmd("ep = %r" % ep)
-        out = m.cmd("st, txt = net.fetch(*chat.models_request(ep)); st, chat.parse_models(txt)", 60)
-        check("model list through the bridge", "(200, ['jean-grey', 'jean-marvel'])" in out, out)
+        out = m.cmd(
+            "st, txt = net.fetch(*chat.models_request(ep)); st, chat.parse_models(txt)",
+            60,
+        )
+        check(
+            "model list through the bridge",
+            "(200, ['jean-grey', 'jean-marvel'])" in out,
+            out,
+        )
         out = m.cmd("net.fetch(*chat.models_request(dict(ep, key='x')))[0]", 60)
         check("HTTP errors come back as they are", "401" in out, out)
-        m.cmd("from jeancode.store import Store; s = Store(); st = s.settings(); "
-              "st['endpoint'].update(ep); s.save_settings(st)")
+        m.cmd(
+            "from jeancode.store import Store; s = Store(); st = s.settings(); "
+            "st['endpoint'].update(ep); s.save_settings(st)"
+        )
         m.send(b"jeancode\r")
         time.sleep(8)
         m.press("h", "o", "l", "a", "ret")
         time.sleep(6)
-        check("the JeanCode window on screen (build/jeancode.png)", shot(m, "jeancode.png"))
+        check(
+            "the JeanCode window on screen (build/jeancode.png)",
+            shot(m, "jeancode.png"),
+        )
         m.press("f4")
         time.sleep(3)
-        check("history screen (build/jeancode-history.png)", shot(m, "jeancode-history.png"))
+        check(
+            "history screen (build/jeancode-history.png)",
+            shot(m, "jeancode-history.png"),
+        )
         m.press("esc", "ctrl-q")
         m.until(T.PROMPT, 30)
-        out = m.cmd("[(c['messages'][0]['content'], c['messages'][1]['content']) for c in Store().chats()]")
-        check("typed on the keyboard, answer streamed and saved on /disk",
-              r"('hola', 'Hola, \xf1and\xfa desde el puente')" in out, out)
+        out = m.cmd(
+            "[(c['messages'][0]['content'], c['messages'][1]['content']) for c in Store().chats()]"
+        )
+        check(
+            "typed on the keyboard, answer streamed and saved on /disk",
+            r"('hola', 'Hola, \xf1and\xfa desde el puente')" in out,
+            out,
+        )
         out = m.cmd("from kernel import video; video.current is None")
         check("Ctrl+Q goes back to the text console", "True" in out, out)
     except TimeoutError as e:

@@ -35,13 +35,7 @@ class ComClass:
         vt = p.heap.alloc(8 * len(methods))
         cls = type(self)
         for j, (name, nargs) in enumerate(methods):
-            def handler(proc, this, *args, name=name):
-                found = proc.state.get("com", {}).get(this)
-                if found is None:
-                    return E_POINTER
-                obj, iface = found
-                return getattr(obj, name)(iface, *args)
-            mem.put64(vt + 8 * j, p._thunk(handler, nargs, "%s::%s" % (cls.__name__, name))[1])
+            mem.put64(vt + 8 * j, p._thunk(_handler(name), nargs, "%s::%s" % (cls.__name__, name))[1])
         return vt
 
     # ---- IUnknown, the same for every interface ----
@@ -77,6 +71,20 @@ class ComClass:
 
 
 UNKNOWN = [("QueryInterface", 3), ("AddRef", 1), ("Release", 1)]
+
+
+def _handler(name):
+    """The Python side of one vtable slot: finds the object by `this` and calls its method."""
+    def handler(proc, this, *args):
+        found = proc.state.get("com", {}).get(this)
+        if found is None:
+            return E_POINTER
+        obj, iface = found
+        m = getattr(obj, name, None)
+        if m is None:                             # a method this class does not do (yet)
+            return E_NOTIMPL
+        return m(iface, *args)
+    return handler
 
 
 def guid_bytes(text):
