@@ -181,7 +181,7 @@ def get_num_displays():
 
 
 def get_driver():
-    return "bga"
+    return "dummy" if _fb is not None and _fb.addr == 0 else "bga"
 
 
 def get_wm_info():

@@ -32,6 +32,11 @@ def _reg(i, value=None):
     outw(DATA, value)
 
 
+def headless():
+    """True while the screen is only RAM (no display adapter)."""
+    return current is not None and current.addr == 0
+
+
 def available():
     from kernel.arch import ARM, info
     if ARM:
@@ -188,7 +193,17 @@ def set_mode(width=640, height=480):
         current.buf = uctypes.bytearray_at(current.addr, current.pitch * current.height)
         return current
     if not available():
-        raise OSError("no Bochs/QEMU/VirtualBox display adapter (BGA)")
+        from kernel import cmdline
+        if not cmdline.has("console"):
+            raise OSError("no Bochs/QEMU/VirtualBox display adapter (BGA)")
+        # no adapter, booted for the serial console (tests, servers): draw into
+        # RAM, so pygame programs and the desktop still run without a screen
+        if current is None and console.current:
+            console.current.detach()
+        current = Framebuffer(0, width, height)
+        current.buf = bytearray(width * height * 4)
+        log.info("video: no adapter, %dx%d in RAM (headless)" % (width, height))
+        return current
     if not supported(width, height):
         # refused before touching the adapter: the screen stays as it was
         raise ValueError("the adapter cannot do %dx%d (%d KB of video memory)" %
@@ -227,7 +242,7 @@ def text_mode():
     if current is None:
         return
     from kernel.arch import ARM
-    if ARM:
+    if ARM or current.addr == 0:         # ARM64, or headless (nothing to switch back)
         current = None
         if console.current:
             console.current.attach()
