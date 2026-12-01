@@ -60,26 +60,26 @@ def _family(name):
 
 
 @micropython.viper
-def _put(dst: ptr8, dw: int, dh: int, dx: int, dy: int, src: ptr8, sw: int, sx: int, sy: int,
+def _put(dst: ptr32, dw: int, dh: int, dx: int, dy: int, src: ptr8, sw: int, sx: int, sy: int,
          w: int, h: int, b: int, g: int, r: int):
     """Copy a w x h coverage rectangle from the atlas into BGRA pixels."""
+    rgb = (r << 16) | (g << 8) | b
     for row in range(h):
         y = dy + row
         if y < 0 or y >= dh:
             continue
         s = (sy + row) * sw + sx
+        d_row = y * dw
         for col in range(w):
             x = dx + col
             if x < 0 or x >= dw:
                 continue
             a = int(src[s + col])
             if a:
-                o = (y * dw + x) * 4
-                if a > int(dst[o + 3]):
-                    dst[o] = b
-                    dst[o + 1] = g
-                    dst[o + 2] = r
-                    dst[o + 3] = a
+                o = d_row + x
+                cur = int(dst[o])
+                if a > (cur >> 24):
+                    dst[o] = (a << 24) | rgb
 _put = _arch.fast(_put, 'font_put')
 
 

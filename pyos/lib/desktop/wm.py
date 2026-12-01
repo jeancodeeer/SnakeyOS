@@ -1,18 +1,24 @@
-# The window manager: windows, the top bar, the dock and the launcher.
+# The window manager: macOS Liquid Glass windows, top bar, dock, widgets and launcher.
 #
 # Each window belongs to an app object (see App below and desktop/apps).
-# The window gives the app a Surface for its client area; the app draws into
-# it when asked and gets the events meant for it, with positions relative to
-# that area. Everything is redrawn into one screen Surface, then flipped.
+# Everything is redrawn into one screen Surface, then flipped.
 import time
 import pygame
 from pygame.constants import SRCALPHA
-from desktop import theme as T, ui, icons
+from desktop import theme as T, ui, icons, glass
 
 wm = None
 START = []          # [(app name, arg...)] opened when the desktop starts
 SCRIPT = []         # [(ms after start, fn)]: scripted actions (demos, tests)
 HEADLESS_IDLE = 10000   # ms: with no screen, the desktop ends after this long with nothing to do
+
+
+def _sfx(name, priority=False):
+    try:
+        from desktop import sounds
+        sounds.play(name, priority=priority)
+    except Exception:
+        pass
 
 
 class App:
@@ -52,13 +58,13 @@ class Window:
         h = min(h, sh - T.TOP_H - T.DOCK_H - T.TITLE_H - 20)
         n = len(wm.windows)
         self.x = max(0, min((sw - w) // 2 - 120 + 30 * (n % 8), sw - w - 2))
-        self.y = max(T.TOP_H + 6, min(T.TOP_H + 30 + 26 * (n % 8), sh - T.DOCK_H - T.TITLE_H - h - 6))
+        self.y = max(T.TOP_H + 8, min(T.TOP_H + 28 + 26 * (n % 8), sh - T.DOCK_H - T.TITLE_H - h - 8))
         self.w, self.h = w, h                         # client size
         self.surf = pygame.Surface((w, h))
         self.name = name
         self.minimized = False
-        self.maximized = False                        # filling the whole work area
-        self.saved = None                             # (x, y, w, h) to go back to after a snap or maximize
+        self.maximized = False
+        self.saved = None
         self.dirty = True
         self.shadow = None
         self.app = app_class(self, *args)
@@ -71,12 +77,10 @@ class Window:
         return self.x, self.y + T.TITLE_H
 
     def buttons(self):
-        """(close, minimize, maximize) on the right of the title bar, as in Windows:
-        on screen they read  —  ☐  ✕  from left to right."""
-        r = self.x + self.w
-        close = pygame.Rect(r - BTN_W, self.y, BTN_W, T.TITLE_H)
-        maxi = close.move(-BTN_W, 0)
-        mini = maxi.move(-BTN_W, 0)
+        """(close, minimize, maximize) macOS traffic lights on the left of the title bar."""
+        close = pygame.Rect(self.x + 8, self.y, 20, T.TITLE_H)
+        mini = pygame.Rect(self.x + 28, self.y, 20, T.TITLE_H)
+        maxi = pygame.Rect(self.x + 48, self.y, 20, T.TITLE_H)
         return [close, mini, maxi]
 
     def resize(self, w, h):
@@ -90,15 +94,18 @@ class Window:
         self.dirty = True
 
     def toggle_maximize(self):
+        old_fr = self.frame_rect()
         if self.maximized:
             self.restore()
+            _sfx("maximize")
         else:
             self.snap(work_area())
             self.maximized = True
+            _sfx("maximize")
+        if wm:
+            wm._add_anim("snap", self, old_fr, self.frame_rect(), 145)
 
     def snap(self, frame):
-        """Fill `frame` (a Rect on the screen, title bar included): a half, a
-        quarter, the whole screen. The old place is kept for restore()."""
         if self.saved is None:
             self.saved = (self.x, self.y, self.w, self.h)
         self.maximized = False
@@ -121,10 +128,8 @@ class Window:
             wm.dirty = True
 
 
-BTN_W = 46                       # the width of each title bar button
+BTN_W = 20
 
-# Snap layouts (the hub over the maximize button): each zone is (x, y, w, h)
-# in fractions of the work area.
 LAYOUTS = [
     [(0, 0, .5, 1), (.5, 0, .5, 1)],
     [(0, 0, 2 / 3, 1), (2 / 3, 0, 1 / 3, 1)],
@@ -134,7 +139,6 @@ LAYOUTS = [
 
 
 def work_area():
-    """The screen without the top bar and the dock."""
     sw, sh = T.SCREEN
     return pygame.Rect(0, T.TOP_H, sw, sh - T.TOP_H - T.DOCK_H)
 
@@ -146,93 +150,115 @@ def zone_rect(zone):
 
 
 def _shadow(w, h):
-    """A soft dark halo around a w x h window (built once per size)."""
-    pad = 14
-    s = pygame.Surface((w + 2 * pad, h + 2 * pad), SRCALPHA)
-    s.fill((0, 0, 0, 0))
-    for i in range(pad, 0, -2):
-        a = int(70 * (1 - i / pad) ** 2) + 4
-        pygame.draw.rect(s, (0, 0, 0, a), (pad - i, pad - i + 4, w + 2 * i, h + 2 * i), 0, T.RADIUS + i)
-    return s
+    return glass.shadow(w, h, T.RADIUS, 14)
+
+
+def _lerp_rect(a, b, t):
+    return pygame.Rect(
+        int(a.x + (b.x - a.x) * t),
+        int(a.y + (b.y - a.y) * t),
+        max(36, int(a.w + (b.w - a.w) * t)),
+        max(T.TITLE_H + 16, int(a.h + (b.h - a.h) * t)),
+    )
 
 
 class WindowManager:
     def __init__(self):
         global wm
-        try:                                   # theme, resolution, mouse, time zone... before drawing
+        try:
             from pyos import settings
             settings.apply_all()
         except Exception as e:
             print("settings:", repr(e))
         wm = self
         self.screen = T.open_screen()
-        pygame.display.set_caption("PyKernel")
+        pygame.display.set_caption("SnakeyOS")
         try:
             pygame.key.set_repeat(350, 40)
         except Exception:
             pass
-        self.windows = []                  # bottom to top
-        self.drag = None                   # (window, dx, dy, mode)
-        self.launcher = None               # the open launcher, or None
+        self.windows = []
+        self.drag = None
+        self.launcher = None
         self.dirty = True
         self.running = True
         self.after = None
         self.clock = pygame.time.Clock()
-        self.notice = ("", 0)
-        self.caption = ("", 0)             # a subtitle (guided tour, videos)
+        self.notice = ("", 0, 0)         # (text, until_ms, start_ms)
+        self.caption = ("", 0)
         self.mouse = (0, 0)
         self.last_title_click = (0, None)
-        self.update_checked = False        # the daily look for SnakeyOS updates (GitHub) was done
-        self.hub = None                    # the snap layouts panel: (window, panel rect, [(zone rect, frame)])
-        self.hover_key = None              # the title bar button under the mouse, and since when
+        self.update_checked = False
+        self.hub = None
+        self.hover_key = None
         self.hover_since = 0
-        self.snap_preview = None           # where a window dragged to an edge would go (Rect or "max")
+        self.snap_preview = None
         self.desktop_focus = False
         self.shadow, self.shadow_key = None, None
+        self.anims = []
+        self.dock_scales = {}
+        self._dock_anim = False
+        self._snap_glass_key = None
+        self._snap_glass = None
+        self._headless = pygame.display.get_driver() == "dummy"
         from pyos import config
         self.wall_index = config.get("wallpaper", 0)
         cached = globals().get("_cached_wallpaper")
         self.wallpaper = cached if cached is not None and self.wall_index == 0 and \
             cached.get_size() == tuple(T.SCREEN) else wallpaper(self.wall_index)
-        self.dialog = None                 # a modal Dialog on top of everything
-        self.last_input = time.ticks_ms()  # for turning the screen off when nobody uses it
+        self.dialog = None
+        self.last_input = time.ticks_ms()
         self.screen_off = False
-        self.menu = None                   # an open right-click Menu
-        self.calls = []                    # later(fn): run by the desktop's own loop
+        self.menu = None
+        self.calls = []
+        self.cpu_load = 0.0
         from desktop.deskicons import DesktopIcons
         self.icons = DesktopIcons(self)
+
+    def _anims_on(self):
+        return (not self._headless) and (_setting("animaciones") is not False) and (self.screen is not None)
+
+    def _add_anim(self, kind, win, r_from, r_to, dur=150, snap=None):
+        if not self._anims_on():
+            return
+        self.anims = [a for a in self.anims if a["win"] is not win]
+        self.anims.append({
+            "kind": kind, "win": win, "from": pygame.Rect(r_from), "to": pygame.Rect(r_to),
+            "t0": time.ticks_ms(), "dur": dur, "snap": snap,
+        })
+        self.dirty = True
+
+    def _dock_target_rect(self, name):
+        panel, items = self.dock_rects()
+        for n, r in items:
+            if n == name:
+                return r
+        return pygame.Rect(panel.centerx - 24, panel.centery - 24, 48, 48)
 
     # ---- windows ----
     def open(self, app_class, *args, name=None):
         win = Window(app_class, args, name or "about")
         self.launcher = None
-        self.zoom_in(win)
         self.windows.append(win)
+        try:
+            win.app.draw(win.surf)
+            win.dirty = False
+        except Exception:
+            pass
+        fr = win.frame_rect()
+        start = pygame.Rect(0, 0, int(fr.w * 0.86), int(fr.h * 0.86))
+        start.center = fr.center
+        self._add_anim("open", win, start, fr, 150)
+        _sfx("open")
         self.dirty = True
         return win
 
     def zoom_in(self, win, frames=6):
-        """The window grows out of the middle of where it will be (a short, Mac-like opening)."""
-        if _setting("animaciones") is False or getattr(self, "screen", None) is None:
-            return
-        try:
-            self.draw()                               # the desktop as it is, without the new window
-            behind = self.screen.copy()
-            fr = win.frame_rect()
-            for k in range(1, frames + 1):
-                t = k / frames
-                t = 1 - (1 - t) * (1 - t)             # ease out
-                w, h = int(fr.w * (0.82 + 0.18 * t)), int(fr.h * (0.82 + 0.18 * t))
-                r = pygame.Rect(0, 0, w, h)
-                r.center = fr.center
-                self.screen.blit(behind, (0, 0))
-                pygame.draw.rect(self.screen, T.WIN_BORDER, r.inflate(2, 2), 0, T.RADIUS + 1)
-                pygame.draw.rect(self.screen, T.WIN_BG, r, 0, T.RADIUS)
-                pygame.draw.rect(self.screen, T.TITLE_BG, (r.x, r.y, r.w, T.TITLE_H), 0, T.RADIUS)
-                pygame.display.update(r.inflate(30, 30))
-                time.sleep_ms(12)
-        except Exception:
-            pass
+        """Compatibility hook: animations are now non-blocking in self.anims."""
+        fr = win.frame_rect()
+        start = pygame.Rect(0, 0, int(fr.w * 0.86), int(fr.h * 0.86))
+        start.center = fr.center
+        self._add_anim("open", win, start, fr, 150)
 
     def close(self, win):
         try:
@@ -242,18 +268,50 @@ class WindowManager:
             ok = True
         if ok is False:
             return
+        snap = None
+        if self._anims_on() and not win.minimized and win.surf is not None:
+            try:
+                snap = pygame.transform.scale(win.surf, (max(16, win.w // 2), max(12, win.h // 2)))
+            except Exception:
+                snap = None
+            fr = win.frame_rect()
+            to = pygame.Rect(0, 0, int(fr.w * 0.84), int(fr.h * 0.84))
+            to.center = fr.center
+            self._add_anim("close", win, fr, to, 125, snap=snap)
         if win in self.windows:
             self.windows.remove(win)
         win.app = win.surf = win.shadow = None
+        _sfx("close")
         import gc
-        gc.collect()                       # a window is a big pixel buffer: give it back now
+        gc.collect()
+        self.dirty = True
+
+    def minimize(self, win):
+        if win.minimized:
+            return
+        snap = None
+        if self._anims_on() and win.surf is not None:
+            try:
+                snap = pygame.transform.scale(win.surf, (max(16, win.w // 2), max(12, win.h // 2)))
+            except Exception:
+                snap = None
+            self._add_anim("minimize", win, win.frame_rect(), self._dock_target_rect(win.name), 165, snap=snap)
+        win.minimized = True
+        _sfx("minimize")
         self.dirty = True
 
     def focus(self, win):
+        was_min = win.minimized
+        was_top = (win is self.top())
         if win in self.windows:
             self.windows.remove(win)
             self.windows.append(win)
         win.minimized = False
+        if was_min:
+            self._add_anim("restore", win, self._dock_target_rect(win.name), win.frame_rect(), 165)
+            _sfx("maximize")
+        elif not was_top:
+            _sfx("focus")
         self.dirty = True
 
     def top(self):
@@ -283,11 +341,9 @@ class WindowManager:
             self.error(e)
 
     def run_fullscreen(self, path):
-        """Give the whole screen to a plain pygame program until it quits."""
-        import sys
         display = pygame.display
         saved = (display.quit, pygame.quit, display.set_mode)
-        display.quit = pygame.quit = lambda: None          # it must not switch back to text mode
+        display.quit = pygame.quit = lambda: None
         self.fullscreen = path
         try:
             ns = {"__name__": "__main__", "__file__": path}
@@ -300,7 +356,7 @@ class WindowManager:
         finally:
             self.fullscreen = None
             display.quit, pygame.quit, display.set_mode = saved
-            try:                                        # an OpenGL program leaves big buffers behind
+            try:
                 from OpenGL import context
                 context.current = None
             except ImportError:
@@ -308,14 +364,12 @@ class WindowManager:
             import gc
             gc.collect()
             self.screen = T.open_screen()
-            pygame.event.get()                              # drop what the program left behind
+            pygame.event.get()
             for w in self.windows:
                 w.dirty = True
             self.dirty = True
 
     def later(self, fn):
-        """Run fn in the desktop's loop. Safe to call from another thread
-        (PyWin programs run in their own thread)."""
         self.calls.append(fn)
 
     # ---- dialogs, menus, wallpaper ----
@@ -331,6 +385,7 @@ class WindowManager:
 
     def context_menu(self, pos, items):
         from desktop.dialog import Menu
+        _sfx("menu")
         self.menu = Menu(self, pos, items)
         self.dirty = True
 
@@ -339,12 +394,15 @@ class WindowManager:
         self.wall_index = (self.wall_index + 1) % wallpaper_count()
         config.set("wallpaper", self.wall_index)
         self.wallpaper = wallpaper(self.wall_index)
+        glass.clear_cache()
         self.dirty = True
 
     def toast(self, s):
         if _setting("notificaciones") is False and not s.startswith("error"):
-            return                                  # Settings > Notificaciones: off (errors still show)
-        self.notice = (s, time.ticks_ms() + 3500)
+            return
+        now = time.ticks_ms()
+        self.notice = (s, now + 3500, now)
+        _sfx("error" if s.startswith("error") else "notify")
         self.dirty = True
 
     def error(self, e):
@@ -362,10 +420,36 @@ class WindowManager:
         self.toast("error: %r" % e)
 
     # ---- drawing ----
+    def _draw_anim(self, scr, anim, now):
+        dur = max(1, anim["dur"])
+        t = min(1.0, max(0.0, time.ticks_diff(now, anim["t0"]) / float(dur)))
+        kind = anim["kind"]
+        if kind in ("close", "minimize"):
+            ease = t * t
+            alpha = int(235 * (1.0 - t * 0.75))
+        else:
+            ease = 1.0 - (1.0 - t) ** 3
+            alpha = int(120 + 135 * ease)
+        r = _lerp_rect(anim["from"], anim["to"], ease)
+        pygame.draw.rect(scr, T.WIN_BORDER, r.inflate(2, 2), 0, T.RADIUS)
+        pygame.draw.rect(scr, T.TITLE_BG, r, 0, T.RADIUS)
+        snap = anim.get("snap")
+        if snap is None and anim["win"] is not None:
+            snap = getattr(anim["win"], "surf", None)
+        ch = r.h - T.TITLE_H
+        if snap is not None and ch > 8 and r.w > 12:
+            try:
+                scaled = pygame.transform.scale(snap, (r.w, ch))
+                if alpha < 250:
+                    scaled.set_alpha(alpha)
+                scr.blit(scaled, (r.x, r.y + T.TITLE_H))
+            except Exception:
+                pass
+
     def draw(self):
         scr = self.screen
         scr.blit(self.wallpaper, (0, 0))
-        if self.launcher:                               # the launcher alone, on the wallpaper
+        if self.launcher:
             self.draw_top_bar(scr, None)
             self.launcher.draw(scr)
             if self.menu:
@@ -381,6 +465,8 @@ class WindowManager:
             self.draw_widgets(scr)
         except Exception as e:
             print("widgets:", repr(e))
+
+        anim_wins = {a["win"] for a in self.anims if a["kind"] in ("open", "restore", "snap")}
         top = self.top()
         for win in self.windows:
             if win.minimized:
@@ -392,13 +478,18 @@ class WindowManager:
                     win.surf.fill(T.WIN_BG)
                     ui.text(win.surf, "draw failed: %r" % e, 10, 10, T.RED)
                 win.dirty = False
+            if win in anim_wins:
+                continue
             self.draw_frame(scr, win, win is top)
             scr.blit(win.surf, win.client_origin())
+
+        now = time.ticks_ms()
+        for a in self.anims:
+            self._draw_anim(scr, a, now)
+
         self.draw_top_bar(scr, top)
         self.draw_dock(scr)
         self.draw_hub(scr)
-        if self.launcher:
-            self.launcher.draw(scr)
         if self.menu:
             self.menu.draw(scr)
         if self.dialog:
@@ -410,17 +501,15 @@ class WindowManager:
         self.dirty = False
 
     def draw_windows(self, wins):
-        """Only some windows changed (a game's frame, a video): if nothing covers them, copy
-        just those windows to the screen instead of drawing everything again. False: do a full draw."""
-        if self.launcher or self.menu or self.dialog or self.hub or self.drag or self.notice[0] or \
-                self.caption[0] or _setting("luz_nocturna"):
+        if self.launcher or self.menu or self.dialog or self.hub or self.drag or self.anims or \
+                self._dock_anim or self.notice[0] or self.caption[0] or _setting("luz_nocturna"):
             return False
         order = [w for w in self.windows if not w.minimized]
         for win in wins:
             r = win.frame_rect()
             for above in order[order.index(win) + 1:]:
                 if above.frame_rect().colliderect(r):
-                    return False                       # partly covered: the full draw gets it right
+                    return False
         scr = self.screen
         for win in wins:
             try:
@@ -436,7 +525,6 @@ class WindowManager:
 
     # ---- settings that change the whole screen ----
     def draw_night_light(self, scr):
-        """Luz nocturna: a warm, see-through layer over everything (less blue light)."""
         strength = _setting("luz_nocturna") or 0
         if not strength:
             return
@@ -449,26 +537,23 @@ class WindowManager:
         scr.blit(self._night[1], (0, 0))
 
     def restyle(self):
-        """The theme, the text size or the dock changed: draw everything again."""
         self.wallpaper = wallpaper(self.wall_index)
         self.shadow, self.shadow_key = None, None
+        self._snap_glass, self._snap_glass_key = None, None
         for w in self.windows:
             w.shadow = None
             w.dirty = True
-        try:
-            _panels.clear()
-        except NameError:
-            pass
+        glass.clear_cache()
+        _panels.clear()
         self.dirty = True
 
     def set_resolution(self, width, height):
-        """Change the screen mode and fit the windows into the new size."""
         old = T.SCREEN
         try:
             self.screen = pygame.display.set_mode((width, height))
             T.SCREEN = (width, height)
         except (ValueError, OSError):
-            self.screen = T.open_screen(old)          # the screen stays as it was
+            self.screen = T.open_screen(old)
             raise
         width, height = T.SCREEN
         for w in self.windows:
@@ -495,65 +580,61 @@ class WindowManager:
                 self.error(e)
 
     def draw_frame(self, scr, win, active):
-        if active:                                   # one soft shadow, for the window in front
-            key = (win.w, win.h)
+        if active:
+            key = (win.w, win.h, getattr(T, "mode", "claro"))
             if self.shadow_key != key:
                 self.shadow_key, self.shadow = key, _shadow(win.w, win.h + T.TITLE_H)
             scr.blit(self.shadow, (win.x - 14, win.y - 14))
-        else:                                        # the others: a cheap dark edge
-            pygame.draw.rect(scr, (120, 128, 144), win.frame_rect().move(1, 2), 0, T.RADIUS)
+        else:
+            sh_col = (14, 16, 24) if glass.is_dark() else (140, 148, 166)
+            pygame.draw.rect(scr, sh_col, win.frame_rect().move(1, 3), 0, T.RADIUS)
+
         fr = win.frame_rect()
         pygame.draw.rect(scr, T.WIN_BORDER, fr.inflate(2, 2), 0, T.RADIUS + 1)
-        pygame.draw.rect(scr, T.TITLE_BG if active else T.TITLE_BG_OFF, fr, 0, T.RADIUS)
+        tbg = T.TITLE_BG if active else T.TITLE_BG_OFF
+        pygame.draw.rect(scr, tbg, fr, 0, T.RADIUS)
+        if active and not glass.is_contrast():
+            hi = tuple(min(255, c + 16) for c in tbg)
+            pygame.draw.line(scr, hi, (win.x + T.RADIUS, win.y + 1), (win.x + win.w - T.RADIUS, win.y + 1))
+        pygame.draw.line(scr, T.DIVIDER, (win.x, win.y + T.TITLE_H - 1), (win.x + win.w, win.y + T.TITLE_H - 1))
+
+        # macOS traffic lights on the left
+        hover_group = self.hover_key is not None and self.hover_key[0] is win
+        hover_kind = self.hover_key[1] if hover_group else None
+        scr.blit(glass.traffic_lights(active, hover_group, hover_kind), (win.x + 8, win.y + (T.TITLE_H - 20) // 2))
+
+        # Centered icon + title (clamped to avoid traffic lights)
         f = ui.font(13, bold=True)
         ty = win.y + (T.TITLE_H - f.get_height()) // 2
-        try:                                          # the app's icon, then its title, on the left
-            scr.blit(icons.icon(win.name, 18), (win.x + 10, win.y + (T.TITLE_H - 18) // 2))
+        ink = T.TITLE_TEXT if active else T.TITLE_TEXT_OFF
+        left_min = win.x + 80
+        avail = max(24, win.w - 94)
+        shown = ui.fit(win.title, max(20, avail - 24), f)
+        tw = ui.width(shown, f)
+        total_w = 22 + tw
+        tx = max(left_min, win.x + (win.w - total_w) // 2)
+        try:
+            scr.blit(icons.icon(win.name, 16), (tx, win.y + (T.TITLE_H - 16) // 2))
         except Exception:
             pass
-        ui.text(scr, win.title, win.x + 36, ty, T.TITLE_TEXT if active else T.TITLE_TEXT_OFF, f,
-                max(20, win.w - 36 - 3 * BTN_W - 8))
-        close, mini, maxi = win.buttons()
-        ink = T.TITLE_TEXT if active else T.TITLE_TEXT_OFF
-        for kind, rect in (("min", mini), ("max", maxi), ("close", close)):
-            hot = rect.collidepoint(self.mouse) and self.window_at(self.mouse) is win
-            if hot:
-                fill = (196, 43, 28) if kind == "close" else T.BUTTON_HI
-                if kind == "close" and rect.right >= fr.right - 1:      # the top right corner is rounded
-                    pygame.draw.rect(scr, fill, rect, 0, T.RADIUS)
-                    pygame.draw.rect(scr, fill, (rect.x, rect.y, rect.w - T.RADIUS, rect.h))
-                    pygame.draw.rect(scr, fill, (rect.x, rect.y + T.RADIUS, rect.w, rect.h - T.RADIUS))
-                else:
-                    pygame.draw.rect(scr, fill, rect)
-            color = (255, 255, 255) if hot and kind == "close" else ink
-            cx, cy = rect.center
-            if kind == "min":
-                pygame.draw.line(scr, color, (cx - 5, cy), (cx + 5, cy))
-            elif kind == "max":
-                if win.maximized or win.snapped():         # "restore": two squares, one behind the other
-                    pygame.draw.rect(scr, color, (cx - 3, cy - 6, 9, 9), 1)
-                    pygame.draw.rect(scr, T.TITLE_BG if active else T.TITLE_BG_OFF, (cx - 6, cy - 3, 9, 9))
-                    pygame.draw.rect(scr, color, (cx - 6, cy - 3, 9, 9), 1)
-                else:
-                    pygame.draw.rect(scr, color, (cx - 5, cy - 5, 10, 10), 1)
-            else:
-                pygame.draw.line(scr, color, (cx - 5, cy - 5), (cx + 5, cy + 5))
-                pygame.draw.line(scr, color, (cx - 5, cy + 5), (cx + 5, cy - 5))
-        if not win.maximized and not win.snapped() and getattr(win.app, "resizable", True):
+        ui.text(scr, shown, tx + 22, ty, ink, f)
+
+        if active and not win.maximized and not win.snapped() and getattr(win.app, "resizable", True):
             gx, gy = win.x + win.w - 12, win.y + T.TITLE_H + win.h - 12
+            grip = T.MUTED
             for i in (4, 8):
-                pygame.draw.line(scr, (170, 174, 184), (gx + i, gy + 10), (gx + 10, gy + i))
+                pygame.draw.line(scr, grip, (gx + i, gy + 10), (gx + 10, gy + i))
 
     # ---- the top bar: logo, SnakeyOS, menus, status icons, date ----
     MENUS = ("Archivo", "Editar", "Ver", "Ventana", "Ayuda")
 
     def top_menu_rects(self):
         fb, f = ui.font(14, bold=True), ui.font(14)
-        x = 40 + ui.width("SnakeyOS", fb) + 22
+        x = 42 + ui.width("SnakeyOS", fb) + 20
         out = []
         for title in self.MENUS:
-            w = ui.width(title, f) + 22
-            out.append((title, pygame.Rect(x - 11, 2, w, T.TOP_H - 4)))
+            w = ui.width(title, f) + 20
+            out.append((title, pygame.Rect(x - 10, 2, w, T.TOP_H - 4)))
             x += w
         return out
 
@@ -576,7 +657,7 @@ class WindowManager:
             if not items:
                 items = [("No hay ventanas abiertas", lambda: None)]
             elif top:
-                items += [None, ("Minimizar", lambda: setattr(top, "minimized", True)),
+                items += [None, ("Minimizar", lambda: self.minimize(top)),
                           ("Maximizar", top.toggle_maximize)]
         else:
             items = [("Acerca de SnakeyOS", lambda: self.launch("about")),
@@ -585,17 +666,18 @@ class WindowManager:
 
     def draw_top_bar(self, scr, top):
         sw = T.SCREEN[0]
-        scr.blit(_glass(sw, T.TOP_H, 0, 150), (0, 0))
+        scr.blit(glass.backdrop(self.wallpaper, (0, 0, sw, T.TOP_H), 0, 150, 8), (0, 0))
         f, fb = ui.font(14), ui.font(14, bold=True)
-        ink = (20, 30, 48)
+        ink = T.GLASS_TEXT
         y = (T.TOP_H - f.get_height()) // 2
         from pyos import logo
-        scr.blit(icons.icon("about", 22) if False else logo.surface(22), (12, (T.TOP_H - 22) // 2))
-        ui.text(scr, "SnakeyOS", 40, y, ink, fb)
+        scr.blit(logo.surface(20), (12, (T.TOP_H - 20) // 2))
+        ui.text(scr, "SnakeyOS", 38, y, ink, fb)
         for title, r in self.top_menu_rects():
             if r.collidepoint(self.mouse):
-                pygame.draw.rect(scr, (255, 255, 255, 120) if False else (232, 238, 248), r, 0, 6)
-            ui.text(scr, title, r.x + 11, y, ink, f)
+                scr.blit(glass.panel(r.w, r.h, 7, 115, border=False), r.topleft)
+            ui.text(scr, title, r.x + 10, y, ink, f)
+
         t = time.localtime()
         days = ("Lun", "Mar", "Mie", "Jue", "Vie", "Sab", "Dom")
         months = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
@@ -605,16 +687,18 @@ class WindowManager:
             clock = "%02d:%02d" % (t[3], t[4])
         date = "%s %d %s  %s" % (days[t[6]], t[2], months[t[1] - 1], clock)
         x = sw - 14 - ui.width(date, f)
+        self._clock_rect = pygame.Rect(x - 6, 2, ui.width(date, f) + 12, T.TOP_H - 4)
         ui.text(scr, date, x, y, ink, f)
         cy = T.TOP_H // 2
-        x -= 34
+        x -= 32
         _battery_glyph(scr, x, cy, ink)
-        x -= 30
+        x -= 28
+        self._speaker_rect = pygame.Rect(x - 12, 2, 26, T.TOP_H - 4)
         _speaker_glyph(scr, x, cy, ink, bool(_sound_label()))
-        x -= 30
+        x -= 28
         _wifi_glyph(scr, x, cy, ink, _net_label().startswith("red"))
 
-    # ---- the dock: glass, big icons ----
+    # ---- the dock: Liquid Glass, parabolic magnification ----
     def dock_items(self):
         from desktop import apps
         names = list(apps.DOCK)
@@ -625,34 +709,59 @@ class WindowManager:
 
     def dock_rects(self):
         names = self.dock_items()
-        size, gap = 56, 16
-        total = len(names) * (size + gap) - gap + 40
+        size = max(36, min(52, T.DOCK_H - 22))
+        gap = 12
+        total = len(names) * (size + gap) - gap + 32
         x0 = (T.SCREEN[0] - total) // 2
         y = T.SCREEN[1] - T.DOCK_H + (T.DOCK_H - size) // 2 - 4
-        panel = pygame.Rect(x0, y - 12, total, size + 24)
-        return panel, [(n, pygame.Rect(x0 + 20 + i * (size + gap), y, size, size)) for i, n in enumerate(names)]
+        panel = pygame.Rect(x0, y - 10, total, size + 24)
+        return panel, [(n, pygame.Rect(x0 + 16 + i * (size + gap), y, size, size)) for i, n in enumerate(names)]
 
     def draw_dock(self, scr):
         panel, items = self.dock_rects()
-        scr.blit(_glass(panel.w, panel.h, 26, 120), panel.topleft)
+        scr.blit(glass.backdrop(self.wallpaper, panel, 22, 132, 8), panel.topleft)
         from desktop import apps
         running = {w.name for w in self.windows}
+        near = panel.inflate(36, 36).collidepoint(self.mouse) and self._anims_on()
+        mx = self.mouse[0]
         hovered = None
+        animating = False
+
         for name, r in items:
             if r.collidepoint(self.mouse):
                 hovered = (name, r)
-                scr.blit(icons.icon(apps.icon_name(name), 64, apps.label(name)), (r.x - 4, r.y - 10))
+            if near:
+                dist = abs(mx - r.centerx)
+                t = max(0.0, 1.0 - dist / 86.0)
+                target = 1.0 + 0.28 * (t * t)
             else:
-                scr.blit(icons.icon(apps.icon_name(name), 56, apps.label(name)), r.topleft)
+                target = 1.0
+            cur = self.dock_scales.get(name, 1.0)
+            if abs(target - cur) > 0.01:
+                cur = cur + (target - cur) * 0.38
+                animating = True
+            else:
+                cur = target
+            self.dock_scales[name] = cur
+
+            sz = int(round(r.w * cur))
+            lift = int((sz - r.w) * 0.9)
+            ix = r.centerx - sz // 2
+            iy = r.bottom - sz - lift
+            scr.blit(icons.icon(apps.icon_name(name), sz, apps.label(name)), (ix, iy))
             if name in running:
-                pygame.draw.rect(scr, (250, 252, 255), (r.centerx - 7, r.bottom + 5, 14, 3), 0, 2)
+                dot_col = (255, 255, 255) if not glass.is_contrast() else T.ACCENT
+                pygame.draw.circle(scr, dot_col, (r.centerx, panel.bottom - 6), 2)
+
+        self._dock_anim = animating
         if hovered:
             label = apps.label(hovered[0])
-            f = ui.font(13)
+            f = ui.font(13, bold=True)
             w = ui.width(label, f) + 22
             y = panel.y - 36
-            scr.blit(_glass(w, 26, 9, 200), (hovered[1].centerx - w // 2, y))
-            ui.text(scr, label, hovered[1].centerx, y + 5, T.PANEL_TEXT, f, center=True)
+            tx = max(8, min(T.SCREEN[0] - w - 8, hovered[1].centerx - w // 2))
+            scr.blit(glass.panel(w, 26, 10, 215), (tx, y))
+            ui.text(scr, label, tx + w // 2, y + 5, T.GLASS_TEXT, f, center=True)
 
     # ---- widgets on the right: clock, music, CPU / RAM / disk ----
     def widget_rects(self):
@@ -660,10 +769,10 @@ class WindowManager:
         if sw < 1000 or sh < 600 or not _setting("iconos_escritorio"):
             return None
         x, w = sw - 26 - 272, 272
-        y = T.TOP_H + 26
-        clock = pygame.Rect(x, y, w, 140)
-        music = pygame.Rect(x, clock.bottom + 16, w, 150)
-        stats = pygame.Rect(x, music.bottom + 16, w, 122)
+        y = T.TOP_H + 16
+        clock = pygame.Rect(x, y, w, 122)
+        music = pygame.Rect(x, clock.bottom + 12, w, 136)
+        stats = pygame.Rect(x, music.bottom + 12, w, 112)
         if stats.bottom > sh - T.DOCK_H - 10:
             return None
         return clock, music, stats
@@ -685,19 +794,22 @@ class WindowManager:
         if rects is None:
             return
         clock, music, stats = rects
-        white, soft = (255, 255, 255), (236, 242, 252)
-        # the clock
-        scr.blit(_glass(clock.w, clock.h, 26, 95), clock.topleft)
+        wall = self.wallpaper
+        white, soft = (255, 255, 255), (232, 238, 250)
+
+        # Clock widget
+        scr.blit(glass.backdrop(wall, clock, 22, 108, 9), clock.topleft)
         t = time.localtime()
         days = ("Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado", "Domingo")
         months = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre",
                   "Octubre", "Noviembre", "Diciembre")
-        big = ui.font(56)
-        ui.text(scr, "%02d:%02d" % (t[3], t[4]), clock.centerx, clock.y + 20, white, big, center=True)
-        ui.text(scr, "%s, %d de %s" % (days[t[6]], t[2], months[t[1] - 1]), clock.centerx, clock.y + 96, soft,
-                ui.font(16), center=True)
-        # music
-        scr.blit(_glass(music.w, music.h, 26, 95), music.topleft)
+        big = ui.font(48, bold=True)
+        ui.text(scr, "%02d:%02d" % (t[3], t[4]), clock.centerx, clock.y + 16, white, big, center=True)
+        ui.text(scr, "%s, %d de %s" % (days[t[6]], t[2], months[t[1] - 1]), clock.centerx, clock.y + 82, soft,
+                ui.font(15), center=True)
+
+        # Music widget
+        scr.blit(glass.backdrop(wall, music, 22, 108, 9), music.topleft)
         app = self.music_app()
         title, artist, playing = "Nada sonando", "Abre Musica para escuchar", False
         if app is not None:
@@ -710,31 +822,34 @@ class WindowManager:
                 playing = bool(cur is not None and getattr(cur, "playing", False))
             except Exception:
                 pass
-        art = pygame.Rect(music.x + 20, music.y + 20, 70, 70)
-        scr.blit(icons.icon("music", 72), (art.x - 1, art.y - 1))
-        ui.text(scr, title, art.right + 16, art.y + 6, white, ui.font(16, bold=True), music.right - art.right - 30)
-        ui.text(scr, artist, art.right + 16, art.y + 34, soft, ui.font(14), music.right - art.right - 30)
+        art = pygame.Rect(music.x + 20, music.y + 16, 62, 62)
+        scr.blit(icons.icon("music", 64), (art.x - 1, art.y - 1))
+        ui.text(scr, title, art.right + 14, art.y + 5, white, ui.font(15, bold=True), music.right - art.right - 26)
+        ui.text(scr, artist, art.right + 14, art.y + 30, soft, ui.font(13), music.right - art.right - 26)
         for kind, r in self.music_buttons(music):
+            if r.collidepoint(self.mouse):
+                scr.blit(glass.panel(r.w, r.h, 10, 90, border=False), r.topleft)
             cx, cy = r.center
             if kind == "play":
                 if playing:
-                    pygame.draw.rect(scr, white, (cx - 8, cy - 10, 6, 20), 0, 2)
-                    pygame.draw.rect(scr, white, (cx + 2, cy - 10, 6, 20), 0, 2)
+                    pygame.draw.rect(scr, white, (cx - 7, cy - 9, 5, 18), 0, 2)
+                    pygame.draw.rect(scr, white, (cx + 2, cy - 9, 5, 18), 0, 2)
                 else:
-                    pygame.draw.polygon(scr, white, [(cx - 7, cy - 11), (cx - 7, cy + 11), (cx + 11, cy)])
+                    pygame.draw.polygon(scr, white, [(cx - 6, cy - 10), (cx - 6, cy + 10), (cx + 10, cy)])
             else:
                 d = -1 if kind == "prev" else 1
-                pygame.draw.polygon(scr, white, [(cx - 6 * d, cy - 9), (cx - 6 * d, cy + 9), (cx + 6 * d, cy)])
-                pygame.draw.rect(scr, white, (cx + 6 * d - (2 if d > 0 else 0), cy - 9, 3, 18))
-        # CPU, RAM, disk
-        scr.blit(_glass(stats.w, stats.h, 26, 95), stats.topleft)
+                pygame.draw.polygon(scr, white, [(cx - 6 * d, cy - 8), (cx - 6 * d, cy + 8), (cx + 6 * d, cy)])
+                pygame.draw.rect(scr, white, (cx + 6 * d - (2 if d > 0 else 0), cy - 8, 3, 16))
+
+        # CPU, RAM, disk widget
+        scr.blit(glass.backdrop(wall, stats, 22, 108, 9), stats.topleft)
         rows = (("CPU", self.cpu_load), ("RAM", _ram_share()), ("Disco", _disk_share()))
-        f = ui.font(15)
+        f = ui.font(14)
         for k, (label, share) in enumerate(rows):
-            yy = stats.y + 20 + k * 32
+            yy = stats.y + 16 + k * 29
             ui.text(scr, label, stats.x + 20, yy, white, f)
-            bar = pygame.Rect(stats.x + 82, yy + 6, 128, 8)
-            pygame.draw.rect(scr, (255, 255, 255, 90) if False else (196, 210, 232), bar, 0, 4)
+            bar = pygame.Rect(stats.x + 80, yy + 6, 128, 8)
+            pygame.draw.rect(scr, (186, 202, 228), bar, 0, 4)
             fill = bar.copy()
             fill.w = max(6, int(bar.w * max(0.0, min(1.0, share))))
             pygame.draw.rect(scr, white, fill, 0, 4)
@@ -755,6 +870,7 @@ class WindowManager:
             app = self.music_app()
             for kind, r in self.music_buttons(music):
                 if r.collidepoint(pos):
+                    _sfx("click")
                     if app is None:
                         self.launch("music")
                     else:
@@ -770,29 +886,35 @@ class WindowManager:
         return False
 
     def subtitle(self, text, ms=3500):
-        """A line of text at the bottom of the screen, above the dock, for a while."""
         self.caption = (text, time.ticks_ms() + ms)
         self.dirty = True
 
     def draw_subtitle(self, scr):
         s, until = self.caption
-        if not s or time.ticks_ms() > until:
+        if not s or time.ticks_diff(until, time.ticks_ms()) < 0:
             return
-        f = ui.font(18, bold=True)
+        f = ui.font(17, bold=True)
         w = min(T.SCREEN[0] - 80, ui.width(s, f) + 48)
         x, y = (T.SCREEN[0] - w) // 2, T.SCREEN[1] - T.DOCK_H - 64
-        scr.blit(_panel(w, 46, 14), (x, y))
-        ui.text(scr, s, T.SCREEN[0] // 2, y + 13, T.PANEL_TEXT, f, w - 30, center=True)
+        scr.blit(glass.panel(w, 44, 14, 215), (x, y))
+        ui.text(scr, s, T.SCREEN[0] // 2, y + 12, T.GLASS_TEXT, f, w - 30, center=True)
 
     def draw_toast(self, scr):
-        s, until = self.notice
-        if not s or time.ticks_ms() > until:
+        s, until, started = self.notice
+        now = time.ticks_ms()
+        if not s or time.ticks_diff(until, now) < 0:
             return
-        f = ui.font(13)
-        w = min(460, ui.width(s, f) + 32)
-        x, y = T.SCREEN[0] - w - 14, T.TOP_H + 12
-        scr.blit(_panel(w, 40, 10), (x, y))
-        ui.text(scr, s, x + 16, y + 11, T.PANEL_TEXT, f, w - 30)
+        f = ui.font(13, bold=True)
+        w = min(460, ui.width(s, f) + 36)
+        slide = min(1.0, time.ticks_diff(now, started) / 140.0) if self._anims_on() else 1.0
+        ease = 1.0 - (1.0 - slide) ** 3
+        x = int(T.SCREEN[0] - (w + 14) * ease)
+        y = T.TOP_H + 10
+        scr.blit(glass.shadow(w, 40, 12, 8), (x - 8, y - 8))
+        scr.blit(glass.panel(w, 40, 12, 224), (x, y))
+        dot_col = T.RED if s.startswith("error") else T.ACCENT
+        pygame.draw.circle(scr, dot_col, (x + 16, y + 20), 4)
+        ui.text(scr, s, x + 28, y + 12, T.GLASS_TEXT, f, w - 40)
 
     # ---- events ----
     def handle(self, ev):
@@ -801,13 +923,13 @@ class WindowManager:
             return
         if ev.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
             self.last_input = time.ticks_ms()
-            if self.screen_off:                    # any key or movement wakes the screen up
+            if self.screen_off:
                 self.wake()
                 return
         if hasattr(ev, "pos"):
-            near_dock = T.SCREEN[1] - T.DOCK_H - 40
+            near_dock = T.SCREEN[1] - T.DOCK_H - 42
             if ev.type == pygame.MOUSEMOTION and (ev.pos[1] > near_dock or self.mouse[1] > near_dock):
-                self.dirty = True                      # the dock reacts to the mouse
+                self.dirty = True
             self.mouse = ev.pos
         if self.hub_event(ev):
             return
@@ -849,7 +971,7 @@ class WindowManager:
             return
         if ev.type == pygame.MOUSEMOTION and self.drag:
             win, dx, dy, mode = self.drag
-            if mode == "move" and win.snapped():         # pulling a snapped window: back to its own size
+            if mode == "move" and win.snapped():
                 share = dx / float(max(1, win.w))
                 win.restore()
                 dx = int(win.w * share)
@@ -867,11 +989,14 @@ class WindowManager:
             self.drag = None
             zone = self.snap_preview
             self.snap_preview = None
-            if mode == "move" and zone is not None:     # let go at an edge: snap there
+            if mode == "move" and zone is not None:
                 if zone == "max":
                     win.toggle_maximize()
                 else:
+                    old_fr = win.frame_rect()
                     win.snap(zone)
+                    _sfx("maximize")
+                    self._add_anim("snap", win, old_fr, win.frame_rect(), 145)
             self.dirty = True
             return
         win = self.top()
@@ -898,13 +1023,19 @@ class WindowManager:
     def mouse_down(self, ev):
         pos = ev.pos
         if pos[1] < T.TOP_H:
-            if pos[0] < 36 + ui.width("SnakeyOS", ui.font(14, bold=True)):
+            if pos[0] < 44 + ui.width("SnakeyOS", ui.font(14, bold=True)):
                 self.open_launcher()
                 return
             for title, r in self.top_menu_rects():
                 if r.collidepoint(pos):
                     self.top_menu(title, r)
                     return
+            if ev.button == 1 and getattr(self, "_clock_rect", None) and self._clock_rect.collidepoint(pos):
+                self.launch("clock")
+                return
+            if ev.button == 1 and getattr(self, "_speaker_rect", None) and self._speaker_rect.collidepoint(pos):
+                self.launch("settings")
+                return
             return
         panel, items = self.dock_rects()
         if panel.collidepoint(pos):
@@ -915,7 +1046,7 @@ class WindowManager:
         win = self.window_at(pos)
         if win is None and ev.button == 1 and self.widget_click(pos):
             return
-        if win is None:                                 # the desktop itself: its icons
+        if win is None:
             self.desktop_focus = True
             self.icons.mouse_down(ev)
             self.dirty = True
@@ -929,19 +1060,21 @@ class WindowManager:
             if close.collidepoint(pos):
                 self.close(win)
             elif mini.collidepoint(pos):
-                win.minimized = True
-                self.dirty = True
+                self.minimize(win)
             elif maxi.collidepoint(pos):
                 self.hub = None
                 if win.snapped() and not win.maximized:
+                    old_fr = win.frame_rect()
                     win.restore()
+                    _sfx("maximize")
+                    self._add_anim("snap", win, old_fr, win.frame_rect(), 145)
                 else:
                     win.toggle_maximize()
                 self.dirty = True
             else:
                 now = time.ticks_ms()
-                if self.last_title_click[1] is win and now - self.last_title_click[0] < 400:
-                    win.toggle_maximize()               # double click on the title bar
+                if self.last_title_click[1] is win and time.ticks_diff(now, self.last_title_click[0]) < 400:
+                    win.toggle_maximize()
                     self.dirty = True
                     return
                 self.last_title_click = (now, win)
@@ -953,9 +1086,8 @@ class WindowManager:
             return
         self.send(win, ev)
 
-    # ---- updates (SnakeyOS Update: GitHub releases) ----
+    # ---- updates ----
     def background_update_check(self):
-        """Once a day, quietly: is there a newer SnakeyOS on GitHub? Then say so (or install it)."""
         try:
             from pyos import update
             c = update.config()
@@ -980,12 +1112,11 @@ class WindowManager:
                 else:
                     self.later(lambda: self.toast("Hay una actualizacion: SnakeyOS %s (abre Actualizaciones)" % info["version"]))
             except Exception:
-                pass                                 # no network, GitHub busy...: next time
+                pass
         _thread.start_new_thread(work, ())
 
-    # ---- snapping (as in Windows) ----
+    # ---- snapping ----
     def edge_zone(self, pos):
-        """Dragging a window to the screen's edge: left/right half, the top: maximize."""
         sw, _ = T.SCREEN
         x, y = pos
         if y <= T.TOP_H + 2:
@@ -997,7 +1128,6 @@ class WindowManager:
         return None
 
     def hub_event(self, ev):
-        """The hover over a maximize button opens the snap layouts; a click on a zone snaps."""
         if ev.type == pygame.MOUSEMOTION and not self.drag:
             key = None
             win = self.window_at(ev.pos)
@@ -1013,15 +1143,18 @@ class WindowManager:
                 self.hub = None
                 self.dirty = True
             elif self.hub:
-                self.dirty = True                       # the zone under the mouse lights up
+                self.dirty = True
             return False
         if self.hub and ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             win, panel, zones = self.hub
             if panel.collidepoint(ev.pos):
                 for r, frame in zones:
                     if r.collidepoint(ev.pos):
+                        old_fr = win.frame_rect()
                         win.snap(frame)
                         self.focus(win)
+                        _sfx("maximize")
+                        self._add_anim("snap", win, old_fr, win.frame_rect(), 145)
                 self.hub = None
                 self.dirty = True
                 return True
@@ -1030,7 +1163,6 @@ class WindowManager:
         return False
 
     def check_hub(self, now):
-        """Open the snap layouts after the mouse rests half a second on a maximize button."""
         key = self.hover_key
         if key and key[1] == "max" and self.hub is None and time.ticks_diff(now, self.hover_since) > 500:
             win = key[0]
@@ -1056,35 +1188,39 @@ class WindowManager:
         return (win, panel, zones)
 
     def draw_hub(self, scr):
-        if self.snap_preview is not None:                # where the dragged window will go
+        if self.snap_preview is not None:
             r = work_area() if self.snap_preview == "max" else self.snap_preview
-            glass = pygame.Surface(r.size, SRCALPHA)
-            glass.fill((0, 0, 0, 0))
-            pygame.draw.rect(glass, T.ACCENT + (70,), (0, 0, r.w, r.h), 0, T.RADIUS)
-            pygame.draw.rect(glass, T.ACCENT + (200,), (0, 0, r.w, r.h), 2, T.RADIUS)
-            scr.blit(glass, r.topleft)
+            key = (r.w, r.h, T.ACCENT)
+            if self._snap_glass_key != key:
+                g = pygame.Surface(r.size, SRCALPHA)
+                g.fill((0, 0, 0, 0))
+                pygame.draw.rect(g, T.ACCENT + (65,), (0, 0, r.w, r.h), 0, T.RADIUS)
+                pygame.draw.rect(g, T.ACCENT + (200,), (0, 0, r.w, r.h), 2, T.RADIUS)
+                self._snap_glass, self._snap_glass_key = g, key
+            scr.blit(self._snap_glass, r.topleft)
         if not self.hub:
             return
         win, panel, zones = self.hub
-        pygame.draw.rect(scr, (0, 0, 0), panel.move(0, 3), 0, 10)
-        pygame.draw.rect(scr, T.WIN_BG, panel, 0, 10)
-        pygame.draw.rect(scr, T.WIN_BORDER, panel, 1, 10)
+        scr.blit(glass.shadow(panel.w, panel.h, 12, 10), (panel.x - 10, panel.y - 10))
+        scr.blit(glass.panel(panel.w, panel.h, 12, 232), panel.topleft)
         for r, frame in zones:
             hot = r.collidepoint(self.mouse)
-            pygame.draw.rect(scr, T.ACCENT if hot else T.BUTTON_HI, r, 0, 4)
+            pygame.draw.rect(scr, T.ACCENT if hot else T.BUTTON_HI, r, 0, 5)
 
     def dock_click(self, name):
+        _sfx("click")
         mine = [w for w in self.windows if w.name == name]
         if not mine:
             self.launch(name)
         elif mine[-1] is self.top():
-            mine[-1].minimized = True
+            self.minimize(mine[-1])
         else:
             self.focus(mine[-1])
         self.dirty = True
 
     def open_launcher(self):
         from desktop.launcher import Launcher
+        _sfx("open")
         self.launcher = Launcher(self)
         self.dirty = True
 
@@ -1098,18 +1234,31 @@ class WindowManager:
         t0 = time.ticks_ms()
         last_minute = None
         last_gc = t0
-        self.cpu_load = 0.0                             # share of the time spent working (0..1), for the monitor
+        self.cpu_load = 0.0
         drew_at = t0
-        # without a screen nobody can close the desktop: it ends by itself
-        # once nothing has been scripted for HEADLESS_IDLE ms
-        headless = pygame.display.get_driver() == "dummy"
+        headless = self._headless
         busy_at = t0
         while self.running:
             frame_start = time.ticks_ms()
-            for ev in pygame.event.get():
+            # Coalesce consecutive MOUSEMOTION events so drag/hover stays snappy
+            events = pygame.event.get()
+            last_motion = None
+            filtered = []
+            for ev in events:
+                if ev.type == pygame.MOUSEMOTION:
+                    last_motion = ev
+                else:
+                    if last_motion is not None:
+                        filtered.append(last_motion)
+                        last_motion = None
+                    filtered.append(ev)
+            if last_motion is not None:
+                filtered.append(last_motion)
+
+            for ev in filtered:
                 try:
                     self.handle(ev)
-                except Exception as e:                   # a menu, dialog or icon: the desktop goes on
+                except Exception as e:
                     self.error(e)
                     self.menu = None
                     self.dirty = True
@@ -1120,11 +1269,11 @@ class WindowManager:
                     self.error(e)
                 self.dirty = True
             now = time.ticks_ms()
-            if SCRIPT:                                   # actions added while running (tests)
+            if SCRIPT:
                 script.extend(SCRIPT)
                 SCRIPT.clear()
                 script.sort(key=lambda a: a[0])
-            while script and now - t0 >= script[0][0]:
+            while script and time.ticks_diff(now, t0) >= script[0][0]:
                 try:
                     script.pop(0)[1]()
                 except Exception as e:
@@ -1140,20 +1289,37 @@ class WindowManager:
                         win.dirty = True
                 except Exception as e:
                     self.error(e)
-            if now - last_gc > 5000:                    # tidy the heap now and then, while idle
+
+            # Expire finished animations
+            if self.anims:
+                alive = [a for a in self.anims if time.ticks_diff(now, a["t0"]) < a["dur"]]
+                if len(alive) != len(self.anims):
+                    self.anims = alive
+                self.dirty = True
+
+            if self._dock_anim:
+                self.dirty = True
+
+            gc_ms = max(2, int(_setting("gc_cada_s") or 5)) * 1000
+            if time.ticks_diff(now, last_gc) > gc_ms:
                 import gc
-                gc.collect()
-                last_gc = now
+                if (not self.drag and not self.anims) or gc.mem_free() < (4 << 20):
+                    gc.collect()
+                    last_gc = now
+
             minute = time.localtime()[4]
             if minute != last_minute:
                 last_minute = minute
                 self.dirty = True
-            if self.caption[0] and now > self.caption[1]:
+            if self.caption[0] and time.ticks_diff(now, self.caption[1]) > 0:
                 self.caption = ("", 0)
                 self.dirty = True
-            if self.notice[0] and now > self.notice[1]:
-                self.notice = ("", 0)
+            if self.notice[0] and time.ticks_diff(now, self.notice[1]) > 0:
+                self.notice = ("", 0, 0)
                 self.dirty = True
+            elif self.notice[0] and self._anims_on() and time.ticks_diff(now, self.notice[2]) < 160:
+                self.dirty = True
+
             try:
                 self.check_idle(now)
                 self.check_hub(now)
@@ -1162,26 +1328,31 @@ class WindowManager:
                     self.background_update_check()
             except Exception as e:
                 self.error(e)
+
             changed = [w for w in self.windows if w.dirty and not w.minimized]
             if (self.dirty or changed) and not self.screen_off:
                 drew_at = now
                 try:
                     if self.dirty or not self.draw_windows(changed):
                         self.draw()
-                except MemoryError:                     # tidy up, ask the kernel for room, draw next time
+                except MemoryError:
                     import desktop
                     for w in self.windows:
                         w.shadow = None
                     self.shadow, self.shadow_key = None, None
+                    glass.clear_cache()
+                    _panels.clear()
                     desktop.more_memory(32 << 20)
-                except Exception as e:                  # one bad frame: report it, close menus, go on
+                except Exception as e:
                     self.error(e)
                     self.menu = None
                     self.dirty = False
+
             busy = time.ticks_diff(time.ticks_ms(), frame_start) / 33.0
             self.cpu_load = self.cpu_load * 0.9 + min(1.0, busy) * 0.1
-            # 60 frames a second while something moves (games, videos, dragging); 30 when still
-            self.clock.tick(60 if time.ticks_diff(now, drew_at) < 500 or self.drag else 30)
+            active = (time.ticks_diff(now, drew_at) < 450 or self.drag or self.anims or self._dock_anim)
+            self.clock.tick(60 if active else 18)
+
         for win in list(self.windows):
             try:
                 win.app.close()
@@ -1190,49 +1361,17 @@ class WindowManager:
         pygame.display.quit()
 
 
-# ---- pieces of the look ----
+# ---- pieces of the look (compatibility wrappers + cached system queries) ----
 
 _panels = {}
 
 
 def _panel(w, h, radius):
-    """A frosted, light rounded rectangle with a hairline edge, as on a Mac (cached by size)."""
-    key = (w, h, radius)
-    p = _panels.get(key)
-    if p is None:
-        if len(_panels) > 40:
-            _panels.clear()
-        p = pygame.Surface((w, h), SRCALPHA)
-        p.fill((0, 0, 0, 0))
-        pygame.draw.rect(p, T.PANEL, (0, 0, w, h), 0, radius)
-        if radius:
-            pygame.draw.rect(p, (255, 255, 255, 230), (0, 0, w, h), 1, radius)          # light rim
-        else:
-            pygame.draw.line(p, (30, 79, 140, 40), (0, h - 1), (w, h - 1))            # the top bar's hairline
-        _panels[key] = p
-    return p
+    return glass.panel(w, h, radius, 210)
 
 
 def _glass(w, h, radius, alpha):
-    """Liquid glass: a light, see-through rounded panel with a bright rim and a soft top sheen."""
-    key = ("g", w, h, radius, alpha)
-    p = _panels.get(key)
-    if p is None:
-        if len(_panels) > 40:
-            _panels.clear()
-        p = pygame.Surface((w, h), SRCALPHA)
-        p.fill((0, 0, 0, 0))
-        pygame.draw.rect(p, (246, 249, 255, alpha), (0, 0, w, h), 0, radius)
-        sheen = pygame.Surface((w, max(1, h // 2)), SRCALPHA)
-        sheen.fill((0, 0, 0, 0))
-        pygame.draw.rect(sheen, (255, 255, 255, 40), (0, 0, w, h // 2 + radius), 0, radius)
-        p.blit(sheen, (0, 0))
-        if radius:
-            pygame.draw.rect(p, (255, 255, 255, 200), (0, 0, w, h), 1, radius)
-        else:
-            pygame.draw.line(p, (255, 255, 255, 160), (0, h - 1), (w, h - 1))
-        _panels[key] = p
-    return p
+    return glass.panel(w, h, radius, alpha)
 
 
 def _wifi_glyph(scr, x, cy, ink, on):
@@ -1261,15 +1400,22 @@ def _battery_glyph(scr, x, cy, ink):
     pygame.draw.rect(scr, ink, (x - 10, cy - 4, 16, 8), 0, 2)
 
 
+_ram_s = {"at": 0, "v": 0.0}
+
+
 def _ram_share():
-    try:
-        from kernel import mm
-        st = mm.stats()
-        return (st["total"] - st["free"]) / float(st["total"] or 1)
-    except Exception:
-        import gc
-        free, used = gc.mem_free(), gc.mem_alloc()
-        return used / float(free + used or 1)
+    now = time.ticks_ms()
+    if not _ram_s["at"] or time.ticks_diff(now, _ram_s["at"]) > 1000:
+        try:
+            from kernel import mm
+            st = mm.stats()
+            _ram_s["v"] = (st["total"] - st["free"]) / float(st["total"] or 1)
+        except Exception:
+            import gc
+            free, used = gc.mem_free(), gc.mem_alloc()
+            _ram_s["v"] = used / float(free + used or 1)
+        _ram_s["at"] = now
+    return _ram_s["v"]
 
 
 _disk = {"at": 0, "v": 0.0}
@@ -1289,9 +1435,9 @@ def _disk_share():
     return _disk["v"]
 
 
-WALLPAPERS = [                     # (top colour, bottom colour, glow colours)
-    ((24, 62, 118), (250, 214, 110), ((255, 232, 140), (70, 130, 210), (255, 244, 200))),   # SnakeyOS: Python blue and yellow
-    ((236, 240, 246), (255, 240, 196), ((255, 222, 115), (120, 170, 230), (255, 255, 255))),   # light, minimal
+WALLPAPERS = [
+    ((24, 62, 118), (250, 214, 110), ((255, 232, 140), (70, 130, 210), (255, 244, 200))),
+    ((236, 240, 246), (255, 240, 196), ((255, 222, 115), (120, 170, 230), (255, 255, 255))),
     ((36, 58, 120), (120, 52, 120), ((120, 180, 255), (255, 120, 200), (140, 255, 220))),
     ((14, 60, 70), (20, 120, 110), ((90, 255, 200), (40, 160, 255), (220, 255, 140))),
     ((70, 30, 20), (190, 90, 40), ((255, 190, 90), (255, 110, 80), (255, 230, 150))),
@@ -1301,7 +1447,6 @@ WALLPAPERS = [                     # (top colour, bottom colour, glow colours)
 
 
 def _wallpaper_pictures():
-    """Pictures the user can choose as wallpaper: the ones in /disk/Imagenes."""
     import os
     out = []
     try:
@@ -1317,7 +1462,6 @@ _default = {}
 
 
 def _default_wallpaper():
-    """SnakeyOS's wallpaper (/share/images/snakeyos.jpg): blue and yellow waves and the logo."""
     img = _default.get("img")
     if img is None:
         try:
@@ -1335,8 +1479,6 @@ def wallpaper_count():
 
 
 def wallpaper(index=0):
-    """A gradient with soft glowing circles and the SnakeyOS logo, or a picture
-    from /disk/Imagenes for the indexes after the built-in ones."""
     w, h = T.SCREEN
     pictures = _wallpaper_pictures()
     index %= len(WALLPAPERS) + len(pictures)
@@ -1358,16 +1500,22 @@ def wallpaper(index=0):
     for y in range(0, h, 2):
         t = y / h
         s.fill((int(r1 + (r2 - r1) * t), int(g1 + (g2 - g1) * t), int(b1 + (b2 - b1) * t)), (0, y, w, 2))
-    glow = pygame.Surface((w, h), SRCALPHA)
-    for (cx, cy, rad), col in zip(((w * 760 // 1024, h * 200 // 768, 260), (w * 220 // 1024, h * 560 // 768, 300),
-                                   (w * 520 // 1024, h * 420 // 768, 180)), glows):
+    # Fast 1/4-res glow discs scaled smoothly in C
+    gw, gh = max(64, w // 4), max(48, h // 4)
+    glow = pygame.Surface((gw, gh), SRCALPHA)
+    for (cx, cy, rad), col in zip(
+        ((gw * 760 // 1024, gh * 200 // 768, 65),
+         (gw * 220 // 1024, gh * 560 // 768, 75),
+         (gw * 520 // 1024, gh * 420 // 768, 45)),
+        glows,
+    ):
         glow.fill((0, 0, 0, 0))
-        for k in range(10, 0, -1):                       # discs, brighter towards the centre
-            pygame.draw.circle(glow, col + (int(44 * (1 - k / 10)) + 4,), (cx, cy), rad * k // 10)
-        s.blit(glow, (0, 0))
+        for k in range(6, 0, -1):
+            pygame.draw.circle(glow, col + (int(48 * (1 - k / 6)) + 6,), (cx, cy), max(2, rad * k // 6))
+        s.blit(pygame.transform.scale(glow, (w, h)), (0, 0))
     from pyos import logo
     s.blit(logo.surface(96), (w - 40 - 96, h - T.DOCK_H - 220))
-    ink = (24, 52, 96) if sum(bottom) > 500 else (234, 238, 250)       # dark letters on a light bottom
+    ink = (24, 52, 96) if sum(bottom) > 500 else (234, 238, 250)
     ui.text(s, "SnakeyOS", w - 40 - ui.width("SnakeyOS", ui.font(32, True)), h - T.DOCK_H - 100, ink,
             ui.font(32, bold=True))
     note = "sobre PyKernel: Python es el sistema"
@@ -1379,7 +1527,6 @@ _ram = {"at": 0, "text": ""}
 
 
 def _ram_label():
-    """'RAM 1,2/2,0 GB': the machine's memory in use / total (worked out once a second)."""
     now = time.ticks_ms()
     if not _ram["text"] or time.ticks_diff(now, _ram["at"]) > 1000:
         try:
@@ -1395,12 +1542,19 @@ def _ram_label():
     return _ram["text"]
 
 
+_net = {"at": 0, "v": ""}
+
+
 def _net_label():
-    try:
-        from kernel import net
-        return ("red " + net.ntoa(net.ip)) if net.nic is not None and net.ip else "sin red"
-    except Exception:
-        return ""
+    now = time.ticks_ms()
+    if not _net["at"] or time.ticks_diff(now, _net["at"]) > 1000:
+        try:
+            from kernel import net
+            _net["v"] = ("red " + net.ntoa(net.ip)) if net.nic is not None and net.ip else "sin red"
+        except Exception:
+            _net["v"] = ""
+        _net["at"] = now
+    return _net["v"]
 
 
 def _setting(key):
@@ -1411,12 +1565,19 @@ def _setting(key):
         return None
 
 
+_snd_cache = {"at": 0, "v": ""}
+
+
 def _sound_label():
-    try:
-        from kernel import sound
-        return "sonido" if sound.card else ""
-    except Exception:
-        return ""
+    now = time.ticks_ms()
+    if not _snd_cache["at"] or time.ticks_diff(now, _snd_cache["at"]) > 1000:
+        try:
+            from kernel import sound
+            _snd_cache["v"] = "sonido" if sound.card else ""
+        except Exception:
+            _snd_cache["v"] = ""
+        _snd_cache["at"] = now
+    return _snd_cache["v"]
 
 
 def run():

@@ -12,7 +12,7 @@ import vfs
 import _thread
 import _kernel
 from _kernel import inb, outb, inl, outl
-from kernel import timer
+from kernel import timer, hw
 
 SECTOR = 512
 DMA_SECTORS = 128                            # 64 KiB per DMA command
@@ -36,7 +36,6 @@ def bus_master_port(channel_base):
 
 
 def _kernel_poke16(addr, value):
-    from kernel import hw
     hw.poke16(addr, value)
 
 

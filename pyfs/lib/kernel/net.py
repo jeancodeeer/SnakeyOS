@@ -7,6 +7,7 @@
 #
 # Frames come in from the card on every poll(): a timer callback
 # polls 100 times a second, and anything that waits (connect, recv) polls too.
+import micropython
 import struct
 import _thread
 import time
@@ -78,17 +79,25 @@ def ntoa(n):
     return "%d.%d.%d.%d" % (n >> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255)
 
 
-def checksum(data, initial=0):
-    if len(data) & 1:
-        data = bytes(data) + b"\x00"
-    s = initial + sum(struct.unpack("!%dH" % (len(data) // 2), data))
+@micropython.viper
+def _checksum_v(p: ptr8, n: int, s: int) -> int:
+    i = 0
+    while i + 1 < n:
+        s += (int(p[i]) << 8) | int(p[i + 1])
+        i += 2
+    if i < n:
+        s += int(p[i]) << 8
     while s >> 16:
         s = (s & 0xFFFF) + (s >> 16)
-    return ~s & 0xFFFF
+    return (~s) & 0xFFFF
+
+
+def checksum(data, initial=0):
+    return _checksum_v(data, len(data), initial)
 
 
 def _pseudo(src, dst, proto, length):
-    return sum(struct.unpack("!6H", struct.pack("!IIBBH", src, dst, 0, proto, length)))
+    return (src >> 16) + (src & 0xFFFF) + (dst >> 16) + (dst & 0xFFFF) + proto + length
 
 
 def _now():

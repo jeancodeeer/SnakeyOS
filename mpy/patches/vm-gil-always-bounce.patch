@@ -1,13 +1,39 @@
+diff --git a/py/mpthread.h b/py/mpthread.h
+index 795f230..3e4cad4 100644
+--- a/py/mpthread.h
++++ b/py/mpthread.h
+@@ -38,7 +38,9 @@ struct _mp_state_thread_t;
+ #include <mpthreadport.h>
+ #endif
+ 
++#ifndef mp_thread_get_state
+ struct _mp_state_thread_t *mp_thread_get_state(void);
++#endif
+ void mp_thread_set_state(struct _mp_state_thread_t *state);
+ mp_uint_t mp_thread_create(void *(*entry)(void *), void *arg, size_t *stack_size);
+ mp_uint_t mp_thread_get_id(void);
 diff --git a/py/vm.c b/py/vm.c
-index f87e52c..9f6ef40 100644
+index f87e52c..510764e 100644
 --- a/py/vm.c
 +++ b/py/vm.c
-@@ -1353,7 +1353,7 @@ pending_exception_check:
+@@ -203,7 +203,7 @@
+ //  MP_VM_RETURN_EXCEPTION, exception in state[0]
+ mp_vm_return_kind_t MICROPY_WRAP_MP_EXECUTE_BYTECODE(mp_execute_bytecode)(mp_code_state_t *code_state, volatile mp_obj_t inject_exc) {
+ 
+-#define SELECTIVE_EXC_IP (0)
++#define SELECTIVE_EXC_IP (1)
+ // When disabled, code_state->ip is updated unconditionally during op
+ // dispatch, and this is subsequently used in the exception handler
+ // (either NLR jump or direct RAISE). This is good for code size because it
+@@ -1353,7 +1353,10 @@ pending_exception_check:
                      #if MICROPY_PY_THREAD_GIL_VM_DIVISOR
                      gil_divisor = MICROPY_PY_THREAD_GIL_VM_DIVISOR;
                      #endif
 -                    #if MICROPY_ENABLE_SCHEDULER
-+                    #if MICROPY_ENABLE_SCHEDULER && !MICROPY_PY_THREAD_GIL_ALWAYS_BOUNCE
++                    #if MICROPY_PY_THREAD_GIL_ALWAYS_BOUNCE
++                    extern volatile uint8_t mpk_threads_active;
++                    if (mpk_threads_active)
++                    #elif MICROPY_ENABLE_SCHEDULER
                      // can only switch threads if the scheduler is unlocked
                      if (MP_STATE_VM(sched_state) == MP_SCHED_IDLE)
                      #endif

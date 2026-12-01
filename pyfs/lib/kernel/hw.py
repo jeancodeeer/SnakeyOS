@@ -1,4 +1,5 @@
 # Raw hardware access helpers.
+import struct
 from _kernel import inb, inw, inl, outb, outw, outl
 import uctypes
 
@@ -22,15 +23,15 @@ def peek8(a):
 
 
 def peek16(a):
-    return peek(a, 2)
+    return uctypes.struct(a, _R16).v
 
 
 def peek32(a):
-    return peek(a, 4)
+    return uctypes.struct(a, _R32).v
 
 
 def peek64(a):
-    return peek(a, 8)
+    return uctypes.struct(a, _R64).v
 
 
 def poke8(a, v):
@@ -38,15 +39,15 @@ def poke8(a, v):
 
 
 def poke16(a, v):
-    poke(a, v, 2)
+    uctypes.struct(a, _R16).v = v & 0xFFFF
 
 
 def poke32(a, v):
-    poke(a, v, 4)
+    uctypes.struct(a, _R32).v = v & 0xFFFFFFFF
 
 
 def poke64(a, v):
-    poke(a, v, 8)
+    uctypes.struct(a, _R64).v = v
 
 
 def hexdump(addr, size=128):
@@ -126,6 +127,9 @@ def addr_of(buf):
 _dma_pool = []        # [address, bytes left] of a run of physical frames
 
 
+_ZERO_PAGE = bytes(4096)
+
+
 def dma_buffer(size, align=4096):
     """Memory a device can read and write: (None, view, physical address).
     It comes from free physical frames, outside the Python heap, so drivers
@@ -143,7 +147,8 @@ def dma_buffer(size, align=4096):
     else:
         pages = max(16, (size + 4095) // 4096)
         base = mm.alloc_contiguous(pages)
-        uctypes.bytearray_at(base, pages * 4096)[:] = bytes(pages * 4096)
+        for p in range(pages):
+            uctypes.bytearray_at(base + p * 4096, 4096)[:] = _ZERO_PAGE
         _dma_pool.append([base + size, pages * 4096 - size])
         start = base
     return None, uctypes.bytearray_at(start, size), start

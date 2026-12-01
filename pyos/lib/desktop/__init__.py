@@ -83,5 +83,11 @@ def _chime():
     from kernel import sound
     if sound.card is None:
         sound.init()
+    try:
+        from desktop import sounds
+        if sounds.play("startup", priority=True):
+            return
+    except Exception:
+        pass
     if sound.card:
         sound.play_wav("/share/sounds/arranque.wav")

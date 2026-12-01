@@ -18,8 +18,15 @@ def write32(bus, dev, fn, offset, value):
     outl(0xCFC, value)
 
 
-def scan():
-    """Yield (bus, dev, fn, vendor, device, class, subclass) for each function."""
+_devices = None
+
+
+def scan(rescan=False):
+    """Return cached list of (bus, dev, fn, vendor, device, class, subclass) for each function."""
+    global _devices
+    if _devices is not None and not rescan:
+        return _devices
+    found = []
     buses, seen = [0], set()
     while buses:
         bus = buses.pop()
@@ -37,4 +44,6 @@ def scan():
                 cls = read32(bus, dev, fn, 0x08) >> 16
                 if cls == 0x0604:            # PCI-PCI bridge: follow it
                     buses.append((read32(bus, dev, fn, 0x18) >> 8) & 0xFF)
-                yield bus, dev, fn, ident & 0xFFFF, ident >> 16, cls >> 8, cls & 0xFF
+                found.append((bus, dev, fn, ident & 0xFFFF, ident >> 16, cls >> 8, cls & 0xFF))
+    _devices = found
+    return found

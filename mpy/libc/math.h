@@ -58,7 +58,15 @@ double round(double);
 double scalbn(double, int);
 double sin(double);
 double sinh(double);
-double sqrt(double);
+static inline double sqrt(double x) {
+    double r;
+#if defined(__x86_64__)
+    __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+#elif defined(__aarch64__)
+    __asm__("fsqrt %d0, %d1" : "=w"(r) : "w"(x));
+#endif
+    return r;
+}
 double tan(double);
 double tanh(double);
 double tgamma(double);

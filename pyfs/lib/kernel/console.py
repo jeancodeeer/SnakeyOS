@@ -8,8 +8,10 @@
 # erase modes for J and K, show/hide cursor (CSI ?25 h/l), UTF-8 text shown
 # through the VGA font (code page 437), an optional status bar on the top
 # row, and a scrollback buffer (Shift+PgUp / Shift+PgDn).
-import _kernel, uctypes
+import _kernel, micropython, uctypes
 from _kernel import inb, outb
+
+_ARM = _kernel.info().get("arch", 0) == 1
 
 COLS, ROWS = 80, 25
 ROW_BYTES = COLS * 2
@@ -75,9 +77,42 @@ def _rgb(r, g, b):
     return _ANSI_TO_VGA[ansi] | (8 if bright else 0)
 
 
+@micropython.viper
+def _write_ascii(fb: ptr16, data: ptr8, i: int, n: int, x: int, y: int, attr: int) -> int:
+    a = attr << 8
+    pos = y * 80 + x
+    rem = 80 - x
+    if n - i < rem:
+        rem = n - i
+    k = 0
+    while k < rem:
+        c = int(data[i + k])
+        if c < 0x20 or c >= 0x80:
+            break
+        fb[pos + k] = a | c
+        k += 1
+    return k
+
+
+@micropython.viper
+def _flush_diff(vga: ptr32, fb: ptr32, last: ptr32):
+    for i in range(1000):
+        v = int(fb[i])
+        if v != int(last[i]):
+            vga[i] = v
+            last[i] = v
+
+
 class Console:
     def __init__(self, base=0xB8000, mirror_serial=True):
-        self.fb = uctypes.bytearray_at(base, ROWS * ROW_BYTES)
+        if base == 0xB8000 and not _ARM:
+            self._vga = uctypes.bytearray_at(base, ROWS * ROW_BYTES)
+            self.fb = bytearray(ROWS * ROW_BYTES)
+            self._last_vga = bytearray(b"\xff" * (ROWS * ROW_BYTES))
+        else:
+            self._vga = None
+            self.fb = uctypes.bytearray_at(base, ROWS * ROW_BYTES)
+            self._last_vga = None
         self.attr = DEFAULT_ATTR
         self.mirror_serial = mirror_serial
         self.top = 0                  # first row of the scrolling area (1 with a status bar)
@@ -91,12 +126,22 @@ class Console:
         self._u_need = 0              # UTF-8 continuation bytes still expected
         self._u_cp = 0
         self._screen = None           # the real text buffer while graphics own the screen
+        self._last_pos = -1
+        self._blank_attr = -1
+        self._blank_row = b""
         _bright_backgrounds()
         self.clear()
 
     # ---- screen primitives ----
     def _blank(self, cells):
-        return bytes((0x20, self.attr)) * cells
+        if self.attr != self._blank_attr:
+            self._blank_attr = self.attr
+            self._blank_row = bytes((0x20, self.attr)) * COLS
+        return self._blank_row if cells == COLS else bytes((0x20, self.attr)) * cells
+
+    def _flush(self):
+        if self._vga is not None and self._screen is None:
+            _flush_diff(self._vga, self.fb, self._last_vga)
 
     def clear(self):
         """Clear the scrolling area and home the cursor."""
@@ -107,20 +152,24 @@ class Console:
 
     def _scroll(self):
         fb, top = self.fb, self.top
-        self.scrollback.append(bytes(fb[top * ROW_BYTES:(top + 1) * ROW_BYTES]))
+        mv = memoryview(fb)
+        self.scrollback.append(bytes(mv[top * ROW_BYTES:(top + 1) * ROW_BYTES]))
         if len(self.scrollback) > SCROLLBACK:
             del self.scrollback[0]
-        fb[top * ROW_BYTES:(ROWS - 1) * ROW_BYTES] = fb[(top + 1) * ROW_BYTES:ROWS * ROW_BYTES]
+        mv[top * ROW_BYTES:(ROWS - 1) * ROW_BYTES] = mv[(top + 1) * ROW_BYTES:ROWS * ROW_BYTES]
         fb[(ROWS - 1) * ROW_BYTES:] = self._blank(COLS)
 
     def _cursor(self):
         if self._screen is not None:          # a graphics mode has the screen
             return
+        self._flush()
         pos = self.y * COLS + min(self.x, COLS - 1)
-        outb(0x3D4, 14)
-        outb(0x3D5, pos >> 8)
-        outb(0x3D4, 15)
-        outb(0x3D5, pos & 0xFF)
+        if pos != self._last_pos:
+            self._last_pos = pos
+            outb(0x3D4, 14)
+            outb(0x3D5, pos >> 8)
+            outb(0x3D4, 15)
+            outb(0x3D5, pos & 0xFF)
 
     def show_cursor(self, on=True):
         outb(0x3D4, 0x0A)
@@ -136,9 +185,23 @@ class Console:
             self.live()
         fb = self.fb
         x, y, attr = self.x, self.y, self.attr
-        for c in data:
+        i, n = 0, len(data)
+        while i < n:
             st = self._state
             if st == 0:
+                c = data[i]
+                if 0x20 <= c < 0x80 and not _ARM and self._u_need == 0:
+                    if x >= COLS:
+                        x = 0
+                        y += 1
+                        if y >= ROWS:
+                            self._scroll()
+                            y = ROWS - 1
+                    k = _write_ascii(fb, data, i, n, x, y, attr)
+                    x += k
+                    i += k
+                    continue
+                i += 1
                 if c >= 0x80:                 # UTF-8 sequence
                     if c >= 0xC0:
                         self._u_need = 1 if c < 0xE0 else 2 if c < 0xF0 else 3
@@ -177,11 +240,13 @@ class Console:
                     if y >= ROWS:
                         self._scroll()
                         y = ROWS - 1
-                i = (y * COLS + x) * 2
-                fb[i] = c
-                fb[i + 1] = attr
+                pos = (y * COLS + x) * 2
+                fb[pos] = c
+                fb[pos + 1] = attr
                 x += 1
             elif st == 1:
+                c = data[i]
+                i += 1
                 self._state = 0
                 if c == 0x5B:                 # ESC [
                     self._state = 2
@@ -196,6 +261,8 @@ class Console:
                     self.clear()
                     x, y = self.x, self.y
             else:
+                c = data[i]
+                i += 1
                 if 0x30 <= c <= 0x3F:
                     self._params += chr(c)
                 else:
@@ -298,6 +365,7 @@ class Console:
         elif not on and self.top:
             self.top = 0
             self.fb[0:ROW_BYTES] = self._blank(COLS)
+            self._flush()
 
     def set_status(self, text):
         if not self.top:
@@ -309,6 +377,8 @@ class Console:
             raw[i * 2] = ch if ch < 0x80 else CP437.get(ch, 0x3F)
             raw[i * 2 + 1] = STATUS_ATTR
         self.fb[0:ROW_BYTES] = raw
+        if self._vga is not None and self._screen is None:
+            memoryview(self._vga)[0:ROW_BYTES] = raw
 
     # ---- scrollback ----
     def scroll_view(self, rows):
@@ -335,6 +405,7 @@ class Console:
                 k = i - len(hist) + top
                 row = snap[k * ROW_BYTES:(k + 1) * ROW_BYTES]
             self.fb[(top + r) * ROW_BYTES:(top + r + 1) * ROW_BYTES] = row
+        self._flush()
 
     def page_up(self):
         self.scroll_view(ROWS - self.top - 1)
@@ -365,6 +436,8 @@ class Console:
         if self._screen is not None:
             self._screen[:] = self.fb
             self.fb, self._screen = self._screen, None
+            if self._last_vga is not None:
+                self._last_vga[:] = b"\xff" * (ROWS * ROW_BYTES)
             self._cursor()
 
     # ---- inspection ----

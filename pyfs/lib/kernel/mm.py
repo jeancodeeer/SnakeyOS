@@ -6,12 +6,23 @@
 # are free (for drivers, DMA buffers and programs) and the page tables.
 #
 #   mm.stats()   -> {"total", "free", "python_used", "python_free", ...} in bytes
-import _kernel
+import _kernel, micropython
 from kernel.hw import mem, peek32, peek64, poke64
 
+_ARM = _kernel.info().get("arch", 0) == 1
 PAGE = 4096
 PRESENT, WRITABLE, USER, HUGE = 0x01, 0x02, 0x04, 0x80
 ADDR_MASK = 0x000FFFFFFFFFF000
+_ZERO_PAGE = bytes(PAGE)
+
+
+@micropython.viper
+def _zero_page(addr: int):
+    p = ptr32(addr)
+    i = 0
+    while i < 1024:
+        p[i] = 0; p[i + 1] = 0; p[i + 2] = 0; p[i + 3] = 0
+        i += 4
 
 regions = []      # [cursor, end] of unallocated physical RAM
 _freed = []       # frames given back with free_frame()
@@ -35,7 +46,7 @@ def memory_map():
         p += peek32(p) + 4
 
 
-MAPPED = (1 << 40) if _kernel.info().get("arch") == 1 else 64 << 30   # identity-mapped by rust/boot.rs (1 TiB on ARM64)
+MAPPED = (1 << 40) if _ARM else 64 << 30   # identity-mapped by rust/boot.rs (1 TiB on ARM64)
 LOW = 1 << 32            # many devices can only reach memory below 4 GiB (32-bit DMA)
 
 
@@ -74,7 +85,10 @@ def alloc_frame():
                 break
         else:
             raise MemoryError("out of physical frames")
-    mem(addr, PAGE)[:] = bytes(PAGE)
+    if _ARM:
+        mem(addr, PAGE)[:] = _ZERO_PAGE
+    else:
+        _zero_page(addr)
     return addr
 
 

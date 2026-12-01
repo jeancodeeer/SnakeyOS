@@ -20,6 +20,7 @@ DEFAULTS = {
     "bloquear_al_volver": False,
     # personalizacion
     "tema": "claro", "acento": "python", "wallpaper": 0, "iconos_escritorio": True, "dock": "normal",
+    "animaciones": True,
     # sonido
     "volumen": 80, "sonidos_sistema": True,
     # raton y teclado
@@ -123,7 +124,7 @@ def _text_scale(value):
 
 def _dock(value):
     from desktop import theme
-    theme.DOCK_H = {"pequeno": 52, "normal": 64, "grande": 80}.get(value, 64)
+    theme.DOCK_H = {"pequeno": 62, "normal": 76, "grande": 92}.get(value, 76)
     w = _wm()
     if w is not None:
         w.restyle()
@@ -208,7 +209,7 @@ def _redraw(_):
 
 APPLY = {
     "tema": _theme, "acento": _theme, "resolucion": _resolution, "escala_texto": _text_scale, "dock": _dock,
-    "luz_nocturna": _redraw, "iconos_escritorio": _redraw, "volumen": _volume, "velocidad_raton": _mouse_speed,
+    "animaciones": _redraw, "luz_nocturna": _redraw, "iconos_escritorio": _redraw, "volumen": _volume, "velocidad_raton": _mouse_speed,
     "zurdo": _left_handed, "teclado": _keyboard, "zona_minutos": _zone, "hora_automatica": _auto_time,
     "cortafuegos": _firewall, "proxy": _proxy, "nombre_equipo": _hostname, "pywin_depuracion": _pywin_debug,
 }

@@ -14,8 +14,8 @@ class JeanCode(App):
         self.jc = app.App(surface=win.surf)
 
     def tick(self, now):
-        self.jc.step()
-        return self.jc.dirty                  # replies arrive from another thread: redraw as they come
+        self.jc.step(now)
+        return bool(self.jc.dirty)            # False when idle; True during streaming/scroll/expire
 
     def draw(self, surf):
         self.jc.screen = surf                 # a new Surface after a resize or maximize
@@ -23,13 +23,15 @@ class JeanCode(App):
         self.jc.dirty = False
 
     def resized(self, w, h):
-        self.jc.dirty = True
+        self.jc.screen = self.win.surf
+        self.jc.resized(w, h)
 
     def event(self, ev, pos):
-        if not self.jc.handle(ev):            # Ctrl+Q closes the window
+        if not self.jc.handle(ev, pos=pos):   # Ctrl+Q closes the window
             from desktop import wm
             wm.wm.later(lambda: wm.wm.close(self.win))
-        return True
+            return True
+        return bool(self.jc.dirty)
 
     def close(self):
         self.jc.stop = True                   # a reply still coming stops

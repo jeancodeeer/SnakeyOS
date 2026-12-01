@@ -7,6 +7,38 @@
 
 import sys, io, uctypes, vfs, _kernel
 
+_INFO_KEYS = (
+    "kernel_start", "kernel_end", "heap_start", "heap_end", "multiboot",
+    "initrd_start", "initrd_end", "stack_base", "stack_top", "idt",
+    "boots", "pool_start", "pool_end", "arch", "fb_addr", "fb_width",
+    "fb_height", "fb_pitch", "fb_format", "rsdp", "epoch", "ecam",
+    "pio", "psci", "timer_hz", "mmap", "mmap_size", "mmap_desc", "timer_irq",
+)
+_hist = []
+
+
+def _info():
+    return dict(zip(_INFO_KEYS, _kernel._info()))
+
+
+def _history():
+    return list(_hist)
+
+
+def _history_add(line):
+    if not line or not line.strip():
+        return
+    if _hist and _hist[0] == line:
+        return
+    _hist.insert(0, line)
+    if len(_hist) > 100:
+        del _hist[100:]
+
+
+_kernel.info = _info
+_kernel.history = _history
+_kernel.history_add = _history_add
+
 
 class RamFile(io.IOBase):
     """A writable file living in the Python heap."""
@@ -189,21 +221,21 @@ def _unpack(tree):
     size = info["initrd_end"] - info["initrd_start"]
     if size < 8:
         return 0
-    img = uctypes.bytearray_at(info["initrd_start"], size)
-    if bytes(img[0:4]) != b"PYFS":
+    mv = memoryview(uctypes.bytearray_at(info["initrd_start"], size))
+    if bytes(mv[0:4]) != b"PYFS":
         return 0
-    count = int.from_bytes(img[4:8], "little")
+    count = int.from_bytes(mv[4:8], "little")
     pos = 8
     for _ in range(count):
-        nlen = int.from_bytes(img[pos:pos + 2], "little")
-        dlen = int.from_bytes(img[pos + 2:pos + 6], "little")
-        name = str(img[pos + 6:pos + 6 + nlen], "utf8")
+        nlen = int.from_bytes(mv[pos:pos + 2], "little")
+        dlen = int.from_bytes(mv[pos + 2:pos + 6], "little")
+        name = str(bytes(mv[pos + 6:pos + 6 + nlen]), "utf8")
         pos += 6 + nlen
         node = tree
         parts = name.split("/")
         for p in parts[:-1]:
             node = node.setdefault(p, {})
-        node[parts[-1]] = bytes(img[pos:pos + dlen])
+        node[parts[-1]] = bytes(mv[pos:pos + dlen])
         pos += dlen
     return count
 

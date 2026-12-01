@@ -29,15 +29,15 @@ else
 ARCH_CFLAGS = -fno-pie -fno-pic -mno-red-zone -mcmodel=small -fcf-protection=none
 endif
 
-CFLAGS += $(INC) -std=gnu99 -Wall -O2 -DNDEBUG \
+CFLAGS += $(INC) -std=gnu99 -Wall -O3 -DNDEBUG \
 	-ffreestanding $(ARCH_CFLAGS) \
 	-fno-stack-protector -fno-stack-clash-protection \
 	-U_FORTIFY_SOURCE -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	-fno-common -ffunction-sections -fdata-sections
 
 SRC_C = \
+	string_fast.c \
 	shared/libc/printf.c \
-	shared/libc/string0.c \
 	shared/runtime/pyexec.c \
 	shared/runtime/stdout_helpers.c \
 	shared/runtime/interrupt_char.c \
@@ -45,7 +45,6 @@ SRC_C = \
 	shared/runtime/sys_stdio_mphal.c \
 	shared/timeutils/timeutils.c \
 	$(SRC_LIB_LIBM_DBL_C) \
-	$(SRC_LIB_LIBM_DBL_SQRT_SW_C) \
 
 SRC_QSTR += \
 	shared/runtime/pyexec.c \

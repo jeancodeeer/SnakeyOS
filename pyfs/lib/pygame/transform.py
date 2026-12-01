@@ -1,5 +1,6 @@
 # pygame.transform: scale, flip, rotate (nearest neighbour, in C).
 import math
+import struct
 import _gfx
 from pygame.surface import Surface
 
@@ -74,14 +75,15 @@ def laplacian(surface, dest_surface=None):
 
 def average_color(surface, rect=None, consider_alpha=False):
     w, h = surface._w, surface._h
-    tot = [0, 0, 0, 0]
-    n = 0
-    step = max(1, (w * h) // 4096)
-    for i in range(0, w * h, step):
-        p = _gfx.get_at(surface._buf, w, h, i % w, i // w)
-        tot[0] += (p >> 16) & 255
-        tot[1] += (p >> 8) & 255
-        tot[2] += p & 255
-        tot[3] += p >> 24
+    buf = surface._buf
+    tot0 = tot1 = tot2 = tot3 = n = 0
+    step = max(1, (w * h) // 4096) * 4
+    for off in range(0, w * h * 4, step):
+        p = struct.unpack_from("<I", buf, off)[0]
+        tot0 += (p >> 16) & 255
+        tot1 += (p >> 8) & 255
+        tot2 += p & 255
+        tot3 += p >> 24
         n += 1
-    return tuple(v // max(1, n) for v in tot)
+    d = max(1, n)
+    return (tot0 // d, tot1 // d, tot2 // d, tot3 // d)

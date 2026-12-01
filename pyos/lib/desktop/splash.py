@@ -1,18 +1,12 @@
 # The first screens of SnakeyOS, like any desktop operating system:
 #
-#   splash(screen, steps, boot=True)   the logo fades in, a ring of dots turns
-#                                      while the system gets ready, then fades out
-#   session(screen)                    first boot: create your account; then the
-#                                      user screen (pick a user, type the password)
-#                                      and "Te damos la bienvenida"
-#   lock_screen(wm)                    the same user screen, for the user who is in
-#
-# login(screen) is the short form used when the desktop is opened from the text
-# console: it only asks if some account has a password.
+#   splash(screen, steps, boot=True)   the logo fades in, progress bar & dots turn
+#   session(screen)                    first boot / login / welcome
+#   lock_screen(wm)                    the lock screen
 import math
 import time
 import pygame
-from desktop import theme as T, ui
+from desktop import theme as T, ui, glass
 
 DARK = (14, 16, 24)
 WHITE = (240, 242, 248)
@@ -22,6 +16,18 @@ DAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 AVATAR_COLORS = ((90, 130, 240), (230, 110, 90), (70, 180, 130), (180, 110, 220), (240, 170, 60), (60, 170, 200))
+
+_fade_surf = None
+_card_cache = {}
+_back = None
+
+
+def _sfx(name):
+    try:
+        from desktop import sounds
+        sounds.play(name)
+    except Exception:
+        pass
 
 
 def _ms():
@@ -33,78 +39,83 @@ def _since(t0):
 
 
 def _cover(screen, amount):
-    """Darken the whole screen: amount 0 (nothing) .. 1 (black). For fades."""
+    """Darken the whole screen using one reused overlay surface (no per-frame alloc)."""
+    global _fade_surf
     if amount <= 0:
         return
     w, h = screen.get_size()
-    c = pygame.Surface((w, h), pygame.SRCALPHA)
-    c.fill((0, 0, 0, min(255, int(255 * amount))))
-    screen.blit(c, (0, 0))
+    if _fade_surf is None or _fade_surf.get_size() != (w, h):
+        _fade_surf = pygame.Surface((w, h))
+        _fade_surf.fill((0, 0, 0))
+    _fade_surf.set_alpha(min(255, int(255 * amount)))
+    screen.blit(_fade_surf, (0, 0))
 
 
 def _pump():
-    """Read the events so the mouse moves and the machine stays responsive."""
-    for ev in pygame.event.get():
+    for _ in pygame.event.get():
         pass
 
 
 # ---- the boot animation ----
 
 def _dots(screen, cx, cy, t):
-    """Six dots running around a circle, each a little behind the one before."""
     for k in range(6):
         a = (t / 900.0) * 2 * math.pi - k * 0.42
-        a += 0.6 * math.sin(a)                       # they bunch up and spread out as they turn
+        a += 0.6 * math.sin(a)
         x = cx + int(20 * math.cos(a - math.pi / 2))
         y = cy + int(20 * math.sin(a - math.pi / 2))
         shade = 255 - 30 * k
         pygame.draw.circle(screen, (shade, shade, shade), (x, y), 3 if k else 4)
 
 
-def _boot_frame(screen, label, t, fade=0.0):
+def _boot_frame(screen, label, t, fade=0.0, progress=None):
     from pyos import logo
     w, h = screen.get_size()
     screen.fill(DARK)
     screen.blit(logo.surface(120), (w // 2 - 60, h // 2 - 160))
     ui.text(screen, "SnakeyOS", w // 2, h // 2 - 4, (236, 238, 246), ui.font(32, bold=True), center=True)
-    _dots(screen, w // 2, h // 2 + 90, t)
-    ui.text(screen, label, w // 2, h // 2 + 140, SOFT, ui.font(13), center=True)
+    if progress is not None:
+        bw = 220
+        bx, by = w // 2 - bw // 2, h // 2 + 64
+        pygame.draw.rect(screen, (38, 42, 56), (bx, by, bw, 6), 0, 3)
+        fw = max(6, int(bw * max(0.0, min(1.0, progress))))
+        pygame.draw.rect(screen, (230, 236, 248), (bx, by, fw, 6), 0, 3)
+    else:
+        _dots(screen, w // 2, h // 2 + 90, t)
+    ui.text(screen, label, w // 2, h // 2 + 124, SOFT, ui.font(13), center=True)
     _cover(screen, fade)
     pygame.display.flip()
 
 
 def splash(screen, steps, boot=False):
-    """Show the logo while steps (a list of (label, fn)) run one by one.
-    boot: the full animation (fade in, turning dots, fade out)."""
+    """Show the logo while steps (a list of (label, fn)) run one by one."""
     t0 = _ms()
     if boot:
-        while _since(t0) < 700:                      # fade in
-            _boot_frame(screen, "", _since(t0), 1.0 - _since(t0) / 700.0)
+        while _since(t0) < 550:
+            _boot_frame(screen, "", _since(t0), 1.0 - _since(t0) / 550.0, 0.02)
             _pump()
-    for label, fn in steps:
+    total = max(1, len(steps))
+    for i, (label, fn) in enumerate(steps):
         start = _ms()
-        _boot_frame(screen, label, _since(t0))
+        prog = (i + 0.4) / total
+        _boot_frame(screen, label, _since(t0), 0.0, prog if boot else None)
         try:
             fn()
         except Exception:
             pass
-        while boot and _since(start) < 450:          # long enough to read, and the dots keep turning
-            _boot_frame(screen, label, _since(t0))
+        while boot and _since(start) < 340:
+            _boot_frame(screen, label, _since(t0), 0.0, (i + 1) / total)
             _pump()
     if boot:
         end = _ms()
-        while _since(end) < 400:                     # fade out
-            _boot_frame(screen, "Listo", _since(t0), _since(end) / 400.0)
+        while _since(end) < 350:
+            _boot_frame(screen, "Listo", _since(t0), _since(end) / 350.0, 1.0)
             _pump()
 
 
 # ---- what the user screens share ----
 
-_back = None
-
-
 def _backdrop(screen):
-    """The wallpaper, darkened, with the clock and the date at the top."""
     global _back
     w, h = screen.get_size()
     if _back is None or _back.get_size() != (w, h):
@@ -113,23 +124,27 @@ def _backdrop(screen):
             wm._cached_wallpaper = wm.wallpaper()
         _back = pygame.Surface((w, h))
         _back.blit(wm._cached_wallpaper, (0, 0))
-        _cover(_back, 0.45)
+        _cover(_back, 0.42)
     screen.blit(_back, (0, 0))
     t = time.localtime()
-    ui.text(screen, "%02d:%02d" % (t[3], t[4]), w // 2, 70, WHITE, ui.font(44, bold=True), center=True)
-    ui.text(screen, "%s, %d de %s" % (DAYS[t[6]], t[2], MONTHS[t[1] - 1]), w // 2, 130, (210, 214, 226),
+    ui.text(screen, "%02d:%02d" % (t[3], t[4]), w // 2, 70, WHITE, ui.font(48, bold=True), center=True)
+    ui.text(screen, "%s, %d de %s" % (DAYS[t[6]], t[2], MONTHS[t[1] - 1]), w // 2, 134, (220, 224, 236),
             ui.font(16), center=True)
 
 
 def _card(screen, rect):
-    panel = pygame.Surface(rect.size, pygame.SRCALPHA)
-    panel.fill((0, 0, 0, 0))
-    pygame.draw.rect(panel, (20, 22, 32, 215), (0, 0, rect.w, rect.h), 0, 18)
+    key = (rect.w, rect.h)
+    panel = _card_cache.get(key)
+    if panel is None:
+        if len(_card_cache) > 8:
+            _card_cache.clear()
+        panel = glass.panel(rect.w, rect.h, 20, 190, tint=(22, 26, 38), border=True)
+        _card_cache[key] = panel
+    screen.blit(glass.shadow(rect.w, rect.h, 20, 12), (rect.x - 12, rect.y - 12))
     screen.blit(panel, rect.topleft)
 
 
 def avatar(screen, name, center, radius):
-    """A round picture with the user's initial, in a colour of its own."""
     color = AVATAR_COLORS[sum(name.encode()) % len(AVATAR_COLORS)]
     pygame.draw.circle(screen, (255, 255, 255), center, radius + 2)
     pygame.draw.circle(screen, color, center, radius)
@@ -151,7 +166,6 @@ def _power_buttons(form, w, h):
 
 
 def _people(users):
-    """The accounts shown on the user screen: everyone but root, or root if alone."""
     names = sorted(n for n in users.accounts() if n != "root")
     return names or ["root"]
 
@@ -159,7 +173,6 @@ def _people(users):
 # ---- first boot: create the account ----
 
 def first_run(screen):
-    """No accounts yet (only root): ask for a name and an optional password."""
     from kernel import users
     w, h = screen.get_size()
     card = pygame.Rect(w // 2 - 210, h // 2 - 150, 420, 330)
@@ -174,12 +187,15 @@ def first_run(screen):
         n = name.text.strip().lower().replace(" ", "")
         if not n or not all(c.isalpha() or c.isdigit() or c in "-_." for c in n):
             state["message"] = "Escribe un nombre (letras y numeros)"
+            _sfx("error")
             return
         try:
             users.useradd(n, pw.text, "administrador")
+            _sfx("notify")
             state["done"] = n
         except Exception as e:
             state["message"] = str(e)
+            _sfx("error")
 
     name.on_enter = lambda _: setattr(pw, "focus", True) or setattr(name, "focus", False)
     pw.on_enter = create
@@ -208,8 +224,6 @@ def first_run(screen):
 # ---- the user screen ----
 
 def choose_user(screen, only=None, locked=False):
-    """Pick a user and type the password (if the account has one). Returns the name.
-    only: show just that user (the lock screen)."""
     from kernel import users
     w, h = screen.get_size()
     names = [only] if only else _people(users)
@@ -228,8 +242,10 @@ def choose_user(screen, only=None, locked=False):
         name = names[state["chosen"]]
         try:
             users.login(name, pw.text)
+            _sfx("notify")
             state["done"] = name
         except users.PermissionError:
+            _sfx("error")
             state["message"] = "Contrasena incorrecta. Intentalo de nuevo."
             state["shake"] = _ms()
             pw.set("")
@@ -251,6 +267,7 @@ def choose_user(screen, only=None, locked=False):
             if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and len(names) > 1:
                 hit = [i for i, r in enumerate(tiles) if r.collidepoint(pos)]
                 if hit:
+                    _sfx("click")
                     pick(hit[0])
                     continue
             if ev.type == pygame.KEYDOWN and not pw.text:
@@ -264,10 +281,10 @@ def choose_user(screen, only=None, locked=False):
                 submit()
                 continue
             form.event(ev, pos)
-            pw.focus = pw.visible                  # typing always goes to the password
+            pw.focus = pw.visible
         _backdrop(screen)
         dx = 0
-        if state["shake"] and _since(state["shake"]) < 400:   # the card shakes "no"
+        if state["shake"] and _since(state["shake"]) < 400:
             dx = int(10 * math.sin(_since(state["shake"]) / 25.0))
         box = card.move(dx, 0)
         _card(screen, box)
@@ -281,7 +298,7 @@ def choose_user(screen, only=None, locked=False):
         form.draw(screen)
         if state["message"]:
             ui.text(screen, state["message"], box.centerx, box.bottom - 30, RED, ui.font(13), center=True)
-        if len(names) > 1:                         # the other users, bottom left
+        if len(names) > 1:
             for i, r in enumerate(tiles):
                 if i == state["chosen"]:
                     _card(screen, r)
@@ -295,28 +312,25 @@ def choose_user(screen, only=None, locked=False):
 
 
 def welcome(screen, name):
-    """'Te damos la bienvenida' with the turning dots, then a fade to the desktop."""
     w, h = screen.get_size()
     t0 = _ms()
-    while _since(t0) < 1300:
+    while _since(t0) < 1100:
         _backdrop(screen)
         avatar(screen, name, (w // 2, h // 2 - 60), 44)
         ui.text(screen, "Te damos la bienvenida, %s" % name, w // 2, h // 2 + 4, WHITE, ui.font(22, bold=True),
                 center=True)
         _dots(screen, w // 2, h // 2 + 80, _since(t0))
-        _cover(screen, max(0.0, (_since(t0) - 900) / 400.0))
+        _cover(screen, max(0.0, (_since(t0) - 750) / 350.0))
         pygame.display.flip()
         _pump()
 
 
 def session(screen):
-    """The start of a session at boot: create the first account if there is none,
-    then the user screen and the welcome. Returns the user's name."""
     from kernel import users
     if not [n for n in users.accounts() if n != "root"]:
         name = first_run(screen)
         if users.accounts()[name]["hash"]:
-            name = choose_user(screen, name)       # type the new password once, as on any system
+            name = choose_user(screen, name)
         else:
             users.login(name, "")
     else:
@@ -326,24 +340,19 @@ def session(screen):
 
 
 def login(screen):
-    """From the text console: ask only if some account has a password."""
     from kernel import users
     if not any(a["hash"] for a in users.accounts().values()):
-        return users.whoami()                         # no passwords: no login screen
+        return users.whoami()
     return choose_user(screen)
 
 
 def lock_screen(wm):
-    """Lock the screen (Super+L, or when it wakes up if Settings says so): the
-    user screen for the user who is in, until the password is typed. Without a
-    password it is only a curtain: Enter goes back."""
     from kernel import users
     choose_user(wm.screen, users.whoami(), locked=True)
     wm.dirty = True
 
 
 def log_out(wm):
-    """Close every window and go back to the user screen; then a new session."""
     for win in list(wm.windows):
         wm.close(win)
     wm.launcher = None

@@ -38,7 +38,15 @@ def uses_wsl() -> bool:
 
 def host_path(p: Path) -> str:
     """A path as the QEMU process will see it."""
-    return wsl_path(p) if uses_wsl() else str(p)
+    if uses_wsl():
+        return wsl_path(p)
+    try:
+        rel = os.path.relpath(p, Path.cwd())
+        if " " not in rel:
+            return rel
+    except ValueError:
+        pass
+    return str(p)
 
 
 def accel_options():
@@ -56,7 +64,7 @@ def accel_options():
             kvm = subprocess.run(["wsl", "-e", "test", "-w", "/dev/kvm"], capture_output=True).returncode == 0
         return ["-accel", "kvm", "-cpu", "host", "-accel", "tcg"] if kvm else []
     if sys.platform == "win32":
-        return ["-accel", "whpx,kernel-irqchip=off", "-accel", "tcg"]
+        return ["-accel", "whpx,kernel-irqchip=off", "-cpu", "max", "-accel", "tcg"]
     if sys.platform == "darwin":
         return ["-accel", "hvf", "-accel", "tcg"]
     return []
