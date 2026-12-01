@@ -4,7 +4,7 @@
 # processes, the console. SnakeyOS (pyos/) is what people use on top of it: the
 # desktop, the apps, the web browser, fonts, sounds and images.
 NAME = "SnakeyOS"
-VERSION = "1.2.1"          # the version this image was built as; updates write theirs in /etc/version
+VERSION = "1.4.0"          # the version this image was built as; updates write theirs in /etc/version
 
 
 _running = None
@@ -37,7 +37,7 @@ def kernel_version():
 
 
 def banner():
-    return "%s %s sobre PyKernel %s" % (NAME, VERSION, kernel_version())
+    return "%s %s sobre PyKernel %s" % (NAME, version(), kernel_version())
 
 
 running_version()          # remembered at boot
