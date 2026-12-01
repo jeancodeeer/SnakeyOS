@@ -1,6 +1,8 @@
 //! PyKernel: the minimal Rust layer (CPU bring-up, IDT, context switch, MicroPython launch).
 #![no_std]
 #![no_main]
+#![allow(unknown_lints)]
+#![allow(x86_softfloat_sse)]
 
 #[cfg(target_arch = "x86_64")] mod boot;
 #[cfg(target_arch = "x86_64")] mod cpu;
