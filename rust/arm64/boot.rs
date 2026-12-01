@@ -275,6 +275,7 @@ fault_trampoline:
 boot_stack: .skip 0x80000
 .global boot_stack_top
 boot_stack_top:
+.text
 "#
 );
 

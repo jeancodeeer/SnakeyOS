@@ -66,6 +66,7 @@ extern "C" {
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
     r#"
+.section .text, "ax"
 .global rk_try
 rk_try:
     push rbp
@@ -92,6 +93,7 @@ rk_try:
 #[cfg(target_arch = "aarch64")]
 core::arch::global_asm!(
     r#"
+.section .text, "ax"
 .global rk_try
 rk_try:
     stp x29, x30, [sp, #-16]!
