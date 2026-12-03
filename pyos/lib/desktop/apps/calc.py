@@ -1,4 +1,7 @@
 # Calculator: macOS Liquid Glass calculator with keyboard, clipboard, and safe math.
+# "Cientifica" adds trigonometry (degrees or radians), logarithms, powers,
+# roots and factorials; "Historial" lists the last results to reuse them
+# (Ctrl+H). Keys: digits, + - * / ^ ! % = Enter, Backspace, Esc.
 import math
 import time
 import pygame
@@ -13,6 +16,15 @@ LAYOUT = (
     ("0", "digit"), (".", "digit"), ("⌫", "util"), ("=", "op"),
 )
 
+# scientific keys, in rows of three, shown left of the basic ones
+SCI_LAYOUT = (
+    ("sin", "fn"), ("cos", "fn"), ("tan", "fn"),
+    ("ln", "fn"), ("log", "fn"), ("π", "fn"),
+    ("√", "fn"), ("x²", "fn"), ("x^y", "op"),
+    ("1/x", "fn"), ("n!", "fn"), ("e", "fn"),
+    ("10^x", "fn"), ("e^x", "fn"), ("Rad", "fn"),
+)
+
 _KEY_NORMALIZE = {
     "*": "×",
     "/": "÷",
@@ -20,6 +32,8 @@ _KEY_NORMALIZE = {
     "AC": "C",
     "c": "C",
     ",": ".",
+    "^": "x^y",
+    "!": "n!",
     "\r": "=",
     "\n": "=",
 }
@@ -82,9 +96,64 @@ def _apply(lhs, op, rhs):
             if rhs == 0:
                 return False, 0.0
             res = lhs / rhs
+        elif op == "^":
+            if lhs == 0 and rhs < 0:
+                return False, 0.0
+            res = lhs ** rhs
+            if isinstance(res, complex):
+                return False, 0.0
         else:
             return False, 0.0
         if math.isnan(res) or math.isinf(res):
+            return False, 0.0
+        return True, res
+    except (OverflowError, ZeroDivisionError, ValueError, TypeError):
+        return False, 0.0
+
+
+def _unary(name, v, degrees):
+    """(ok, value) of a scientific key applied to v."""
+    try:
+        if name in ("sin", "cos", "tan"):
+            x = v * math.pi / 180.0 if degrees else v
+            if name == "tan" and degrees and abs((v % 180) - 90) < 1e-9:
+                return False, 0.0
+            res = getattr(math, name)(x)
+            if abs(res) < 1e-12:
+                res = 0.0
+            elif abs(res - round(res)) < 1e-12:
+                res = float(round(res))
+        elif name == "ln":
+            res = math.log(v)
+        elif name == "log":
+            res = math.log(v) / math.log(10)
+            if abs(res - round(res)) < 1e-12:
+                res = float(round(res))
+        elif name == "√":
+            if v < 0:
+                return False, 0.0
+            res = math.sqrt(v)
+        elif name == "x²":
+            res = v * v
+        elif name == "1/x":
+            if v == 0:
+                return False, 0.0
+            res = 1.0 / v
+        elif name == "n!":
+            if v < 0 or v != int(v) or v > 170:
+                return False, 0.0
+            res = 1
+            for i in range(2, int(v) + 1):
+                res *= i
+            if res > 10 ** 15:
+                res = float(res)
+        elif name == "10^x":
+            res = 10.0 ** v
+        elif name == "e^x":
+            res = math.exp(v)
+        else:
+            return False, 0.0
+        if isinstance(res, float) and (math.isnan(res) or math.isinf(res)):
             return False, 0.0
         return True, res
     except (OverflowError, ZeroDivisionError, ValueError):
@@ -181,7 +250,7 @@ class _CalcButton(ui.Widget):
         active_op = (
             self.kind == "op"
             and self.label != "="
-            and self.app.op == self.label
+            and (self.app.op == self.label or (self.app.op == "^" and self.label == "x^y"))
             and self.app._awaiting_rhs
             and not self.app.just_evaled
         )
@@ -239,6 +308,9 @@ class Calculator(App):
 
     def __init__(self, win):
         App.__init__(self, win)
+        self.sci = False
+        self.degrees = True
+        self.history = []          # [(expression, result)], newest last
         self.expr = ""
         self.current = "0"
         self.result = "0"
@@ -262,6 +334,15 @@ class Calculator(App):
             self.form.add(btn)
             self._buttons[label] = btn
 
+        for label, kind in SCI_LAYOUT:
+            btn = _CalcButton((0, 0, 40, 40), label, "util" if kind == "fn" else "op",
+                              lambda k=label: self.press(k), self)
+            btn.visible = False
+            self.form.add(btn)
+            self._buttons[label] = btn
+        self._mode_rect = pygame.Rect(0, 0, 10, 10)
+        self._hist_rect = pygame.Rect(0, 0, 10, 10)
+
         self._aliases = [
             _KeyAlias("*", self._buttons["×"].rect),
             _KeyAlias("/", self._buttons["÷"].rect),
@@ -275,13 +356,27 @@ class Calculator(App):
         card_h = max(68, min(104, int(h * 0.24)))
         self.card_rect = pygame.Rect(pad, 10, max(120, w - 2 * pad), card_h)
 
+        f = ui.font(11, bold=True)
+        mw = ui.width("Basica", f) + 16
+        self._mode_rect = pygame.Rect(self.card_rect.x + 10, self.card_rect.y + 8, mw, f.get_height() + 6)
+        self._hist_rect = pygame.Rect(self._mode_rect.right + 6, self._mode_rect.y,
+                                      ui.width("Historial", f) + 16, self._mode_rect.h)
+
         top = self.card_rect.bottom + 12
-        avail_w = max(120, w - 2 * pad - 3 * gap)
+        ncols = 7 if self.sci else 4
+        avail_w = max(120, w - 2 * pad - (ncols - 1) * gap)
         avail_h = max(120, h - top - pad - 4 * gap)
-        bw = avail_w // 4
+        bw = avail_w // ncols
         bh = avail_h // 5
-        rem_x = (w - 2 * pad - (bw * 4 + gap * 3)) // 2
+        rem_x = (w - 2 * pad - (bw * ncols + gap * (ncols - 1))) // 2
         x0 = pad + max(0, rem_x)
+        for i, (label, _) in enumerate(SCI_LAYOUT):
+            btn = self._buttons[label]
+            btn.visible = self.sci
+            col, row = i % 3, i // 3
+            btn.rect = pygame.Rect(x0 + col * (bw + gap), top + row * (bh + gap), bw, bh)
+        if self.sci:
+            x0 += 3 * (bw + gap)
 
         for i, (label, _) in enumerate(LAYOUT):
             col, row = i % 4, i // 4
@@ -295,6 +390,53 @@ class Calculator(App):
 
     def resized(self, w, h):
         self._layout(w, h)
+
+    def toggle_sci(self):
+        self.sci = not self.sci
+        try:
+            if self.sci:
+                self._sci_extra = 3 * max(56, (self.win.w - 24) // 4 + 8)
+                self.win.resize(self.win.w + self._sci_extra, self.win.h)
+            else:
+                self.win.resize(max(260, self.win.w - getattr(self, "_sci_extra", 0)), self.win.h)
+        except Exception:
+            pass
+        self._layout(self.win.w, self.win.h)
+        _sfx("click")
+
+    def _remember(self, expr, value):
+        self.history.append((expr.rstrip(" ="), _fmt(value)))
+        if len(self.history) > 40:
+            del self.history[0]
+
+    def _recall(self, s):
+        self.acc = None if self.op is None else self.acc
+        self.current = s
+        self.result = s
+        self.fresh = True
+        self.just_evaled = self.op is None
+        self._awaiting_rhs = False
+        _sfx("click")
+
+    def show_history(self):
+        from desktop import wm
+        if not self.history:
+            items = [("(sin calculos todavia)", lambda: None)]
+        else:
+            items = []
+            for expr, res in reversed(self.history[-14:]):
+                label = "%s = %s" % (expr, res)
+                if len(label) > 44:
+                    label = label[:41] + "..."
+                items.append((label, lambda r=res: self._recall(r)))
+            items += [None, ("Copiar el historial", self._copy_history),
+                      ("Borrar el historial", lambda: self.history.clear())]
+        mx, my = wm.wm.mouse
+        wm.wm.context_menu((mx, my), items)
+
+    def _copy_history(self):
+        from desktop import clipboard
+        clipboard.set("\n".join("%s = %s" % h for h in self.history))
 
     def _set_error(self):
         self.current = "Error"
@@ -310,6 +452,57 @@ class Calculator(App):
 
     def press(self, k):
         k = _KEY_NORMALIZE.get(k, k)
+
+        if k == "Rad":
+            self.degrees = not self.degrees
+            self._buttons["Rad"].label = "Rad" if self.degrees else "Deg"
+            _sfx("click")
+            return
+
+        if k in ("π", "e"):
+            v = math.pi if k == "π" else math.e
+            if self.just_evaled or self.current == "Error":
+                self.acc = None
+                self.op = None
+                self.expr = ""
+                self.just_evaled = False
+            self.current = self.result = _fmt(v)
+            self.fresh = True
+            self._awaiting_rhs = False
+            _sfx("click")
+            return
+
+        if k in ("sin", "cos", "tan", "ln", "log", "√", "x²", "1/x", "n!", "10^x", "e^x"):
+            if self.current == "Error":
+                _sfx("error")
+                return
+            v = _to_num(self.current)
+            ok, res = _unary(k, v, self.degrees)
+            shown = {"x²": "sqr", "1/x": "1/", "n!": "fact", "10^x": "10^", "e^x": "e^"}.get(k, k)
+            label = "%s(%s)" % (shown, _fmt(v))
+            if not ok:
+                self.expr = label
+                self._set_error()
+                return
+            s = _fmt(res)
+            prefix = "%s %s " % (_fmt(self.acc), self.op) if self.op is not None and self.acc is not None else ""
+            self.expr = prefix + label + ("" if prefix else " =")
+            if not prefix:
+                self._remember(label, res)
+            self.current = s
+            self.result = s
+            self.fresh = True
+            self.just_evaled = not prefix
+            self._awaiting_rhs = False
+            if self.just_evaled:
+                self.acc = None
+                self.op = None
+            self.ans = res
+            _sfx("click")
+            return
+
+        if k == "x^y":
+            k = "^"
 
         if k == "C":
             self.expr = ""
@@ -429,7 +622,7 @@ class Calculator(App):
             _sfx("click")
             return
 
-        if k in ("+", "-", "×", "÷"):
+        if k in ("+", "-", "×", "÷", "^"):
             if self.current == "Error":
                 _sfx("error")
                 return
@@ -468,6 +661,7 @@ class Calculator(App):
                     self._set_error()
                     return
                 s = _fmt(res_val)
+                self._remember(self.expr, res_val)
                 self.current = s
                 self.result = s
                 self.ans = res_val
@@ -576,23 +770,30 @@ class Calculator(App):
             surf.blit(glass.panel(cr.w, cr.h, radius=14, alpha=34, border=False), cr.topleft)
 
         inner_w = max(40, cr.w - 28)
-        badge_w = 0
+        pf = ui.font(11, bold=True)
+        for rect, label, on in ((self._mode_rect, "Basica" if self.sci else "Cientifica", self.sci),
+                                (self._hist_rect, "Historial", False)):
+            ui.box(surf, rect, pal["badge_bg"] if on else pal["card_bg"], pal["card_border"], rect.h // 2)
+            ui.text(surf, label, rect.centerx, rect.y + 3, pal["badge_fg"] if on else pal["expr"], pf,
+                    rect.w - 6, center=True)
+        badge_w = self._hist_rect.right - cr.x - 4
         if self._copied_at is not None:
             bf = ui.font(11, bold=True)
             label = "Copiado"
             bw = ui.width(label, bf) + 14
             bh = bf.get_height() + 4
-            bx, by = cr.x + 12, cr.y + 10
+            bx, by = self._hist_rect.right + 6, cr.y + 10
             ui.box(surf, (bx, by, bw, bh), pal["badge_bg"], None, bh // 2)
             ui.text(surf, label, bx + 7, by + 2, pal["badge_fg"], bf)
-            badge_w = bw + 8
+            badge_w += bw + 8
 
         if self.expr:
             ef = ui.font(12)
             expr_max = max(24, inner_w - badge_w)
             es = ui.fit(self.expr, expr_max, ef)
             ew = ui.width(es, ef)
-            ui.text(surf, es, cr.right - 14 - ew, cr.y + 11, pal["expr"], ef)
+            ui.text(surf, es, cr.right - 14 - ew, cr.y + (30 if self.sci and ew > inner_w - badge_w - 20 else 11),
+                    pal["expr"], ef)
 
         vf, shown = self._pick_value_font(self.result, inner_w)
         vw = ui.width(shown, vf)
@@ -603,10 +804,20 @@ class Calculator(App):
         self.form.draw(surf)
 
     def event(self, ev, pos):
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and pos is not None:
+            if self._mode_rect.collidepoint(pos):
+                self.toggle_sci()
+                return True
+            if self._hist_rect.collidepoint(pos):
+                self.show_history()
+                return True
         if ev.type == pygame.KEYDOWN:
             if ui.ctrl(ev):
                 if ev.key == pygame.K_c:
                     self._copy_result()
+                    return True
+                if ev.key == pygame.K_h:
+                    self.show_history()
                     return True
                 if ev.key == pygame.K_v:
                     return self._paste_number()
@@ -621,7 +832,7 @@ class Calculator(App):
                 btn = "C"
             elif ev.unicode:
                 ch = ev.unicode
-                if ch in "0123456789+-*/%=.," or ch in ("c", "C"):
+                if ch in "0123456789+-*/%=.,^!" or ch in ("c", "C"):
                     btn = _KEY_NORMALIZE.get(ch, ch)
             if btn is None:
                 btn = _KP_MAP.get(ev.key)
