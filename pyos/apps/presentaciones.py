@@ -8,6 +8,7 @@
 # screen (arrows or click to move, Esc to stop). Saved like PowerPoint does:
 # .pptx (PowerPoint, LibreOffice Impress and Google Slides open it), and
 # also .pdf (one page per slide) or .json.
+# The arrows, Home and End move the text cursor; Ctrl+Z / Ctrl+Y undo and redo.
 import json
 import os
 import time
@@ -195,6 +196,12 @@ class App(Base):
         self.current = 0
         self.editing = "title"
         self.modified = False
+        self.cpos = None              # the text cursor in the part being edited (None: at the end)
+        self._cpos_key = None
+        self._undo = []
+        self._redo = []
+        self._undo_kind = None
+        self._force_close = False
 
         self._last_size = (win.w, win.h)
         self._rail_scroll = 0.0
@@ -219,6 +226,9 @@ class App(Base):
                 ("Exportar a PowerPoint (.pptx)", lambda: self.export("pptx")),
             ]),
             ("Diapositiva", [
+                ("Deshacer (Ctrl+Z)", self.undo),
+                ("Rehacer (Ctrl+Y)", lambda: self.undo(True)),
+                None,
                 ("Nueva diapositiva", self.add),
                 ("Duplicar diapositiva", self.duplicate),
                 ("Borrar diapositiva", self.remove),
@@ -429,8 +439,35 @@ class App(Base):
 
         return dirty
 
+    # ---- undo ----
+    def _snap(self, kind=None):
+        """Remember the slides before a change (typing in a row is one step)."""
+        if kind and kind == self._undo_kind and self._undo:
+            return
+        self._undo_kind = kind
+        self._undo.append(([dict(s) for s in self.slides], self.current, self.theme))
+        if len(self._undo) > 60:
+            del self._undo[0]
+        self._redo = []
+
+    def undo(self, redo=False):
+        src, dst = (self._redo, self._undo) if redo else (self._undo, self._redo)
+        if not src:
+            return
+        dst.append(([dict(s) for s in self.slides], self.current, self.theme))
+        self.slides, self.current, self.theme = src.pop()
+        self._undo_kind = None
+        self.cpos = None
+        self.modified = True
+        self._thumb_cache.clear()
+        self._clamp_current()
+        self._ensure_rail_visible()
+        self._update_title()
+        _sfx("click")
+
     # ---- slides ----
     def add(self):
+        self._snap()
         self._clamp_current()
         self._start_stage_fade()
         self.slides.insert(self.current + 1, {"title": "Nueva diapositiva", "body": ""})
@@ -442,6 +479,7 @@ class App(Base):
         _sfx("click")
 
     def duplicate(self):
+        self._snap()
         self._clamp_current()
         self._start_stage_fade()
         cur = self.slide()
@@ -455,6 +493,7 @@ class App(Base):
 
     def remove(self):
         if len(self.slides) > 1:
+            self._snap()
             self._start_stage_fade()
             del self.slides[self.current]
             self.current = min(self.current, len(self.slides) - 1)
@@ -467,6 +506,7 @@ class App(Base):
     def shift(self, d):
         j = self.current + d
         if 0 <= j < len(self.slides):
+            self._snap()
             self.slides[self.current], self.slides[j] = self.slides[j], self.slides[self.current]
             self.current = j
             self.modified = True
@@ -475,6 +515,7 @@ class App(Base):
             _sfx("click")
 
     def next_theme(self):
+        self._snap()
         self.theme = (self.theme + 1) % len(THEMES)
         self._thumb_cache.clear()
         self.modified = True
@@ -483,6 +524,15 @@ class App(Base):
 
     # ---- files ----
     def new(self):
+        if self.modified and not getattr(self, "_discard", False):
+            def answer(ok):
+                if ok:
+                    self._discard = True
+                    self.new()
+                    self._discard = False
+            ui.confirm("Presentacion nueva", "Hay cambios sin guardar. Descartarlos?", answer)
+            return
+        self._undo, self._redo = [], []
         self._start_stage_fade()
         self.slides = [{"title": "Titulo", "body": ""}]
         self.current, self.path = 0, DEFAULT
@@ -602,7 +652,7 @@ class App(Base):
         ui.ask("Abrir", "Ruta de la presentacion:", self.path, chosen)
 
     # ---- drawing a slide at any size ----
-    def render(self, surf, rect, slide, editing=None):
+    def render(self, surf, rect, slide, editing=None, caret=None):
         if rect.w <= 0 or rect.h <= 0:
             return
         bg, title_c, text_c, accent = THEMES[self.theme]
@@ -627,10 +677,18 @@ class App(Base):
             ui.text(surf, "Titulo de la diapositiva", x, y, ph_col, tf, max_w=max_tw)
             y += tf.get_height()
         else:
+            at = len(title_str) if caret is None or editing != "title" else caret
+            used = 0
+            placed = False
             for line in title_lines:
                 w_drawn = ui.text(surf, line, x, y, title_c, tf, max_w=max_tw)
-                caret_x = x + w_drawn + 1
-                caret_y = y
+                if not placed:
+                    caret_x = x + w_drawn + 1
+                    caret_y = y
+                    if at <= used + len(line):
+                        caret_x = x + ui.width(line[:max(0, at - used)], tf) + 1
+                        placed = True
+                used += len(line) + 1
                 y += tf.get_height()
 
         if editing == "title":
@@ -656,20 +714,31 @@ class App(Base):
             y += bf.get_height() + int(8 * s)
         else:
             last_idx = len(points) - 1
+            at = len(body_str) if caret is None or editing != "body" else caret
+            start = 0
             for p_idx, point in enumerate(points):
+                here = editing == "body" and start <= at <= start + len(point)
+                if here:
+                    last_idx = p_idx                         # the caret is in this point
+                off = at - start
+                start += len(point) + 1
                 if not point.strip() and editing != "body":
                     continue
                 if y + bf.get_height() > bottom_limit:
                     break
                 pygame.draw.circle(surf, accent, (x + int(8 * s), y + bf.get_height() // 2), max(2, int(6 * s)))
                 wrapped = ui.wrap(point, max_bw, bf) or [""]
+                used = 0
                 for line in wrapped:
                     if y + bf.get_height() > bottom_limit:
                         break
                     w_drawn = ui.text(surf, line, x + int(30 * s), y, text_c, bf, max_w=max_bw)
-                    if p_idx == last_idx:
+                    if p_idx == last_idx and (not here or used <= off):
                         b_caret_x = x + int(30 * s) + w_drawn + 1
+                        if here and off <= used + len(line):
+                            b_caret_x = x + int(30 * s) + ui.width(line[:max(0, off - used)], bf) + 1
                         b_caret_y = y
+                    used += len(line) + 1
                     y += bf.get_height() + int(6 * s)
                 y += int(8 * s)
 
@@ -762,13 +831,13 @@ class App(Base):
         if self._fade_from is not None and self._fade_t0 is not None and self._fade_from.get_size() == st.size:
             if self._fade_to is None or self._fade_to.get_size() != st.size:
                 self._fade_to = pygame.Surface(st.size)
-            self.render(self._fade_to, pygame.Rect(0, 0, st.w, st.h), self.slide(), self.editing)
+            self.render(self._fade_to, pygame.Rect(0, 0, st.w, st.h), self.slide(), self.editing, self._caret())
             surf.blit(self._fade_from, st.topleft)
             self._fade_to.set_alpha(self._fade_alpha)
             surf.blit(self._fade_to, st.topleft)
             self._fade_to.set_alpha(255)
         else:
-            self.render(surf, st, self.slide(), self.editing)
+            self.render(surf, st, self.slide(), self.editing, self._caret())
 
         pygame.draw.rect(surf, pal["slide_border"], st, 1)
 
@@ -935,6 +1004,33 @@ class App(Base):
             return idx
         return -1
 
+    def _caret(self):
+        """The cursor position in the text being edited."""
+        key = "title" if self.editing == "title" else "body"
+        if self._cpos_key != (self.current, self.editing) or self.cpos is None:
+            self._cpos_key = (self.current, self.editing)
+            self.cpos = len(self.slide().get(key, ""))
+        return min(self.cpos, len(self.slide().get(key, "")))
+
+    def _edit(self, sl, key, text, cpos, kind):
+        self._snap(kind)
+        sl[key] = text
+        self.cpos = cpos
+        self.modified = True
+        self._update_title()
+
+    def close(self):
+        if self.modified and not self._force_close:
+            from desktop import wm
+
+            def answer(discard):
+                if discard:
+                    self._force_close = True
+                    wm.wm.close(self.win)
+            ui.confirm("Presentacion sin guardar", "Hay cambios sin guardar. Cerrar sin guardar?", answer)
+            return False
+        return True
+
     def event(self, ev, pos):
         if self.menu.event(ev, pos) or self.form.event(ev, pos):
             return True
@@ -973,6 +1069,41 @@ class App(Base):
             key = "title" if self.editing == "title" else "body"
             sl = self.slide()
             s = sl.get(key, "")
+            c = self._caret()
+            if ui.ctrl(ev) and ev.key in (pygame.K_z, pygame.K_y):
+                self.undo(redo=ev.key == pygame.K_y or ui.shift(ev))
+                return True
+            if ev.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_HOME, pygame.K_END, pygame.K_UP, pygame.K_DOWN):
+                self._undo_kind = None
+                if ev.key == pygame.K_LEFT:
+                    self.cpos = max(0, c - 1)
+                elif ev.key == pygame.K_RIGHT:
+                    self.cpos = min(len(s), c + 1)
+                else:
+                    ls = s.rfind("\n", 0, c) + 1              # where this point (line) starts
+                    le = s.find("\n", c)
+                    le = len(s) if le < 0 else le
+                    if ev.key == pygame.K_HOME:
+                        self.cpos = ls
+                    elif ev.key == pygame.K_END:
+                        self.cpos = le
+                    elif ev.key == pygame.K_UP:
+                        if ls == 0:
+                            self.cpos = 0
+                        else:
+                            pls = s.rfind("\n", 0, ls - 1) + 1
+                            self.cpos = min(pls + c - ls, ls - 1)
+                    elif le == len(s):
+                        self.cpos = len(s)
+                    else:
+                        nle = s.find("\n", le + 1)
+                        nle = len(s) if nle < 0 else nle
+                        self.cpos = min(le + 1 + c - ls, nle)
+                return True
+            if ev.key == pygame.K_DELETE:
+                if c < len(s):
+                    self._edit(sl, key, s[:c] + s[c + 1:], c, "del")
+                return True
 
             if ev.key == pygame.K_F5:
                 self.present()
@@ -1009,32 +1140,24 @@ class App(Base):
                 if key == "title":
                     pasted = pasted.replace("\n", " ")
                 if pasted:
-                    sl[key] = s + pasted
-                    self.modified = True
-                    self._update_title()
+                    self._edit(sl, key, s[:c] + pasted + s[c:], c + len(pasted), None)
                 return True
             if ev.key == pygame.K_TAB:
                 self.editing = "body" if self.editing == "title" else "title"
                 _sfx("click")
                 return True
             if ev.key == pygame.K_BACKSPACE:
-                if s:
-                    sl[key] = s[:-1]
-                    self.modified = True
-                    self._update_title()
+                if c:
+                    self._edit(sl, key, s[:c - 1] + s[c:], c - 1, "bs")
                 return True
             if ev.key == pygame.K_RETURN:
                 if key == "title":
                     self.editing = "body"
                 else:
-                    sl["body"] = s + "\n"
-                    self.modified = True
-                    self._update_title()
+                    self._edit(sl, key, s[:c] + "\n" + s[c:], c + 1, None)
                 return True
             if ui.is_text_key(ev):
-                sl[key] = s + ev.unicode
-                self.modified = True
-                self._update_title()
+                self._edit(sl, key, s[:c] + ev.unicode + s[c:], c + len(ev.unicode), "type")
                 return True
             return False
 
