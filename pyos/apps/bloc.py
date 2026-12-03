@@ -125,6 +125,14 @@ class App(Base):
 
     # ---- files ----
     def new(self):
+        if self.modified and not getattr(self, "_discard", False):
+            def answer(ok):
+                if ok:
+                    self._discard = True
+                    self.new()
+                    self._discard = False
+            ui.confirm("Documento nuevo", "Hay cambios sin guardar. Descartarlos?", answer)
+            return
         self.path = None
         self.lines = [""]
         self.row = 0
@@ -1014,6 +1022,8 @@ class App(Base):
         elif c and k == pygame.K_c:
             clipboard.set(self.lines[self.row])
             ui.toast("linea copiada")
+        elif c and k == pygame.K_x:
+            self.cut_line()
         elif c and k in (pygame.K_EQUALS, pygame.K_PLUS):
             self.zoom(2)
         elif c and k == pygame.K_MINUS:
@@ -1111,7 +1121,33 @@ class App(Base):
         self.row, self.col = ms[0]
         self._scroll_to_cursor = True
 
+    def cut_line(self):
+        """Ctrl+X: the line goes to the clipboard and out of the text."""
+        clipboard.set(self.lines[self.row] + "\n")
+        self._push_undo(kind="cut", coalesce=False)
+        if len(self.lines) > 1:
+            del self.lines[self.row]
+            self.row = min(self.row, len(self.lines) - 1)
+        else:
+            self.lines[0] = ""
+        self.col = 0
+        self._doc_ver += 1
+        if not self.modified:
+            self.modified = True
+            self.update_title()
+        self._scroll_to_cursor = True
+        ui.toast("linea cortada")
+
     def close(self):
         if self.modified and self.path:
             self.save()
+        if self.modified and not getattr(self, "_force_close", False):
+            from desktop import wm
+
+            def answer(discard):
+                if discard:
+                    self._force_close = True
+                    wm.wm.close(self.win)
+            ui.confirm("Documento sin guardar", "El texto no se ha guardado. Cerrar sin guardar?", answer)
+            return False
         return True
