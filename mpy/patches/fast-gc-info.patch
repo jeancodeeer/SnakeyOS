@@ -1,0 +1,51 @@
+diff --git a/py/gc.c b/py/gc.c
+index eda6318..1005f56 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -695,8 +695,37 @@ void gc_info(gc_info_t *info) {
+     info->max_block = 0;
+     for (mp_state_mem_area_t *area = &MP_STATE_MEM(area); area != NULL; area = NEXT_AREA(area)) {
+         bool finish = false;
++        size_t total_blocks = area->gc_alloc_table_byte_len * BLOCKS_PER_ATB;
+         info->total += area->gc_pool_end - area->gc_pool_start;
+         for (size_t block = 0, len = 0, len_free = 0; !finish;) {
++            if (len == 0 && (block & 31) == 0 && block + 32 <= total_blocks) {
++                size_t skipped = 0;
++                while (block + 32 <= total_blocks) {
++                    uint64_t w;
++                    memcpy(&w, area->gc_alloc_table_start + (block >> 2), sizeof(w));
++                    if (w != 0) {
++                        break;
++                    }
++                    skipped += 32;
++                    block += 32;
++                }
++                if (skipped) {
++                    info->free += skipped;
++                    len_free += skipped;
++                    if (block == total_blocks) {
++                        if (len_free > info->max_free) {
++                            info->max_free = len_free;
++                        }
++                        finish = true;
++                    } else if (ATB_GET_KIND(area, block) == AT_HEAD) {
++                        if (len_free > info->max_free) {
++                            info->max_free = len_free;
++                        }
++                        len_free = 0;
++                    }
++                    continue;
++                }
++            }
+             MICROPY_GC_HOOK_LOOP(block);
+             size_t kind = ATB_GET_KIND(area, block);
+             switch (kind) {
+@@ -722,7 +751,7 @@ void gc_info(gc_info_t *info) {
+             }
+ 
+             block++;
+-            finish = (block == area->gc_alloc_table_byte_len * BLOCKS_PER_ATB);
++            finish = (block == total_blocks);
+             // Get next block type if possible
+             if (!finish) {
+                 kind = ATB_GET_KIND(area, block);

@@ -355,6 +355,22 @@ pub fn thread_mask(on: bool) {
     }
 }
 
+pub fn irq_dispatch(f: Obj, vec: Obj) -> Result<(), Obj> {
+    let id = (unsafe { crate::sched::rk_thread_current() } & 31) as usize;
+    unsafe { ASYNC_MASK[id] += 1; }
+    let r = protect(|| { call1(f, vec); });
+    unsafe {
+        ASYNC_MASK[id] = ASYNC_MASK[id].saturating_sub(1);
+        if ASYNC_MASK[id] == 0 {
+            let d = &mut root_list(R_DEFERRED)[id];
+            if is_set(*d) {
+                (*tls()).pending_exception = core::mem::replace(d, NONE);
+            }
+        }
+    }
+    r
+}
+
 // ---- console I/O ----
 fn raise_kbd_interrupt() {
     unsafe {

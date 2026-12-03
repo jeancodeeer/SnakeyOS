@@ -103,6 +103,15 @@ def _flush_diff(vga: ptr32, fb: ptr32, last: ptr32):
             last[i] = v
 
 
+@micropython.viper
+def _flush_row0(vga: ptr32, fb: ptr32, last: ptr32):
+    for i in range(40):
+        v = int(fb[i])
+        if v != int(last[i]):
+            vga[i] = v
+            last[i] = v
+
+
 class Console:
     def __init__(self, base=0xB8000, mirror_serial=True):
         if base == 0xB8000 and not _ARM:
@@ -129,6 +138,7 @@ class Console:
         self._last_pos = -1
         self._blank_attr = -1
         self._blank_row = b""
+        self._status_raw = bytearray(ROW_BYTES)
         _bright_backgrounds()
         self.clear()
 
@@ -370,15 +380,16 @@ class Console:
     def set_status(self, text):
         if not self.top:
             return
-        raw = bytearray(COLS * 2)
+        raw = self._status_raw
         text = text[:COLS]
+        n = len(text)
         for i in range(COLS):
-            ch = ord(text[i]) if i < len(text) else 0x20
+            ch = ord(text[i]) if i < n else 0x20
             raw[i * 2] = ch if ch < 0x80 else CP437.get(ch, 0x3F)
             raw[i * 2 + 1] = STATUS_ATTR
         self.fb[0:ROW_BYTES] = raw
         if self._vga is not None and self._screen is None:
-            memoryview(self._vga)[0:ROW_BYTES] = raw
+            _flush_row0(self._vga, self.fb, self._last_vga)
 
     # ---- scrollback ----
     def scroll_view(self, rows):

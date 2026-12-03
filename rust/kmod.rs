@@ -97,7 +97,9 @@ unsafe extern "C" fn dispatch(vec: Obj) -> Obj {
     let v = (int(vec) & 0xFF) as usize;
     interrupts::rk_irq_ack(v as u32);
     let f = root_list(R_IRQ)[v];
-    if f != NONE && f != 0 { port::call1(f, vec); }
+    if f != NONE && f != 0 {
+        if let Err(exc) = port::irq_dispatch(f, vec) { port::raise(exc); }
+    }
     NONE
 }
 static DISPATCH: py::FunFixed<py::Fn1> = py::Fun::f1(dispatch);
@@ -353,7 +355,7 @@ unsafe extern "C" fn gfx_rotate(n: usize, a: *const Obj) -> Obj {
         let drow = dpx.add((y * dw) as usize);
         for x in 0..dw as usize {
             let (ix, iy) = (ux >> 16, uy >> 16);
-            *drow.add(x) = if ux >= 0 && uy >= 0 && ix < sw && iy < sh { *spx.add((iy * sw + ix) as usize) } else { fillc };
+            *drow.add(x) = if (ix as usize) < (sw as usize) && (iy as usize) < (sh as usize) { *spx.add((iy * sw + ix) as usize) } else { fillc };
             ux += ca; uy += sa;
         }
     }

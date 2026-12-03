@@ -4,7 +4,8 @@ import micropython
 import struct
 from array import array
 
-_cross = array("i", [0] * 1024)
+_cross = array("I", [0] * 1024)
+_POLY_BIAS = 0x10000000
 
 
 def _check(buf, w, h):
@@ -194,21 +195,16 @@ def _ellipse(dp: ptr32, w: int, h: int, bx: int, by: int, ew: int, eh: int, c: i
             continue
         dy2 = (j << 1) + 1 - eh
         d2 = eh2 - dy2 * dy2
-        if d2 < 0:
-            d2 = 0
-        n = d2 << 20
-        bit = 1 << 60
-        while bit > n:
-            bit >>= 2
-        res = 0
-        while bit != 0:
-            rb = res + bit
-            if n >= rb:
-                n -= rb
-                res = (res >> 1) + bit
-            else:
-                res >>= 1
-            bit >>= 2
+        if d2 <= 0:
+            res = 0
+        else:
+            n = d2 << 20
+            res = eh << 10
+            while True:
+                nxt = (res + n // res) >> 1
+                if nxt >= res:
+                    break
+                res = nxt
         hw_fp = (ew * res) // eh_d2
         l = (cx_fp - hw_fp + 512) >> 10
         r = (cx_fp + hw_fp - 512) >> 10
@@ -219,31 +215,37 @@ def _ellipse(dp: ptr32, w: int, h: int, bx: int, by: int, ew: int, eh: int, c: i
                 l = 0
             if r >= w:
                 r = w - 1
+            lim = r - 2
             if in0:
                 ro = y0 * w
-                for x in range(l, r + 1):
+                x = l
+                while x < lim:
+                    dp[ro + x] = c; dp[ro + x + 1] = c; dp[ro + x + 2] = c; dp[ro + x + 3] = c
+                    x += 4
+                while x <= r:
                     dp[ro + x] = c
+                    x += 1
             if in1:
                 ro = y1 * w
-                for x in range(l, r + 1):
+                x = l
+                while x < lim:
+                    dp[ro + x] = c; dp[ro + x + 1] = c; dp[ro + x + 2] = c; dp[ro + x + 3] = c
+                    x += 4
+                while x <= r:
                     dp[ro + x] = c
+                    x += 1
         else:
             id2 = ieh2 - dy2 * dy2
-            if id2 < 0:
-                id2 = 0
-            in_ = id2 << 20
-            ibit = 1 << 60
-            while ibit > in_:
-                ibit >>= 2
-            ires = 0
-            while ibit != 0:
-                irb = ires + ibit
-                if in_ >= irb:
-                    in_ -= irb
-                    ires = (ires >> 1) + ibit
-                else:
-                    ires >>= 1
-                ibit >>= 2
+            if id2 <= 0:
+                ires = 0
+            else:
+                in_ = id2 << 20
+                ires = ieh << 10
+                while True:
+                    inxt = (ires + in_ // ires) >> 1
+                    if inxt >= ires:
+                        break
+                    ires = inxt
             ihw_fp = (iew * ires) // ieh_d2
             il = (cx_fp - ihw_fp + 512) >> 10
             ir = (cx_fp + ihw_fp - 512) >> 10
@@ -251,18 +253,40 @@ def _ellipse(dp: ptr32, w: int, h: int, bx: int, by: int, ew: int, eh: int, c: i
             r0 = (il - 1) if (il - 1) < w else (w - 1)
             l1 = (ir + 1) if (ir + 1) >= 0 else 0
             r1 = r if r < w else (w - 1)
+            lim0 = r0 - 2
+            lim1 = r1 - 2
             if in0:
                 ro = y0 * w
-                for x in range(l0, r0 + 1):
+                x = l0
+                while x < lim0:
+                    dp[ro + x] = c; dp[ro + x + 1] = c; dp[ro + x + 2] = c; dp[ro + x + 3] = c
+                    x += 4
+                while x <= r0:
                     dp[ro + x] = c
-                for x in range(l1, r1 + 1):
+                    x += 1
+                x = l1
+                while x < lim1:
+                    dp[ro + x] = c; dp[ro + x + 1] = c; dp[ro + x + 2] = c; dp[ro + x + 3] = c
+                    x += 4
+                while x <= r1:
                     dp[ro + x] = c
+                    x += 1
             if in1:
                 ro = y1 * w
-                for x in range(l0, r0 + 1):
+                x = l0
+                while x < lim0:
+                    dp[ro + x] = c; dp[ro + x + 1] = c; dp[ro + x + 2] = c; dp[ro + x + 3] = c
+                    x += 4
+                while x <= r0:
                     dp[ro + x] = c
-                for x in range(l1, r1 + 1):
+                    x += 1
+                x = l1
+                while x < lim1:
+                    dp[ro + x] = c; dp[ro + x + 1] = c; dp[ro + x + 2] = c; dp[ro + x + 3] = c
+                    x += 4
+                while x <= r1:
                     dp[ro + x] = c
+                    x += 1
 
 
 def ellipse(buf, w, h, bx, by, ew, eh, c, width):
@@ -277,7 +301,9 @@ def _polygon(dp: ptr32, w: int, h: int, xs: ptr32, ys: ptr32, count: int,
              ymin: int, ymax: int, c: int, cross: ptr32):
     y0_b = ymin if ymin >= 0 else 0
     y1_b = ymax if ymax < h else (h - 1)
+    bias = 0x10000000
     for y in range(y0_b, y1_b + 1):
+        yb = y + bias
         k = 0
         for p in range(count):
             q = p + 1
@@ -287,10 +313,10 @@ def _polygon(dp: ptr32, w: int, h: int, xs: ptr32, ys: ptr32, count: int,
             yq = int(ys[q])
             if yp == yq:
                 continue
-            if (y >= yp and y < yq) or (y >= yq and y < yp):
+            if (yb >= yp and yb < yq) or (yb >= yq and yb < yp):
                 xp = int(xs[p])
                 xq = int(xs[q])
-                cross[k] = xp + (y - yp) * (xq - xp) // (yq - yp)
+                cross[k] = xp + (yb - yp) * (xq - xp) // (yq - yp)
                 k += 1
         # insertion sort
         for i in range(1, k):
@@ -302,8 +328,8 @@ def _polygon(dp: ptr32, w: int, h: int, xs: ptr32, ys: ptr32, count: int,
             cross[j + 1] = v
         row_off = y * w
         for i in range(0, k - 1, 2):
-            l = int(cross[i])
-            r = int(cross[i + 1])
+            l = int(cross[i]) - bias
+            r = int(cross[i + 1]) - bias
             if l > r:
                 t = l
                 l = r
@@ -321,16 +347,16 @@ def polygon(buf, w, h, pts, c):
     count = len(pts)
     if count < 3 or count > 1024:
         return
-    xs = array("i", [0] * count)
-    ys = array("i", [0] * count)
+    xs = array("I", [0] * count)
+    ys = array("I", [0] * count)
     ymin = 0x7FFFFFFF
     ymax = -0x80000000
     for k, pt in enumerate(pts):
         if len(pt) != 2:
             raise ValueError("points must be (x, y) pairs")
         x, y = int(pt[0]), int(pt[1])
-        xs[k] = x
-        ys[k] = y
+        xs[k] = x + _POLY_BIAS
+        ys[k] = y + _POLY_BIAS
         if y < ymin:
             ymin = y
         if y > ymax:
