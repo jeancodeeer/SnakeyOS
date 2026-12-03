@@ -800,8 +800,11 @@ class Browser(App):
 
     def follow(self, href, new_tab=False):
         if href.startswith("javascript:"):
-            from desktop import wm
-            wm.wm.toast("JavaScript no esta soportado")
+            p = self.tab.page
+            if p is not None and p.js is not None:
+                p.js.run_url(href[11:])            # a javascript: link runs in the page
+                self.sync_bar(self.tab)
+                self.dirty_page = True
             return
         if href.startswith("mailto:"):
             return

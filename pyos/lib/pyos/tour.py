@@ -90,7 +90,7 @@ def browser(r):
         f = fields[0]
         r.click_in(w, f.rect.centerx, f.rect.centery)
         r.clear(f)
-    r.type("file:///lib/browser/README.html\n", 90)
+    r.type("about:navegador\n", 90)
     r.wait(6000)
     for _ in range(4):
         r.press("pagedown")

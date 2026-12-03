@@ -1,7 +1,7 @@
 """JavaScript in SnakeyOS: the engine written in Python (pyos/lib/js), and the browser running
-pages' scripts against its DOM (browser/dom.js): DOM changes, fetch,
-timers, localStorage, clicks; and, when the npm registry can be reached,
-real React 18 and Vue 3 apps.
+pages' scripts against its DOM (browser/dom, also Python): the cases in
+tools/js_cases.py, DOM changes, fetch, timers, localStorage, clicks; and,
+when the npm registry can be reached, real React 18 and Vue 3 apps.
 
     python tools/test_js.py
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import test as T  # noqa: E402
+import js_cases  # noqa: E402
 from run import make_disk  # noqa: E402
 
 check = T.check
@@ -78,6 +79,25 @@ def by_id(p, i):
     for n in p.doc.iter():
         if n.attrs.get("id") == i:
             return n
+def engine_case(src):
+    from js import rt, interp
+    import js
+    out = []
+    def pr(F, this, *a):
+        out.append(" ".join(rt.to_str(x) if not isinstance(x, rt.JSObject) or isinstance(x, rt.JSFunction)
+                            else (js._to_python(x) or rt.to_str(x)) for x in a))
+    c = js.Context(None)
+    rt.R.glob.define("print", interp.native_fn(pr, "print"))
+    try:
+        c.eval(src, "case", 60000)
+        c.run_jobs()
+    except Exception as e:
+        out.append("ERROR %s" % e)
+    c.close()
+    return out
+def fetch_text(url):
+    import urllib.request
+    return urllib.request.urlopen(url).read().decode()
 def first_text(p, word):
     for it in p.layout.items:
         if it.kind == "text" and it.data == word:
@@ -119,6 +139,9 @@ def main():
             npm(d, "react-dom", "18.3.1", "umd/react-dom.production.min.js", "react-dom.js")
         have_vue = npm(d, "vue", "3.5.13", "dist/vue.global.prod.js", "vue.js")
         (d / "react.html").write_text(REACT)
+        (d / "dom.html").write_text(js_cases.DOM_PAGE)
+        for name, src, want in js_cases.ENGINE:
+            (d / (name + ".txt")).write_text(src)
         (d / "vue.html").write_text(VUE)
         httpd = serve(d)
         base = "http://10.0.2.2:%d/" % httpd.server_address[1]
@@ -133,6 +156,17 @@ def main():
             out = m.cmd("c.eval('while (true) {}', 'loop', 300)", 30)
             check("JS engine: a script that never ends is stopped", "ran too long" in out, out[-200:])
             m.cmd("exec(%r)" % GUEST, 60)
+            for name, src, want in js_cases.ENGINE:
+                want = want.strip("\n").split("\n")
+                out = m.cmd("got = engine_case(fetch_text(%r)); print(len(got), [(i, g) for i, (g, w) in enumerate(zip(got, %r)) "
+                            "if g != w][:5])" % (base + name + ".txt", want), 300)
+                check("JS engine: %s.js cases" % name, ("%d []" % len(want)) in out, out[-300:])
+            m.cmd("p = load(%r)" % (base + "dom.html"), 240)
+            m.cmd("import time; _ = [(time.sleep_ms(100), p.js.tick()) for _ in range(30)]", 180)
+            out = m.cmd("print([x[1] for x in p.js.log if x[1].startswith(('FAIL', 'END')) or x[0] == 'error'])", 60)
+            res = out.rstrip().splitlines()[-1]                             # the echoed command also says FAIL
+            check("DOM: the js_cases.py page's checks", res.startswith("['END ") and res.endswith(" 0']"), out[-600:])
+            m.cmd("p.close()", 30)
             m.cmd("p = load(%r)" % (base + "js.html"), 180)
             m.cmd("import time; time.sleep_ms(300); p.js.tick()", 60)      # the browser's clock, as the app runs it
             out = m.cmd("print(repr(text(p)), p.title)", 60)

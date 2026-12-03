@@ -62,7 +62,7 @@ def _setup():
 
 
 _NS = {}
-_SCRIPTS = {}            # big scripts (dom.js, libraries), compiled once
+_SCRIPTS = {}            # big scripts (libraries), compiled once
 _TMPL = {}
 
 
@@ -172,10 +172,22 @@ class Context:
         # a fresh global object: what earlier pages added is gone
         g.p = dict(_snapshot["p"])
         g.ks = list(_snapshot["ks"])
+        g.proto = rt.OBJECT_PROTO
+        g.x = None
         R.lex.clear()
         R.jobs[:] = []
         self.callback = callback
         self.closed = False
+        self.on_error = None            # on_error(text): a promise rejected that nobody handled
+
+        def unhandled(e):
+            h = self.on_error
+            if h is not None:
+                try:
+                    h(str(e))
+                except Exception:
+                    pass
+        R.on_error = unhandled
         from js.interp import native_fn
 
         def py(F, this, name=UNDEF, arg=UNDEF, *_):
@@ -219,6 +231,11 @@ class Context:
         self._check_open()
         return self._run(lambda: (run_script(code, name), None)[1], timeout_ms)
 
+    def call(self, f, timeout_ms=3000):
+        """Run a Python function that runs JavaScript (the DOM's): with the time limit, errors as js.Error."""
+        self._check_open()
+        return self._run(f, timeout_ms)
+
     def run_jobs(self, timeout_ms=1000, mem_extra=0):
         self._check_open()
         R.deadline = _ticks() + int(timeout_ms)
@@ -246,4 +263,5 @@ class Context:
     def close(self):
         self.closed = True
         self.callback = None
+        self.on_error = None
         R.jobs[:] = []
