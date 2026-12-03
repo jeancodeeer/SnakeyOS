@@ -48,8 +48,11 @@ def set(key, value):
 # ---- applying them ----
 
 def _wm():
+    """The running window manager, or None (the one of a desktop that has
+    ended stays in wm.wm, and restyling it would only rebuild its wallpaper)."""
     from desktop import wm
-    return wm.wm
+    w = wm.wm
+    return w if w is not None and getattr(w, "running", False) else None
 
 
 def apply(key):
