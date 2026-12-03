@@ -1,5 +1,5 @@
-# Image decoders written in Python: JPEG (baseline), GIF and WebP. PNG and
-# BMP are in pygame.image.
+# Image decoders written in Python: JPEG (baseline), GIF, WebP and PNG (a faster
+# one than pygame.image's, which also reads BMP).
 # Each load() returns a pygame Surface.
 
 
@@ -21,6 +21,11 @@ def load(path_or_bytes, name=""):
     if head.startswith((b"<svg", b"<?xml", b"<!--")) and b"<svg" in bytes(data[:4000]):
         from imaging import svg
         return svg.render_text(data)
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        from imaging import png
+        surf = png.decode(data)
+        if surf is not None:
+            return surf
     import io
     import pygame
     return pygame.image.load(io.BytesIO(data), name)

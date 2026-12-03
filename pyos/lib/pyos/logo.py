@@ -69,7 +69,8 @@ def _picture(size):
     best = next((n for n in SIZES if n >= size), SIZES[-1])
     for root in ("/disk/system/share", "/share"):
         try:
-            img = pygame.image.load("%s/pyos/logo-%d.png" % (root, best))
+            from imaging import png
+            img = png.load("%s/pyos/logo-%d.png" % (root, best))
             if best != size:
                 img = pygame.transform.scale(img, (size, size))
             return img
