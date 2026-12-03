@@ -4,7 +4,9 @@
 # mode: window
 #
 # A macOS Reminders-inspired to-do list, saved in /disk/Documentos/tareas.txt
-# ("[x] " marks done ones).
+# ("[x] " marks done ones). Double click or Space marks a task done; F2 or
+# Enter edits it, Alt+Up/Down moves it, Delete removes it and Ctrl+Z brings
+# it back; right click for a menu.
 import os
 import time
 import pygame
@@ -238,6 +240,56 @@ class App(Base):
             self.selected = -1
         _sfx("click")
 
+    def _snap(self):
+        self._undo = getattr(self, "_undo", [])
+        self._undo.append([list(it) for it in self.items])
+        if len(self._undo) > 30:
+            del self._undo[0]
+
+    def undo(self):
+        if not getattr(self, "_undo", None):
+            ui.toast("nada que deshacer")
+            return
+        self.items = self._undo.pop()
+        self.selected = min(self.selected, len(self.items) - 1)
+        self._clamp_scroll()
+        self._start_prog_anim()
+        self.save()
+        _sfx("click")
+
+    def edit_item(self, idx):
+        if not (0 <= idx < len(self.items)):
+            return
+
+        def done(text):
+            clean = (text or "").replace("\r", " ").replace("\n", " ").strip()
+            if clean and 0 <= idx < len(self.items) and clean != self.items[idx][1]:
+                self._snap()
+                self.items[idx][1] = clean
+                self.save()
+        ui.ask("Editar tarea", "Texto de la tarea (! al principio: urgente):", self.items[idx][1], done)
+
+    def move_item(self, idx, d):
+        j = idx + d
+        if 0 <= idx < len(self.items) and 0 <= j < len(self.items):
+            self._snap()
+            self.items[idx], self.items[j] = self.items[j], self.items[idx]
+            self.selected = j
+            self._ensure_visible()
+            self.save()
+
+    def item_menu(self, idx):
+        from desktop import wm
+        done = self.items[idx][0]
+        items = [("Marcar como pendiente" if done else "Marcar como hecha", lambda: self.toggle_item(idx)),
+                 ("Editar (F2)", lambda: self.edit_item(idx)),
+                 ("Subir (Alt+Arriba)", lambda: self.move_item(idx, -1)),
+                 ("Bajar (Alt+Abajo)", lambda: self.move_item(idx, 1)),
+                 None,
+                 ("Copiar el texto", lambda: __import__("desktop.clipboard").clipboard.set(self.items[idx][1])),
+                 ("Borrar (Supr)", lambda: self.delete_item(idx))]
+        wm.wm.context_menu(wm.wm.mouse, items)
+
     def add(self, text):
         clean = text.replace("\r", " ").replace("\n", " ").strip()
         if not clean:
@@ -281,6 +333,7 @@ class App(Base):
             if ri == idx:
                 old_k = k
                 break
+        self._snap()
         del self.items[idx]
         if self.selected == idx:
             vis_after = self._filtered()
@@ -302,6 +355,7 @@ class App(Base):
     def clear_done(self):
         if not any(d for d, _ in self.items):
             return
+        self._snap()
         old_sel = self.selected
         new_items = []
         new_sel = -1
@@ -611,6 +665,14 @@ class App(Base):
                     return self.top != old_top
                 return False
 
+            if ev.button == 3 and pos is not None and self._list_rect.collidepoint(pos):
+                for k, ri, _, _, row_r, chk_r, del_r in self._row_rects(self._filtered()):
+                    if row_r.collidepoint(pos):
+                        self.selected = ri
+                        self.item_menu(ri)
+                        return True
+                return False
+
             if ev.button == 1 and pos is not None:
                 # Segmented filter tabs
                 if self._tabs_rect.collidepoint(pos):
@@ -657,6 +719,17 @@ class App(Base):
             k = ev.key
             if k == pygame.K_ESCAPE and self.field.focus:
                 self.field.focus = False
+                return True
+            alt = getattr(ev, "mod", 0) & pygame.KMOD_ALT
+            if alt and k in (pygame.K_UP, pygame.K_DOWN) and not self.field.focus:
+                self.move_item(self.selected, -1 if k == pygame.K_UP else 1)
+                return True
+            if not self.field.focus and 0 <= self.selected < len(self.items) and \
+                    (k == pygame.K_F2 or k in (pygame.K_RETURN, getattr(pygame, "K_KP_ENTER", -1))):
+                self.edit_item(self.selected)
+                return True
+            if ui.ctrl(ev) and k == pygame.K_z and not self.field.focus:
+                self.undo()
                 return True
             if k == pygame.K_UP:
                 return self._move_sel(-1)
