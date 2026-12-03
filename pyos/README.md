@@ -90,7 +90,7 @@ Ejemplos en `/share/pywin/ejemplos`, con su código fuente en C y C++:
 | `colores.exe` | Colores en la consola, el registro y las carpetas especiales. |
 | `mensaje.exe` | `MessageBox`. |
 | `ventana.exe`, `pelota.exe` | Ventanas con botón y dibujo GDI; animación con temporizador, doble búfer y teclado. |
-| `notas.exe` | Un bloc de notas con menú desde recursos (`notas.rc`), diálogos *Abrir* y *Guardar como* y el registro. |
+| `notas.exe` | Un bloc de notas con menú desde recursos (menús *Archivo*, *Ver* y *Ayuda* y una tabla de textos dentro del `.exe`), diálogos *Abrir* y *Guardar como* y el registro. |
 | `cubo_gl.exe` | OpenGL de Windows: cubo con luz y esfera de GLU que giran. |
 
 Se compilan con MinGW: `x86_64-w64-mingw32-gcc -O1 -s -o hola.exe hola.c` (y `-mwindows` para los de ventanas; `-lopengl32 -lglu32` para OpenGL).
