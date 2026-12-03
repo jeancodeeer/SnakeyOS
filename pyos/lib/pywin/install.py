@@ -6,8 +6,10 @@
 # skipping SystemComponent ones. The programs to start are the shortcuts (.lnk)
 # installers leave in the Start menu.
 #
-#   install(path, done)     an installer (.exe) runs in PyWin; a .zip or a lone
-#                           .exe is copied to C:\Program Files\<name> by SnakeyOS
+#   install(path, done)     a package PyWin can read (Squirrel/Electron setup, .msi,
+#                           .msix, .nupkg, .zip; see installers/) is unpacked by
+#                           Python, a lone .exe is copied to C:\Program Files\<name>,
+#                           any other installer (.exe) runs in PyWin
 #   programs()              [{"key", "name", "publisher", "version", "icon", "uninstall", "location"}]
 #   shortcuts()             [{"name", "target" (SnakeyOS path), "arguments", "workdir", "icon"}]
 #   uninstall(program, done)
@@ -20,6 +22,7 @@ UNINSTALL = ("HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\
              "HKEY_LOCAL_MACHINE\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
 OWN = "snakeyos-uninstall "            # an UninstallString of SnakeyOS's own installs
 INSTALLER_WORDS = ("setup", "install", "instal", "installer", "_inst", "-inst")
+PACKAGES = (".zip", ".msi", ".msix", ".appx", ".msixbundle", ".appxbundle", ".nupkg")   # always installed
 INSTALLER_MARKS = (b"Nullsoft", b"NullsoftInst", b"Inno Setup", b"InstallShield", b"WiX", b"7zS.sfx",
                    b"Setup Factory")
 _listeners = []
@@ -53,8 +56,9 @@ def _save(reg):
         os.mkdir("/disk/pywin")
     except OSError:
         pass
-    with open(REGISTRY, "w") as f:
+    with open(REGISTRY + ".tmp", "w") as f:              # never seen half written
         json.dump(reg, f)
+    os.rename(REGISTRY + ".tmp", REGISTRY)
 
 
 def _value(values, name):
@@ -162,6 +166,8 @@ def launch(item):
 
 def is_installer(path):
     name = path.rsplit("/", 1)[-1].lower()
+    if name.endswith(PACKAGES):
+        return True
     if any(w in name for w in INSTALLER_WORDS):
         return True
     try:
@@ -184,22 +190,107 @@ def _nice_name(path):
 
 
 def install(path, done=None):
-    """Install a Windows program. done(ok, message) is called at the end (perhaps later)."""
-    low = path.lower()
+    """Install a Windows program. done(ok, message) is called at the end (perhaps later).
+    Packages PyWin can read (Squirrel/Electron setups, .msi, .msix, .nupkg, .zip and zip
+    self-extractors) are unpacked by Python; other installers run in PyWin."""
     done = done or (lambda ok, msg: None)
     try:
-        if low.endswith(".msi"):
-            done(False, "Los paquetes .msi todavia no se pueden instalar: usa el instalador .exe o el .zip")
-        elif low.endswith(".zip"):
-            done(True, _install_zip(path))
-        elif low.endswith(".exe") and is_installer(path):
-            _run_installer(path, done)
-        elif low.endswith(".exe"):
-            done(True, _install_copy(path))
-        else:
-            done(False, "No es un programa de Windows (.exe, .zip)")
+        from pywin import installers
+        info = installers.detect(path)
     except Exception as e:
-        done(False, "No se pudo instalar: %s" % e)
+        done(False, "No se pudo instalar: %s" % _why(e))
+        return
+    try:
+        if info["can_unpack"]:
+            _background(lambda: _unpack(path, info), done)
+        elif info["kind"] == "exe" and not is_installer(path):
+            msg = _install_copy(path)
+            if info["bits"] == 32:
+                msg += ". Aviso: es un programa de 32 bits y PyWin solo ejecuta programas de 64 bits (x64)"
+            done(True, msg)
+        elif info["bits"] == 32:
+            done(False, "%s es un %s de 32 bits. %s PyWin solo ejecuta programas de 64 bits (x64), asi que "
+                        "tampoco puede ejecutarlo. Busca una version .msi, .msix, .zip o portable de 64 bits."
+                 % (path.rsplit("/", 1)[-1], info["label"], info["note"] or "PyWin no sabe extraer sus archivos."))
+        else:
+            _run_installer(path, done, info["note"])
+    except Exception as e:
+        done(False, "No se pudo instalar: %s" % _why(e))
+
+
+def _why(e):
+    from pywin.installers import Unsupported
+    if isinstance(e, Unsupported):
+        return str(e)
+    if isinstance(e, MemoryError):
+        return "no hay memoria suficiente para este paquete"
+    if isinstance(e, OSError):
+        return "error de disco (%s): puede que no quede espacio" % e
+    return repr(e)
+
+
+def _background(work, done):
+    """work() -> message, in a thread while the desktop runs (big packages take
+    a while); done(ok, message) is then called in the desktop's loop."""
+    try:
+        from desktop import wm as W
+        desk = W.wm if W.wm is not None and W.wm.running else None
+    except Exception:
+        desk = None
+
+    def body():
+        try:
+            r = (True, work())
+        except Exception as e:
+            r = (False, "No se pudo instalar: %s" % _why(e))
+        if desk is None:
+            done(*r)
+        else:
+            desk.later(lambda: done(*r))
+    if desk is None:
+        body()
+        return
+    import _thread
+    try:
+        _thread.stack_size(32 * 1024)
+    except Exception:
+        pass
+    _thread.start_new_thread(body, ())
+
+
+# where the roots of an .msi are (installers/msi.py) -> CSIDL
+MSI_ROOTS = {"PF": 0x26, "LOCALAPPDATA": 0x1C, "APPDATA": 0x1A, "PROGRAMDATA": 0x23, "PROGRAMS": 0x17,
+             "STARTMENU": 0x16, "DESKTOP": 0x10, "DOCUMENTS": 0x05, "SYSTEM": 0x25, "WINDOWS": 0x24}
+
+
+class _Dest:
+    def folder(self, name):
+        return _program_folder(name)
+
+    def root(self, sym):
+        from pywin import winpaths
+        if sym in MSI_ROOTS:
+            return winpaths.folder(MSI_ROOTS[sym])
+        return winpaths.unix_folder("Temp")
+
+    def temp(self):
+        from pywin import winpaths
+        return winpaths.unix_folder("Temp/pywin-instalar")
+
+
+def _unpack(path, info):
+    from pywin import installers, winpaths
+    res = installers.unpack(path, info, _Dest())
+    if not res["exe"]:
+        raise installers.Unsupported("el paquete no contiene ningun programa .exe")
+    _register(res["name"], res["folder"], res["exe"], res["publisher"], res["version"])
+    msg = "%s instalado en %s" % (res["name"], winpaths.windows(res["folder"]))
+    if res.get("missing"):
+        msg += " (faltan %d archivos)" % res["missing"]
+    if res["chromium"]:
+        msg += (". Aviso: es una aplicacion %s y PyWin todavia no puede abrir aplicaciones Chromium/Electron"
+                % res["chromium"])
+    return msg
 
 
 def _program_folder(name):
@@ -210,77 +301,22 @@ def _program_folder(name):
     return folder
 
 
-def _register(name, folder, exe, own=True):
+def _register(name, folder, exe, publisher="", version=""):
     """The Uninstall key and the Start menu shortcut, as an installer leaves them."""
     from pywin import winpaths, shortcut
     win_exe = winpaths.windows(exe)
     key = UNINSTALL[0] + "\\" + name
     reg = _load()
     reg[key] = {"DisplayName": [1, name], "DisplayIcon": [1, win_exe], "InstallLocation": [1, winpaths.windows(folder)],
-                "UninstallString": [1, OWN + name], "Publisher": [1, "SnakeyOS (PyWin)"], "NoModify": [4, 1]}
+                "UninstallString": [1, OWN + name], "Publisher": [1, publisher or "SnakeyOS (PyWin)"], "NoModify": [4, 1]}
+    if version:
+        reg[key]["DisplayVersion"] = [1, version]
     _save(reg)
     menu = winpaths.folder(0x17)
-    with open(menu + "/" + name + ".lnk", "wb") as f:
+    link = "".join(c for c in name if c not in '\\/:*?"<>|').strip(" .") or "Programa"
+    with open(menu + "/" + link + ".lnk", "wb") as f:
         f.write(shortcut.write(win_exe, workdir=winpaths.windows(folder), description=name, icon=win_exe))
     changed()
-
-
-def _main_exe(folder, hint):
-    """The program in a folder: an .exe that is not an uninstaller or helper, the name's one first."""
-    found = []
-    stack = [folder]
-    while stack:
-        d = stack.pop()
-        try:
-            names = os.listdir(d)
-        except OSError:
-            continue
-        for n in names:
-            p = d + "/" + n
-            try:
-                st = os.stat(p)
-            except OSError:
-                continue
-            if st[0] & 0x4000:
-                stack.append(p)
-            elif n.lower().endswith(".exe") and not any(w in n.lower() for w in ("unins", "setup", "update", "crash",
-                                                                                  "helper", "install")):
-                found.append((p, st[6]))
-    if not found:
-        return None
-    want = hint.lower().replace(" ", "")
-    for p, size in found:
-        if want and want in p.rsplit("/", 1)[-1].lower().replace(" ", ""):
-            return p
-    found.sort(key=lambda x: (x[0].count("/"), -x[1]))       # near the top, the biggest
-    return found[0][0]
-
-
-def _install_zip(path):
-    from office import zipper
-    with open(path, "rb") as f:
-        files = zipper.read(f.read())
-    name = _nice_name(path)
-    # one folder at the top of the archive: its name is the program's
-    tops = set(n.split("/", 1)[0] for n in files if "/" in n)
-    strip = ""
-    if len(tops) == 1 and all("/" in n for n in files):
-        strip = tops.pop() + "/"
-    folder = _program_folder(name)
-    from pywin import winpaths
-    for n, data in files.items():
-        rel = n[len(strip):] if n.startswith(strip) else n
-        if not rel or rel.endswith("/") or ".." in rel.split("/"):
-            continue
-        target = folder + "/" + rel
-        winpaths._make(target.rsplit("/", 1)[0])
-        with open(target, "wb") as out:
-            out.write(data)
-    exe = _main_exe(folder, name)
-    if exe is None:
-        raise ValueError("el .zip no tiene ningun programa .exe")
-    _register(name, folder, exe)
-    return "%s instalado en %s" % (name, winpaths.windows(folder))
 
 
 def _install_copy(path):
@@ -305,8 +341,9 @@ def _install_copy(path):
     return "%s instalado en %s" % (name, winpaths.windows(folder))
 
 
-def _run_installer(path, done):
-    """A real installer: it runs in PyWin; what it leaves (Uninstall key, shortcuts) shows up after."""
+def _run_installer(path, done, note=""):
+    """A real installer: it runs in PyWin; what it leaves (Uninstall key, shortcuts) shows up after.
+    note: why PyWin could not unpack it itself (said if it fails)."""
     from pywin import host
     before = set(p["key"] for p in programs())
     before_links = set(s["link"] for s in shortcuts())
@@ -321,7 +358,7 @@ def _run_installer(path, done):
         elif code == 0:
             done(True, "El instalador ha terminado")
         else:
-            done(False, "El instalador ha terminado con el codigo %#x" % code)
+            done(False, "El instalador ha terminado con el codigo %#x" % code + (". " + note if note else ""))
     host.start(path, (), on_exit=finished)
 
 
@@ -361,12 +398,21 @@ def _remove_tree(path):
         pass
 
 
+def _is_standard(path):
+    """A special folder itself (Program Files, AppData...): never removed whole."""
+    from pywin import winpaths
+    low = path.rstrip("/").lower()
+    if low in ("", "/disk"):
+        return True
+    return any(low == ("/disk/" + sub).rstrip("/").lower() for sub in winpaths.CSIDL.values())
+
+
 def uninstall(program, done=None):
     done = done or (lambda ok, msg: None)
     cmd = program["uninstall"]
     from pywin.process import to_host
     if cmd.startswith(OWN):
-        if program["location"]:
+        if program["location"] and not _is_standard(to_host(program["location"])):
             _remove_tree(to_host(program["location"]))
         reg = _load()
         reg.pop(program["key"], None)
