@@ -7,6 +7,7 @@
 # alignment and colour. Formatting applies to the paragraph the cursor is
 # in. Documents are saved like Word does: .docx (Word, LibreOffice, Google
 # Docs open it), and also .pdf, .html (the web browser shows it) or .txt.
+# Ctrl+F finds (F3 the next one), Ctrl+H replaces, F5 inserts the date.
 import time
 import pygame
 from desktop import theme as T, ui, glass, clipboard
@@ -139,8 +140,14 @@ class App(Base):
                          ("Exportar a Word (.docx)", lambda: self.export("docx")), None,
                          ("Ver en el navegador", self.preview), ("Imprimir...", self.print)]),
             ("Editar", [("Deshacer (Ctrl+Z)", self.undo), ("Rehacer (Ctrl+Y)", self.redo), None,
+                        ("Copiar el parrafo", lambda: clipboard.set(self.cur()["text"])),
                         ("Copiar todo el texto", lambda: clipboard.set(self.plain())),
-                        ("Pegar (Ctrl+V)", self.paste)]),
+                        ("Pegar (Ctrl+V)", self.paste), None,
+                        ("Buscar... (Ctrl+F)", self.ask_find),
+                        ("Buscar siguiente (F3)", self.find_next),
+                        ("Reemplazar... (Ctrl+H)", self.ask_replace), None,
+                        ("Insertar fecha y hora (F5)", self.insert_date),
+                        ("Contar palabras", self.show_counts)]),
             ("Formato", [("Titulo (Ctrl+1)", lambda: self.set("style", "titulo")),
                          ("Subtitulo (Ctrl+2)", lambda: self.set("style", "subtitulo")),
                          ("Normal (Ctrl+3)", lambda: self.set("style", "normal")), None,
@@ -354,8 +361,100 @@ class App(Base):
         self.touch()
         self._ensure_cursor_visible()
 
+    # ---- find and replace ----
+    def ask_find(self):
+        ui.ask("Buscar", "Texto a buscar:", getattr(self, "_find", ""), self._do_find)
+
+    def _do_find(self, q):
+        self._find = q or ""
+        self.find_next()
+
+    def _matches(self, q):
+        q = q.lower()
+        out = []
+        for i, par in enumerate(self.pars):
+            t = par["text"].lower()
+            j = t.find(q)
+            while j >= 0:
+                out.append((i, j))
+                j = t.find(q, j + max(1, len(q)))
+        return out
+
+    def find_next(self):
+        q = getattr(self, "_find", "")
+        if not q:
+            self.ask_find()
+            return
+        hits = self._matches(q)
+        if not hits:
+            _sfx("error")
+            ui.toast('no se encontro "%s"' % q)
+            return
+        cur = (self.p, self.col)
+        nxt = [h for h in hits if h >= cur and h != (self.p, self.col - len(q))]
+        i, j = nxt[0] if nxt else hits[0]
+        self.p, self.col = i, j + len(q)
+        self._burst_kind = None
+        self._ensure_cursor_visible()
+        ui.toast('"%s": %d de %d' % (q, hits.index((i, j)) + 1, len(hits)))
+
+    def ask_replace(self):
+        def with_find(q):
+            if not q:
+                return
+            self._find = q
+
+            def with_repl(r):
+                n = 0
+                low = q.lower()
+                for par in self.pars:
+                    t = par["text"]
+                    if low not in t.lower():
+                        continue
+                    if n == 0:
+                        self._push_undo()
+                    out, k, tl = [], 0, t.lower()
+                    j = tl.find(low)
+                    while j >= 0:
+                        out.append(t[k:j])
+                        out.append(r)
+                        k = j + len(q)
+                        n += 1
+                        j = tl.find(low, k)
+                    out.append(t[k:])
+                    par["text"] = "".join(out)
+                if not n:
+                    _sfx("error")
+                    ui.toast('no se encontro "%s"' % q)
+                    return
+                self.col = min(self.col, len(self.cur()["text"]))
+                self._invalidate_layout()
+                self.touch()
+                ui.toast("%d reemplazos" % n)
+            ui.ask("Reemplazar", 'Reemplazar todas las veces "%s" por:' % q[:40], "", with_repl)
+        ui.ask("Reemplazar", "Texto a buscar:", getattr(self, "_find", ""), with_find)
+
+    def insert_date(self):
+        import time
+        t = time.localtime()
+        self.insert("%02d/%02d/%04d %02d:%02d" % (t[2], t[1], t[0], t[3], t[4]))
+
+    def show_counts(self):
+        text = self.plain()
+        words = len(text.split())
+        ui.toast("%d palabras, %d caracteres, %d parrafos" % (words, len(text) - 2 * (len(self.pars) - 1),
+                                                                len(self.pars)))
+
     # ---- files ----
     def new(self):
+        if self.modified and not getattr(self, "_discard", False):
+            def answer(ok):
+                if ok:
+                    self._discard = True
+                    self.new()
+                    self._discard = False
+            ui.confirm("Documento nuevo", "Hay cambios sin guardar. Descartarlos?", answer)
+            return
         self.path = None
         self.pars = [new_par()]
         self.p = self.col = 0
@@ -888,6 +987,14 @@ class App(Base):
             self.ask_open()
         elif c and k == pygame.K_n:
             self.new()
+        elif c and k == pygame.K_f:
+            self.ask_find()
+        elif c and k == pygame.K_h:
+            self.ask_replace()
+        elif k == pygame.K_F3:
+            self.find_next()
+        elif k == pygame.K_F5:
+            self.insert_date()
         elif c and k == pygame.K_b:
             self.toggle_bold()
         elif c and k == pygame.K_v:
@@ -988,6 +1095,15 @@ class App(Base):
     def close(self):
         if self.modified and self.path:
             self.save()
+        if self.modified and not getattr(self, "_force_close", False):
+            from desktop import wm
+
+            def answer(discard):
+                if discard:
+                    self._force_close = True
+                    wm.wm.close(self.win)
+            ui.confirm("Documento sin guardar", "El documento nuevo no se ha guardado. Cerrar sin guardar?", answer)
+            return False
         return True
 
 
