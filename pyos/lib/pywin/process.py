@@ -38,6 +38,10 @@ class Exit(Exception):
         self.code = code
 
 
+class NotSupported(Exception):
+    """A program PyWin knows it cannot run (a Chromium/Electron app...): the message says why."""
+
+
 class ThreadExit(Exception):
     """ExitThread(): only this thread ends."""
 
@@ -156,6 +160,10 @@ class Module:
 
 class Process:
     def __init__(self, path, args=(), ui=None, cwd=None):
+        from pywin.installers import electron
+        what = electron.kind_of_exe(path)
+        if what:                                        # say so before loading 100+ MB for nothing
+            raise NotSupported(electron.message(path, what))
         self.image = pe.Image(pe.read_file(path))
         self.path = path
         self.cwd = cwd or (path.rsplit("/", 1)[0] or "/")
@@ -492,7 +500,10 @@ class Process:
             _debug("%s(%s)" % (label, ", ".join(_show(self.arg(i)) for i in range(min(nargs, 6)))))
         t0 = time.ticks_us()
         if fn is None:
+            # a function PyWin does not have: the call fails the way Windows
+            # says "not implemented", and the program decides what to do
             self.warn("falta %s (devuelve 0)" % label)
+            self.last_error = 120                       # ERROR_CALL_NOT_IMPLEMENTED
             result = 0
         else:
             result = fn(self, *[self.arg(i) for i in range(nargs)])

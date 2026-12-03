@@ -13,7 +13,7 @@ import pygame
 from desktop import theme as T, ui
 from desktop.wm import App
 from pywin import gui
-from pywin.process import Process
+from pywin.process import Process, NotSupported
 
 # pygame keys -> Windows virtual-key codes
 VK = {pygame.K_BACKSPACE: 8, pygame.K_TAB: 9, pygame.K_RETURN: 13, pygame.K_ESCAPE: 27, pygame.K_SPACE: 32,
@@ -278,6 +278,27 @@ class Host:
         _wm().later(finished)
 
 
+def _explain(name, text):
+    """A dialog with a long message, wrapped over several lines."""
+    from desktop.dialog import Dialog
+    w = _wm()
+    d = Dialog(w, "PyWin: " + name, "", None, (("Aceptar", 1),), lambda v: None)
+    lines = ui.wrap(text, d.rect.w - 40, ui.font(13))
+    grow = max(0, 18 * len(lines) - 18)
+    d.rect.h += grow
+    d.rect.y = max(0, d.rect.y - grow // 2)
+    for wid in d.form.widgets:
+        wid.rect.y += grow
+    plain = d.draw
+
+    def draw(scr):
+        plain(scr)
+        for k, line in enumerate(lines):
+            ui.text(scr, line, d.rect.x + 20, d.rect.y + 44 + 18 * k, T.MUTED, ui.font(13), d.rect.w - 40)
+    d.draw = draw
+    w.dialog = d
+
+
 def start(path, args=(), on_exit=None):
     """Run a Windows program on the desktop. Returns the Host, or None.
     on_exit(code) is called in the desktop's loop when the program ends (installers)."""
@@ -296,7 +317,11 @@ def start(path, args=(), on_exit=None):
         except Exception as e:
             _debug("no se pudo cargar: %r" % e)
             host.running = False
-            _wm().later(lambda: _wm().toast("PyWin: no se puede abrir %s: %s" % (name, e)))
+            why = str(e) or repr(e)                       # `e` is gone once the except block ends
+            if isinstance(e, NotSupported):              # a long, honest explanation: a dialog, not a toast
+                _wm().later(lambda: _explain(name, why))
+            else:
+                _wm().later(lambda: _wm().toast("PyWin: no se puede abrir %s: %s" % (name, why)))
             if on_exit is not None:
                 _wm().later(lambda: on_exit(0xFFFFFFFF))
             return

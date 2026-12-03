@@ -43,9 +43,12 @@ def _save(p):
             os.mkdir(folder)
         except OSError:
             pass
+    # written beside and then renamed over: whoever reads the registry at the
+    # same time (another program, the launcher) never sees it half written
     try:
-        with open(FILE, "w") as f:
+        with open(FILE + ".tmp", "w") as f:
             json.dump(_load(p), f)
+        os.rename(FILE + ".tmp", FILE)
     except OSError:
         pass
 

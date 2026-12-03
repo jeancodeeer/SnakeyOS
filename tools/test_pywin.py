@@ -67,18 +67,29 @@ print('DXNET', r)
 DESKTOP_SCRIPT = r"""
 from desktop import wm
 from pywin import host
+import os
 R = {}
 H = {}
-def start(name):
-    H[name] = host.start('/share/pywin/ejemplos/' + name)
+W = [0]
 def app(title):
     for w in wm.wm.windows:
         if title in w.title:
             return w.app
+def exists(path):
+    try:
+        return os.stat(path)[6] > 0
+    except OSError:
+        return False
 #---
+def notas_ready():
+    h = H.get('notas')
+    if h is None or h.p is None or 'user32' not in h.p.state or app('Notas') is None:
+        return False
+    from pywin.dlls import user32
+    return bool(user32.state(h.p).focus)
 def type_and_menu():
     from pywin.dlls import user32
-    s = user32.state(H['notas.exe'].p)
+    s = user32.state(H['notas'].p)
     for ch in 'Hola desde PyWin':
         s.post(s.focus, 0x102, ord(ch), 1)
     app('Notas').menu_click((12, 8))
@@ -92,15 +103,41 @@ def answer():
     d.field.text = '/disk/Documentos/prueba_notas.txt'
     d.done(True)
 #---
-def look():
-    R['file'] = open('/disk/Documentos/prueba_notas.txt').read()
-    R['reg'] = open('/disk/pywin/registro.json').read()
+def gl_drawn():
     a = app('OpenGL en PyWin')
+    if a is None or getattr(a, 'wnd', None) is None or a.wnd.surface is None:
+        return False
     s = a.wnd.surface
     w, h = s.get_size()
-    R['gl'] = len(set(tuple(s.get_at((x, h // 2))[:3]) for x in range(0, w, 8))) > 4
-wm.SCRIPT = [(800, lambda: start('notas.exe')), (3000, type_and_menu), (4500, save), (6000, answer),
-             (7000, lambda: start('cubo_gl.exe')), (14000, look), (15000, lambda: setattr(wm.wm, 'running', False))]
+    return len(set(tuple(s.get_at((x, h // 2))[:3]) for x in range(0, w, 8))) > 4
+def reg_has(word):
+    try:
+        return word in open('/disk/pywin/registro.json').read()
+    except OSError:
+        return False
+def finish():
+    R['file'] = open('/disk/Documentos/prueba_notas.txt').read() if exists('/disk/Documentos/prueba_notas.txt') else ''
+    R['reg'] = open('/disk/pywin/registro.json').read() if exists('/disk/pywin/registro.json') else ''
+    R['gl'] = gl_drawn()
+    wm.wm.running = False
+# Each step waits for what it needs (a slow emulator loads programs slowly)
+STEPS = [(lambda: True, lambda: H.setdefault('notas', host.start('/share/pywin/ejemplos/notas.exe'))),
+         (notas_ready, type_and_menu),
+         (lambda: wm.wm.menu is not None, save),
+         (lambda: wm.wm.dialog is not None, answer),
+         (lambda: exists('/disk/Documentos/prueba_notas.txt') and reg_has('prueba_notas'), lambda: host.start('/share/pywin/ejemplos/cubo_gl.exe')),
+         (gl_drawn, finish)]
+def pump():
+    W[0] += 250
+    if STEPS and STEPS[0][0]():
+        STEPS.pop(0)[1]()
+    if wm.wm.running and W[0] < 150000:
+        wm.SCRIPT.append((W[0], pump))
+    elif wm.wm.running:
+        R['stuck'] = len(STEPS)
+        finish()
+W[0] = 800
+wm.SCRIPT = [(800, pump)]
 """
 
 
@@ -159,6 +196,22 @@ def main():
         check("Winsock, Direct3D 9, DirectDraw, DirectInput, XInput, DirectSound",
               "DXNET [0, '0x3412', '0x202000a', True, 0, 0, (0, 255, 0), (255, 0, 0), 0, 0, (18, 52, 86), 0, 0, 1167, 0]"
               in out, out)
+        # installers unpacked by Python (pywin/installers): a Squirrel/Electron Setup.exe built on the PC
+        import binascii
+        import test_installers as TI
+        setup = binascii.hexlify(TI.fake_squirrel_setup()).decode()
+        m.cmd("import binascii; f = open('/disk/Claude Setup.exe', 'wb')", 20)
+        for k in range(0, len(setup), 300):                  # short lines: the prompt's editor is slow
+            m.cmd("f.write(binascii.unhexlify(%r))" % setup[k:k + 300], 20)
+        m.cmd("f.close()", 20)
+        out = m.cmd("from pywin import install; R2 = []; install.install('/disk/Claude Setup.exe', "
+                    "lambda ok, msg: R2.append((ok, msg))); R2", 120)
+        check("installer: a Squirrel (Electron) Setup.exe is unpacked and registered",
+              "(True, 'Claude instalado en C:\\\\Program Files\\\\Claude" in out and "Electron" in out, out)
+        out = m.cmd("try:\n    pywin.Process('/disk/Program Files/Claude/Claude.exe')\nexcept Exception as e:\n"
+                    "    print(type(e).__name__, e)\n", 60)
+        check("... and opening it says honestly that Electron apps cannot run yet",
+              "NotSupported" in out and "Chromium/Electron" in out, out)
         piece = ""
         for line in GL_SCRIPT.strip().splitlines(True):
             if len(piece) + len(line) > 400 and not line.startswith(" "):
@@ -173,7 +226,7 @@ def main():
         for line in DESKTOP_SCRIPT.strip().split("\n#---\n"):
             m.cmd("exec(%r)" % line, 30)
         m.send(b"desktop\r")
-        m.until(T.PROMPT, 120)
+        m.until(T.PROMPT, 240)
         m.cmd("", 10)
         out = m.cmd("R", 20)
         check("desktop: the notepad's menu (from its resources) has its items", "'Guardar como...'" in out, out)

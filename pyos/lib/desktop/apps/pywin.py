@@ -100,6 +100,13 @@ def check(path):
     if cached is not None and cached[0] == exe_sig and cached[1] == dll_sig:
         return cached[2]
 
+    package = _package(path, exe_sig[0])
+    if package is not None:
+        if len(_PE_CACHE) >= _PE_CACHE_MAX:
+            _PE_CACHE.clear()
+        _PE_CACHE[path] = (exe_sig, dll_sig, package)
+        return package
+
     data = pe.read_file(path)
     img = pe.Image(data)
     imports = img.file_imports()
@@ -161,6 +168,31 @@ def check(path):
         _PE_CACHE.clear()
     _PE_CACHE[path] = (exe_sig, dll_sig, res)
     return res
+
+
+BIG_EXE = 64 << 20          # bigger .exe files are not read whole just to look at them
+
+
+def _package(path, size):
+    """An installer PyWin unpacks by itself, a Chromium/Electron app or a huge
+    .exe: a result without reading the whole file (it can be hundreds of MB).
+    None for an ordinary program (check() then looks at its imports)."""
+    from pywin import install, installers
+    from pywin.installers import electron
+    what = electron.kind_of_exe(path)
+    if what:
+        raise ValueError("es una aplicacion %s: PyWin aun no puede ejecutar aplicaciones Chromium/Electron" % what)
+    if size <= BIG_EXE and not install.is_installer(path):
+        return None
+    try:
+        info = installers.detect(path)
+    except Exception:
+        info = {"can_unpack": False, "kind": "exe", "bits": None, "label": ""}
+    if info["can_unpack"] or size > BIG_EXE:
+        return {"console": False, "size": size, "imports": 0, "supported": 0, "missing": [], "dlls": [],
+                "own": [], "dll_breakdown": [], "installer": info["kind"] != "exe", "package": info["label"],
+                "status": "ok" if info["can_unpack"] else "warn"}
+    return None
 
 
 def scan_exe(path):
@@ -407,7 +439,7 @@ class PyWin(App):
         self.refresh()
 
         if path:
-            if path.lower().endswith((".zip", ".msi")) or install.is_installer(path):
+            if install.is_installer(path):
                 self.install(path)
             else:
                 self.run(path)
@@ -515,7 +547,7 @@ class PyWin(App):
                 self._scans[a] = d
                 st = d.get("status", "bad")
                 if "error" in d:
-                    pill = "No x64" if "64-bit" in d["error"] else "Error"
+                    pill = "No x64" if "x64" in d["error"] else "Error"
                 elif st == "ok":
                     pill = "Compatible"
                 elif st == "warn":
@@ -636,14 +668,14 @@ class PyWin(App):
         if not path:
             return
         from pywin import install
-        if path.lower().endswith((".zip", ".msi")) or install.is_installer(path):
+        if install.is_installer(path):
             self.install(path)
         else:
             self.run(path)
 
     def ask_install(self):
         _sfx("click")
-        ui.ask("Instalar un programa de Windows", "Instalador (.exe), programa portable (.zip) o .exe:",
+        ui.ask("Instalar un programa de Windows", "Instalador (.exe, .msi, .msix), programa portable (.zip) o .exe:",
                "/disk/Descargas/", self.install)
 
     def install_selected(self, *args):

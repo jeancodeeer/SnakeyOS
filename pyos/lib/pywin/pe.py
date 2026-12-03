@@ -59,7 +59,9 @@ class Image:
         opt_size, self.characteristics = struct.unpack_from("<HH", data, pe + 20)
         opt = pe + 24
         if machine != 0x8664 or struct.unpack_from("<H", data, opt)[0] != 0x20B:
-            raise BadExe("only 64-bit (x64) programs are supported")
+            what = {0x14C: "de 32 bits (x86)", 0xAA64: "para procesadores ARM64", 0x1C4: "para procesadores ARM",
+                    0x200: "para Itanium"}.get(machine, "de otro tipo de procesador")
+            raise BadExe("PyWin solo ejecuta programas de 64 bits (x64) y este es %s" % what)
         self.entry = struct.unpack_from("<I", data, opt + 16)[0]
         self.image_base = struct.unpack_from("<Q", data, opt + 24)[0]
         self.size = struct.unpack_from("<I", data, opt + 56)[0]
