@@ -78,7 +78,7 @@ Operating systems written in high-level languages exist (Singularity in C#, Redo
 | YOU HAVE | DO THIS |
 |---|---|
 | **A PC, or QEMU** | Download `SnakeyOSx86.iso` from [Releases](https://github.com/jeancodeeer/SnakeyOS/releases/latest), then `qemu-system-x86_64 -m 768 -cdrom SnakeyOSx86.iso -nic user,model=virtio-net-pci -device AC97`. It boots straight into the desktop. |
-| **An ARM64 machine** (UEFI) | Download `SnakeyOSARM64.iso`. It runs on QEMU `virt` (`tools/run_arm64.sh`), ARM servers, and Raspberry Pi 4/5 with UEFI firmware. See the [1.2.0 notes](docs/releases/v1.2.0.md). |
+| **An ARM64 machine** (UEFI) | Download `SnakeyOSARM64.iso`. It runs on QEMU `virt` (`python tools/run_arm64.py`), ARM servers, and Raspberry Pi 4/5 with UEFI firmware. See the [1.2.0 notes](docs/releases/v1.2.0.md). |
 | **A USB stick** | Write the ISO with Rufus (DD mode), balenaEtcher or `dd`. On PCs, boot it in BIOS/CSM or UEFI mode; on ARM64, the firmware finds it through UEFI. |
 | **The source** | `python tools/build.py && python tools/run.py` (see [Build it yourself](#07--build-it-yourself)). |
 
@@ -145,7 +145,7 @@ python tools/build.py          # MicroPython VM + Rust kernel + boot image
 python tools/run.py            # boot in QEMU
 python tools/iso.py            # build/snakeyos.iso
 python tools/build.py --arch aarch64 && python tools/iso.py --arch aarch64   # build/snakeyos-arm64.iso
-tools/run_arm64.sh             # boot it in QEMU (qemu-system-arm, qemu-efi-aarch64)
+python tools/run_arm64.py      # boot it in QEMU (qemu-system-arm, qemu-efi-aarch64)
 python tools/test.py           # kernel checks (89)
 python tools/test_desktop.py   # desktop and apps (16)
 python tools/test_pywin.py     # PyWin and OpenGL (13)

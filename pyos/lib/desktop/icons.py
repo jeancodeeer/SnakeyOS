@@ -47,6 +47,26 @@ PACK_SIZES = (20, 32, 44, 52, 56, 64, 72, 96)
 ALIASES = {"folder": "files", "home": "files"}
 
 
+_packs = {}            # (name, pack size) -> the decoded PNG, or None if the pack has no such file
+
+
+def _pack_image(name, best):
+    """One file of the pack, decoded once: the dock's magnification asks for
+    every size between 52 and 66, and each would otherwise decode the PNG again."""
+    key = (name, best)
+    if key in _packs:
+        return _packs[key]
+    try:
+        from imaging import png
+        img = png.load("%s/%s-%d.png" % (PACK, name, best))
+    except Exception:            # no such file (OSError) or not a PNG this loader reads
+        img = None
+    if len(_packs) >= 120:
+        _packs.clear()
+    _packs[key] = img
+    return img
+
+
 def _from_pack(name, size):
     """The icon from the SnakeyOS icon pack (/share/icons/<name>-<size>.png), or None."""
     name = ALIASES.get(name, name)
@@ -59,11 +79,8 @@ def _from_pack(name, size):
             break
     if best is None:
         best = PACK_SIZES[-1]
-    try:
-        img = pygame.image.load("%s/%s-%d.png" % (PACK, name, best))
-    except (OSError, Exception):
-        return None
-    if best != size:
+    img = _pack_image(name, best)
+    if img is not None and best != size:
         img = pygame.transform.scale(img, (size, size))
     return img
 
@@ -73,10 +90,10 @@ def icon(name, size=48, label=None):
     key = (name, size, label)
     if key in _cache:
         return _cache[key]
+    if len(_cache) > 300:
+        _cache.clear()
     img = _from_pack(name, size)
     if img is not None:
-        if len(_cache) > 300:
-            _cache.clear()
         _cache[key] = img
         return img
     s = pygame.Surface((size, size), SRCALPHA)

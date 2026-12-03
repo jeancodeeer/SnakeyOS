@@ -192,6 +192,7 @@ class WindowManager:
         self.hub = None
         self.hover_key = None
         self.hover_since = 0
+        self._hover_spot = None
         self.snap_preview = None
         self.desktop_focus = False
         self.shadow, self.shadow_key = None, None
@@ -928,8 +929,13 @@ class WindowManager:
                 return
         if hasattr(ev, "pos"):
             near_dock = T.SCREEN[1] - T.DOCK_H - 42
-            if ev.type == pygame.MOUSEMOTION and (ev.pos[1] > near_dock or self.mouse[1] > near_dock):
-                self.dirty = True
+            if ev.type == pygame.MOUSEMOTION:
+                if ev.pos[1] > near_dock or self.mouse[1] > near_dock:
+                    self.dirty = True
+                spot = self.hover_spot(ev.pos)
+                if spot != self._hover_spot:       # a top-bar menu or a music button lights up
+                    self._hover_spot = spot
+                    self.dirty = True
             self.mouse = ev.pos
         if self.hub_event(ev):
             return
@@ -1007,6 +1013,21 @@ class WindowManager:
         if ev.type == pygame.MOUSEMOTION and self.window_at(ev.pos) is not win and not any(getattr(ev, "buttons", (0,))):
             return
         self.send(win, ev)
+
+    def hover_spot(self, pos):
+        """The top-bar menu or music-widget button under the mouse (they light up), or None."""
+        if pos[1] < T.TOP_H:
+            for title, r in self.top_menu_rects():
+                if r.collidepoint(pos):
+                    return title
+            return None
+        if self.launcher is None:
+            rects = self.widget_rects()
+            if rects is not None and rects[1].collidepoint(pos) and self.window_at(pos) is None:
+                for kind, r in self.music_buttons(rects[1]):
+                    if r.collidepoint(pos):
+                        return kind
+        return None
 
     def send(self, win, ev):
         pos = None
@@ -1111,8 +1132,12 @@ class WindowManager:
                     self.later(lambda: self.toast("SnakeyOS %s instalado: reinicia para terminar" % m["version"]))
                 else:
                     self.later(lambda: self.toast("Hay una actualizacion: SnakeyOS %s (abre Actualizaciones)" % info["version"]))
-            except Exception:
-                pass
+            except Exception as e:          # offline, say: try again next start, but say why in the log
+                try:
+                    from kernel import log
+                    log.warn("update: automatic check failed: %r" % (e,))
+                except Exception:
+                    pass
         _thread.start_new_thread(work, ())
 
     # ---- snapping ----
@@ -1358,7 +1383,17 @@ class WindowManager:
                 win.app.close()
             except Exception:
                 pass
+        # Back to the console: let go of the window pixels and the cached glass
+        # (several MB) instead of keeping them until the next desktop.
+        self.windows = []
+        self.anims = []
+        self.launcher = self.menu = self.dialog = self.hub = None
+        self.shadow = self._snap_glass = None
+        self._night = (None, None)
+        glass.clear_cache()
         pygame.display.quit()
+        import gc
+        gc.collect()
 
 
 # ---- pieces of the look (compatibility wrappers + cached system queries) ----

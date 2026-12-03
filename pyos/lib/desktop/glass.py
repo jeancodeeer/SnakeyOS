@@ -1,18 +1,19 @@
 # Cached Liquid Glass rendering primitives for SnakeyOS (macOS style).
-# All surfaces are strictly bounded in LRU-style dicts to stay fast and light.
+# All surfaces are kept in bounded caches (desktop/cache.py) to stay fast and light.
 import math
 import pygame
 from pygame.constants import SRCALPHA
 from desktop import theme as T
 
-_PANEL_CACHE = {}
-_SHADOW_CACHE = {}
-_BACKDROP_CACHE = {}
-_LIGHTS_CACHE = {}
+from desktop.cache import Cache
 
-_PANEL_MAX = 40
-_SHADOW_MAX = 14
-_BACKDROP_MAX = 18
+# Bounded by pixels, not by count: the launcher alone needs ~15 big frosted
+# panels per frame, and clearing everything when a count was reached made it
+# rebuild them all on every frame.
+_PANEL_CACHE = Cache(900000, Cache.pixels)
+_SHADOW_CACHE = Cache(1200000, Cache.pixels)
+_BACKDROP_CACHE = Cache(1000000, Cache.pixels)
+_LIGHTS_CACHE = {}
 
 
 def is_dark():
@@ -31,10 +32,7 @@ def clear_cache():
 
 
 def _bounded_put(cache, limit, key, val):
-    if len(cache) >= limit:
-        cache.clear()
-    cache[key] = val
-    return val
+    return cache.put(key, val)
 
 
 def panel(w, h, radius=14, alpha=175, tint=None, border=True):
@@ -57,7 +55,7 @@ def panel(w, h, radius=14, alpha=175, tint=None, border=True):
                 pygame.draw.rect(surf, rim, (0, 0, w, h), 2, r)
             else:
                 pygame.draw.line(surf, rim, (0, h - 1), (w, h - 1), 2)
-        return _bounded_put(_PANEL_CACHE, _PANEL_MAX, key, surf)
+        return _bounded_put(_PANEL_CACHE, None, key, surf)
 
     dark = mode == "oscuro"
     if tint is not None:
@@ -94,7 +92,7 @@ def panel(w, h, radius=14, alpha=175, tint=None, border=True):
             pygame.draw.line(surf, rim, (0, 0), (w, 0))
             pygame.draw.line(surf, edge, (0, h - 1), (w, h - 1))
 
-    return _bounded_put(_PANEL_CACHE, _PANEL_MAX, key, surf)
+    return _bounded_put(_PANEL_CACHE, None, key, surf)
 
 
 def backdrop(wallpaper, rect, radius=14, alpha=145, blur=8, tint=None, border=True):
@@ -148,7 +146,7 @@ def backdrop(wallpaper, rect, radius=14, alpha=145, blur=8, tint=None, border=Tr
                     out.blit(blurred, (inset, by), (inset, by, cw, 1))
         out.blit(glass, (0, 0))
 
-    return _bounded_put(_BACKDROP_CACHE, _BACKDROP_MAX, key, out)
+    return _bounded_put(_BACKDROP_CACHE, None, key, out)
 
 
 def shadow(w, h, radius=14, pad=14):
@@ -167,7 +165,7 @@ def shadow(w, h, radius=14, pad=14):
     for i in range(pad, 0, -3):
         a = int(strength * (1.0 - i / pad) ** 2) + 4
         pygame.draw.rect(s, (0, 0, 0, a), (pad - i, pad - i + 4, w + 2 * i, h + 2 * i), 0, rad + i)
-    return _bounded_put(_SHADOW_CACHE, _SHADOW_MAX, key, s)
+    return _bounded_put(_SHADOW_CACHE, None, key, s)
 
 
 def traffic_lights(active, hover_group=False, hover_kind=None):

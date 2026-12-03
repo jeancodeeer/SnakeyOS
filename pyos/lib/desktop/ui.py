@@ -12,11 +12,13 @@ import pygame
 from pygame.constants import SRCALPHA
 from desktop import theme as T
 
+from desktop.cache import Cache
+
 _fonts = {}
-_cache = {}
+_cache = Cache(300)              # rendered text: what is on screen stays, the rest ages out
 _width_cache = {}
 _fit_cache = {}
-_box_cache = {}
+_box_cache = Cache(1200000, Cache.pixels)   # rounded boxes, bounded by their pixels
 SCALE = 1.0                      # Settings > Pantalla > tamano del texto
 
 
@@ -65,10 +67,7 @@ def render(s, color=None, f=None):
     key = (s, c_key, id(f))
     surf = _cache.get(key)
     if surf is None:
-        if len(_cache) > 500:
-            _cache.clear()
-        surf = f.render(s, True, color)
-        _cache[key] = surf
+        surf = _cache.put(key, f.render(s, True, color))
     return surf
 
 
@@ -161,14 +160,12 @@ def box(surf, rect, fill, border=None, radius=8):
         key = (r.w, r.h, fc, bc, rad)
         cached = _box_cache.get(key)
         if cached is None:
-            if len(_box_cache) > 120:
-                _box_cache.clear()
             cached = pygame.Surface((r.w, r.h), SRCALPHA)
             cached.fill((0, 0, 0, 0))
             if fc is not None:
                 pygame.draw.rect(cached, fc, (0, 0, r.w, r.h), 0, rad)
             pygame.draw.rect(cached, bc, (0, 0, r.w, r.h), 1, rad)
-            _box_cache[key] = cached
+            _box_cache.put(key, cached)
         surf.blit(cached, r.topleft)
         return
     if fill is not None:

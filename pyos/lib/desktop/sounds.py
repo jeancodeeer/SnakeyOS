@@ -173,6 +173,14 @@ def play(name, priority=False):
     """Play a synthesized UI sound effect without blocking or cutting off music/video."""
     if not enabled():
         return False
+    try:
+        from kernel import sound
+        if sound.card is None:
+            # No sound card (the desktop looked for one at start-up): nothing to
+            # synthesize, and pygame.mixer would probe the PCI bus again on every call.
+            return False
+    except ImportError:
+        sound = None
     now = time.ticks_ms()
     prev = _last_at.get(name, 0)
     if prev and time.ticks_diff(now, prev) < 35:
@@ -185,13 +193,9 @@ def play(name, priority=False):
         if not priority and pygame.mixer.get_busy():
             return False
         raw = pcm(name)
-        try:
-            from kernel import sound
-            if sound.card is not None:
-                sound.play(raw, RATE, 1, 16)
-                return True
-        except Exception:
-            pass
+        if sound is not None:
+            sound.play(raw, RATE, 1, 16)
+            return True
         snd = pygame.mixer.Sound(buffer=raw)
         snd.play()
         return True

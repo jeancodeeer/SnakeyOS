@@ -6,7 +6,7 @@ secs = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 mon = os.path.join(ROOT, "build", "mon.sock")
 if os.path.exists(mon):
     os.remove(mon)
-p = subprocess.Popen([os.path.join(ROOT, "tools", "run_arm64.sh"), os.path.join(ROOT, "build", "snakeyos-arm64.iso"),
+p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "run_arm64.py"), os.path.join(ROOT, "build", "snakeyos-arm64.iso"),
                       "-display", "none", "-serial", "file:" + os.path.join(ROOT, "build", "arm.log"), "-no-reboot",
                       "-monitor", "unix:%s,server,nowait" % mon], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(secs)
