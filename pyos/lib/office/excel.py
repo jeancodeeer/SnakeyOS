@@ -11,7 +11,9 @@
 from office import zipper
 from office.xml import escape, events
 
-FUNCS = ("sum", "max", "min", "abs", "round", "average")
+FUNCS = ("sum", "max", "min", "abs", "round", "average", "count", "counta", "median", "product",
+         "roundup", "rounddown", "mod", "power", "sqrt", "concatenate", "upper", "lower",
+         "left", "right", "mid", "trim", "countif", "sumif", "averageif", "iferror", "vlookup")
 
 CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -96,7 +98,7 @@ def _swap_words(formula, table):
 def to_excel_formula(expr):
     """Hoja's '=sum(A1:A3)**2' -> Excel's 'SUM(A1:A3)^2' (without the '=')."""
     expr = expr[1:] if expr.startswith("=") else expr
-    expr = expr.replace("**", "^")
+    expr = expr.replace("**", "^").replace("==", "=").replace("!=", "<>")
     return _swap_words(expr, {f: f.upper() for f in FUNCS})
 
 
