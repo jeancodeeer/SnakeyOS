@@ -1,6 +1,34 @@
-# GIF decoder (first frame): LZW in Python, transparency kept.
+# GIF decoder (first frame): LZW in Python, transparency kept; the palette
+# lookup for every pixel is viper (plain Python on ARM64).
+import micropython
+from array import array
 import pygame
 from pygame.constants import SRCALPHA
+
+
+@micropython.viper
+def _paint(buf: ptr8, w: int, h: int, pix: ptr8, npix: int, fw: int, x0: int, y0: int,
+           rows: ptr32, nrows: int, pal: ptr8, npal: int, transparent: int):
+    """Palette indices (frame rows in file order, rows[i] = the row they go to) -> BGRA."""
+    src_row = 0
+    while src_row < nrows:
+        y = y0 + int(rows[src_row])
+        if y < h:
+            k = src_row * fw
+            x = 0
+            while x < fw:
+                if k >= npix or x0 + x >= w:
+                    break
+                c = int(pix[k])
+                if c != transparent and c < npal:
+                    o = (y * w + x0 + x) * 4
+                    buf[o] = pal[3 * c + 2]
+                    buf[o + 1] = pal[3 * c + 1]
+                    buf[o + 2] = pal[3 * c]
+                    buf[o + 3] = 255
+                k += 1
+                x += 1
+        src_row += 1
 
 
 def _lzw(data, min_size, npixels):
@@ -90,22 +118,10 @@ def decode(data):
             rows = list(range(fh))
             if interlaced:
                 rows = list(range(0, fh, 8)) + list(range(4, fh, 8)) + list(range(2, fh, 4)) + list(range(1, fh, 2))
-            buf = surf._buf
-            for src_row, y in enumerate(rows):
-                if y0 + y >= h:
-                    continue
-                for x in range(fw):
-                    k = src_row * fw + x
-                    if k >= len(pixels) or x0 + x >= w:
-                        break
-                    c = pixels[k]
-                    if c == transparent or palette is None:
-                        continue
-                    o = ((y0 + y) * w + x0 + x) * 4
-                    buf[o] = palette[3 * c + 2]
-                    buf[o + 1] = palette[3 * c + 1]
-                    buf[o + 2] = palette[3 * c]
-                    buf[o + 3] = 255
+            if palette is not None:
+                pal = bytes(palette)
+                _paint(surf._buf, w, h, pixels, len(pixels), fw, x0, y0, array("I", rows), len(rows),
+                       pal, len(pal) // 3, -1 if transparent is None else transparent)
             return surf
         else:
             break
