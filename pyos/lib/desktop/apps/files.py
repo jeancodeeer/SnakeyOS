@@ -1,5 +1,7 @@
 # Files: browse folders, open files with the right app, create folders and
-# documents, rename, copy and paste, send to the trash. Right-click for a menu.
+# documents, rename, copy, duplicate, move (also across disks) and paste,
+# send to the trash and restore from it, sort by name, size, type or date,
+# search in subfolders, show hidden files and properties. Right-click for a menu.
 import os
 import time
 import pygame
@@ -78,6 +80,9 @@ class Files(App):
         self.clipboard = None          # (path, cut?)
         self.last_click = (0, None)
         self.last_crumb_click = 0
+        self.sort_by = "name"          # name | size | kind | date
+        self.show_hidden = False
+        self.deep = None               # the query of a search in subfolders, or None
 
         self.form = ui.Form()
         self.btn_back = self.form.add(ui.Button((0, 9, 30, 28), "←", self.back))
@@ -162,20 +167,30 @@ class Files(App):
         dirs, files = [], []
         meta = {}
         in_trash = self.path == places.trash()
+        self.deep = None
+        if self.search.text.strip() and getattr(self, "_deep_pending", False):
+            names = self._walk(self.search.text.strip().lower())
+            self.deep = self.search.text.strip()
+        self._deep_pending = False
+        stamps = {}
         for n in names:
-            if n.startswith(".") and not in_trash:
+            base = n.rsplit("/", 1)[-1]
+            if base.startswith(".") and not in_trash and not self.show_hidden:
                 continue
             full = places.join(self.path, n)
             is_dir = places.is_dir(full)
+            try:
+                st = os.stat(full)
+                stamps[n] = st[8]
+            except OSError:
+                st = None
+                stamps[n] = 0
             if is_dir:
                 size = 0
                 kind = "folder"
                 size_str = "carpeta"
             else:
-                try:
-                    size = os.stat(full)[6]
-                except OSError:
-                    size = 0
+                size = st[6] if st else 0
                 kind = places.kind(full)
                 size_str = _fmt_size(size)
             icon_name = KIND_ICON.get(kind, "notes")
@@ -187,6 +202,17 @@ class Files(App):
             else:
                 files.append(row)
 
+        key = None
+        if self.sort_by == "size":
+            key = lambda row: -row[2]
+        elif self.sort_by == "kind":
+            key = lambda row: (meta[row[0]][2], row[0].lower())
+        elif self.sort_by == "date":
+            key = lambda row: -stamps.get(row[0], 0)
+        if key:
+            dirs.sort(key=key)
+            files.sort(key=key)
+        self._stamps = stamps
         self._all = dirs + files
         self._meta = meta
         self._apply_filter(prev_name)
@@ -196,7 +222,14 @@ class Files(App):
     def _apply_filter(self, keep_name=None):
         q = self.search.text.strip().lower()
         self._last_query = self.search.text
-        if q:
+        if self.deep is not None and q != self.deep.lower():
+            self.deep = None                       # the query changed: back to this folder
+            self._last_query = self.search.text
+            self.load()
+            return
+        if self.deep is not None:
+            self.entries = list(self._all)
+        elif q:
             self.entries = [row for row in self._all if q in row[0].lower()]
         else:
             self.entries = list(self._all)
@@ -307,8 +340,7 @@ class Files(App):
         src, cut = self.clipboard
         try:
             if cut:
-                name = places.unique(self.path, src.rsplit("/", 1)[-1])
-                os.rename(src, places.join(self.path, name))
+                places.move(src, self.path)
                 self.clipboard = None
             else:
                 places.copy(src, self.path)
@@ -316,6 +348,75 @@ class Files(App):
         except OSError as e:
             self.wm().toast("No se pudo pegar: %s" % e)
         self.load()
+
+    def duplicate(self, i):
+        if i is None or not (0 <= i < len(self.entries)):
+            return
+        try:
+            name = places.copy(self.full(i), self.full(i).rsplit("/", 1)[0] or "/")
+            _sfx("click")
+            self.load()
+            for idx, row in enumerate(self.entries):
+                if row[0] == name:
+                    self.selected = idx
+                    self._keep_selected_visible()
+        except OSError as e:
+            self.wm().toast("No se pudo duplicar: %s" % e)
+
+    def restore(self, i):
+        if i is None or not (0 <= i < len(self.entries)):
+            return
+        try:
+            dst = places.restore(self.entries[i][0])
+            _sfx("click")
+            self.wm().toast("restaurado en " + (dst.rsplit("/", 1)[0] or "/"))
+        except OSError as e:
+            self.wm().toast("No se pudo restaurar: %s" % e)
+        self.load()
+
+    def set_sort(self, how):
+        self.sort_by = how
+        self.load(keep_selection=True)
+
+    def toggle_hidden(self):
+        self.show_hidden = not self.show_hidden
+        self.load(keep_selection=True)
+        self.wm().toast("archivos ocultos: " + ("visibles" if self.show_hidden else "ocultos"))
+
+    def _walk(self, q, limit=400):
+        """Names (relative to this folder) in it and its subfolders that contain q."""
+        out, todo, seen = [], [""], 0
+        while todo and len(out) < limit and seen < 4000:
+            rel = todo.pop(0)
+            folder = places.join(self.path, rel) if rel else self.path
+            try:
+                names = sorted(os.listdir(folder), key=lambda s: s.lower())
+            except OSError:
+                continue
+            for n in names:
+                seen += 1
+                if n.startswith(".") and not self.show_hidden:
+                    continue
+                r = rel + "/" + n if rel else n
+                if q in n.lower():
+                    out.append(r)
+                if places.is_dir(places.join(folder, n)) and not (self.path == "/" and r in ("dev", "proc")):
+                    todo.append(r)
+        return out
+
+    def deep_search(self):
+        q = self.search.text.strip()
+        if not q:
+            self.wm().ask("Buscar en subcarpetas", "Nombre (o parte) a buscar:", "",
+                          lambda s: s and s.strip() and (self.search.set(s.strip()), self.deep_search()))
+            return
+        self._deep_pending = True
+        self.load()
+        self.wm().toast("%d resultados para “%s”" % (len(self.entries), q))
+
+    def properties(self, i=None):
+        target = self.full(i) if i is not None and 0 <= i < len(self.entries) else self.path
+        self.wm().open(Properties, target, name="files")
 
     def to_desktop(self, i):
         if i is None or not (0 <= i < len(self.entries)):
@@ -339,20 +440,39 @@ class Files(App):
             self.go(self.full(idx))
 
     def item_menu(self, i):
-        items = [("Abrir", lambda: self.go(self.full(i))), ("Renombrar", lambda: self.rename(i)),
-                 ("Copiar", lambda: self.copy(i)), ("Cortar", lambda: self.copy(i, True)),
+        in_trash = self.path == places.trash()
+        items = [("Abrir", lambda: self.go(self.full(i))), ("Renombrar (F2)", lambda: self.rename(i)),
+                 ("Copiar (Ctrl+C)", lambda: self.copy(i)), ("Cortar (Ctrl+X)", lambda: self.copy(i, True)),
+                 ("Duplicar (Ctrl+D)", lambda: self.duplicate(i)),
                  ("Enviar al Escritorio", lambda: self.to_desktop(i)), None,
-                 ("Borrar para siempre" if self.path == places.trash() else "Mover a la papelera", lambda: self.trash(i))]
-        if self.entries[i][0].endswith(".py"):
+                 ("Propiedades (Alt+Enter)", lambda: self.properties(i)), None,
+                 ("Borrar para siempre" if in_trash else "Mover a la papelera", lambda: self.trash(i))]
+        if in_trash:
+            items.insert(0, ("Restaurar", lambda: self.restore(i)))
+        name, is_dir = self.entries[i][0], self.entries[i][1]
+        if name.endswith(".py"):
             items.insert(1, ("Editar el codigo", lambda: (_sfx("open"), self.wm().launch("editor", self.full(i)))))
+        elif not is_dir and places.kind(self.full(i)) in ("text", "web", "python"):
+            items.insert(1, ("Abrir con el Editor", lambda: (_sfx("open"), self.wm().launch("editor", self.full(i)))))
+        if self.deep is not None and "/" in name:
+            items.insert(1, ("Abrir la carpeta que lo contiene",
+                             lambda: self.go(self.full(i).rsplit("/", 1)[0] or "/")))
         return items
 
     def folder_menu(self):
         items = [("Nueva carpeta", self.new_folder), ("Nuevo documento de texto", self.new_document)]
         if self.clipboard:
             items.append(("Pegar", self.paste))
-        items += [None, ("Abrir una terminal aqui", lambda: (_sfx("open"), self.wm().launch("terminal", self.path))),
-                  ("Ir a ruta...", self._go_prompt),
+        mark = lambda how: "• " if self.sort_by == how else "   "
+        items += [None, (mark("name") + "Ordenar por nombre", lambda: self.set_sort("name")),
+                  (mark("size") + "Ordenar por tamano", lambda: self.set_sort("size")),
+                  (mark("kind") + "Ordenar por tipo", lambda: self.set_sort("kind")),
+                  (mark("date") + "Ordenar por fecha", lambda: self.set_sort("date")),
+                  ("Ocultar archivos ocultos" if self.show_hidden else "Mostrar archivos ocultos (Ctrl+H)",
+                   self.toggle_hidden),
+                  None, ("Buscar en subcarpetas...", self.deep_search),
+                  ("Abrir una terminal aqui", lambda: (_sfx("open"), self.wm().launch("terminal", self.path))),
+                  ("Ir a ruta...", self._go_prompt), ("Propiedades", self.properties),
                   ("Actualizar", self.refresh)]
         if self.path == places.trash():
             items.append(("Vaciar la papelera", lambda: self.wm().confirm(
@@ -484,7 +604,9 @@ class Files(App):
         fs = ui.font(12)
         total = len(self._all)
         shown = len(self.entries)
-        if self.search.text.strip() and shown != total:
+        if self.deep is not None:
+            left = "%d resultados en subcarpetas para “%s”" % (shown, self.deep)
+        elif self.search.text.strip() and shown != total:
             left = "%d de %d elementos" % (shown, total)
         else:
             left = "%d elemento" % shown if shown == 1 else "%d elementos" % shown
@@ -614,6 +736,10 @@ class Files(App):
         if ev.type == pygame.KEYDOWN:
             k = ev.key
             if self.search.focus:
+                if k in (pygame.K_RETURN, getattr(pygame, "K_KP_ENTER", -1)) and self.search.text.strip() \
+                        and not self.entries and self.deep is None:
+                    self.deep_search()                 # nothing here: look in the subfolders
+                    return True
                 if k == pygame.K_ESCAPE:
                     if self.search.text:
                         self.search.set("")
@@ -625,7 +751,7 @@ class Files(App):
                     self._apply_filter()
                 return used
 
-            if ui.ctrl(ev) and k == pygame.K_f:
+            if ui.ctrl(ev) and k == pygame.K_f and not ui.shift(ev):
                 self.search.focus = True
                 return True
             if ui.ctrl(ev) and k == pygame.K_l:
@@ -636,6 +762,12 @@ class Files(App):
                 return True
             if ui.ctrl(ev) and k == pygame.K_v:
                 self.paste()
+                return True
+            if ui.ctrl(ev) and k == pygame.K_h:
+                self.toggle_hidden()
+                return True
+            if ui.ctrl(ev) and ui.shift(ev) and k == pygame.K_f:
+                self.deep_search()
                 return True
             if k == pygame.K_F5:
                 self.refresh()
@@ -671,7 +803,10 @@ class Files(App):
 
             if self.selected is not None and 0 <= self.selected < len(self.entries):
                 if k in (pygame.K_RETURN, getattr(pygame, "K_KP_ENTER", pygame.K_RETURN)):
-                    self.go(self.full(self.selected))
+                    if getattr(ev, "mod", 0) & pygame.KMOD_ALT:
+                        self.properties(self.selected)
+                    else:
+                        self.go(self.full(self.selected))
                     return True
                 if k == pygame.K_DELETE:
                     self.trash(self.selected)
@@ -682,5 +817,117 @@ class Files(App):
                 if ui.ctrl(ev) and k in (pygame.K_c, pygame.K_x):
                     self.copy(self.selected, k == pygame.K_x)
                     return True
+                if ui.ctrl(ev) and k == pygame.K_d:
+                    self.duplicate(self.selected)
+                    return True
 
+        return self.form.event(ev, pos)
+
+
+def _tree_size(path, budget):
+    """(bytes, files, folders) under path, stopping after budget[0] entries."""
+    total = files = folders = 0
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return 0, 0, 0
+    for n in names:
+        if budget[0] <= 0:
+            break
+        budget[0] -= 1
+        full = places.join(path, n)
+        if places.is_dir(full):
+            folders += 1
+            b, f, d = _tree_size(full, budget)
+            total += b
+            files += f
+            folders += d
+        else:
+            files += 1
+            try:
+                total += os.stat(full)[6]
+            except OSError:
+                pass
+    return total, files, folders
+
+
+def _when(secs):
+    try:
+        t = time.localtime(secs)
+        return "%02d/%02d/%04d %02d:%02d" % (t[2], t[1], t[0], t[3], t[4])
+    except Exception:
+        return "-"
+
+
+class Properties(App):
+    """A small window with what a file or folder is: kind, size, place, dates."""
+    title = "Propiedades"
+    size = (400, 250)
+
+    def __init__(self, win, path):
+        App.__init__(self, win)
+        self.path = path
+        name = path.rstrip("/").rsplit("/", 1)[-1] or "/"
+        win.set_title("Propiedades - " + name)
+        rows = [("Nombre", name), ("Ubicacion", path.rsplit("/", 1)[0] or "/")]
+        is_dir = places.is_dir(path)
+        try:
+            st = os.stat(path)
+        except OSError:
+            st = None
+        if is_dir:
+            budget = [3000]
+            size, files, folders = _tree_size(path, budget)
+            rows.append(("Tipo", "Carpeta"))
+            more = "" if budget[0] > 0 else " (o mas)"
+            rows.append(("Contiene", "%d archivos, %d carpetas%s" % (files, folders, more)))
+            rows.append(("Tamano", "%s (%d bytes)" % (_fmt_size(size), size)))
+        else:
+            size = st[6] if st else 0
+            rows.append(("Tipo", _KIND_LABELS.get(places.kind(path), "Archivo") +
+                         (" (.%s)" % name.rsplit(".", 1)[-1].lower() if "." in name else "")))
+            rows.append(("Tamano", "%s (%d bytes)" % (_fmt_size(size), size)))
+        if st and st[8]:
+            rows.append(("Modificado", _when(st[8])))
+        if self.path.startswith(places.trash() + "/"):
+            was = places.origin(name)
+            if was:
+                rows.append(("Estaba en", was.rsplit("/", 1)[0] or "/"))
+        self.rows = rows
+        self.form = ui.Form()
+        self.form.add(ui.Button((0, 0, 90, 30), "Cerrar", self._close, primary=True))
+        self.form.add(ui.Button((0, 0, 110, 30), "Copiar ruta", self._copy_path))
+        self.resized(win.w, win.h)
+
+    def _close(self):
+        from desktop import wm
+        wm.wm.close(self.win)
+
+    def _copy_path(self):
+        from desktop import clipboard
+        clipboard.set(self.path)
+        ui.toast("ruta copiada")
+
+    def resized(self, w, h):
+        close, copy = self.form.widgets
+        close.rect.topleft = (w - 16 - close.rect.w, h - 46)
+        copy.rect.topleft = (close.rect.x - 10 - copy.rect.w, h - 46)
+
+    def draw(self, surf):
+        surf.fill(T.WIN_BG)
+        kind = "folder" if places.is_dir(self.path) else KIND_ICON.get(places.kind(self.path), "notes")
+        surf.blit(icons.icon(kind, 40, self.rows[0][1]), (18, 16))
+        ui.text(surf, self.rows[0][1], 70, 26, T.TEXT, ui.font(15, bold=True), self.win.w - 86)
+        y = 70
+        f, fb = ui.FONT(), ui.font(13, bold=True)
+        for label, value in self.rows[1:]:
+            ui.text(surf, label, 18, y, T.MUTED, fb, 100)
+            ui.text(surf, value, 124, y, T.TEXT, f, self.win.w - 140)
+            y += 24
+        self.form.draw(surf)
+
+    def event(self, ev, pos):
+        if ev.type == pygame.KEYDOWN and ev.key in (pygame.K_ESCAPE, pygame.K_RETURN):
+            self._close()
+            return True
         return self.form.event(ev, pos)

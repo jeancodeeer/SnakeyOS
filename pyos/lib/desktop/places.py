@@ -94,6 +94,33 @@ def rename(folder, old, new):
         os.rename(join(folder, old), join(folder, unique(folder, new)))
 
 
+def _origins_file():
+    return path(".papelera_origenes")
+
+
+def _origins():
+    """{name in the trash: the path it came from}."""
+    out = {}
+    try:
+        with open(_origins_file()) as f:
+            for line in f:
+                if "\t" in line:
+                    k, v = line.rstrip("\n").split("\t", 1)
+                    out[k] = v
+    except OSError:
+        pass
+    return out
+
+
+def _save_origins(d):
+    try:
+        with open(_origins_file(), "w") as f:
+            for k in d:
+                f.write("%s\t%s\n" % (k, d[k]))
+    except OSError:
+        pass
+
+
 def to_trash(path_):
     """Move a file or folder to the trash (deleting from the trash removes it)."""
     t = trash()
@@ -101,10 +128,50 @@ def to_trash(path_):
         remove(path_)
         return
     name = path_.rstrip("/").rsplit("/", 1)[-1]
+    in_trash = unique(t, name)
     try:
-        os.rename(path_, join(t, unique(t, name)))
+        os.rename(path_, join(t, in_trash))
     except OSError:
         remove(path_)                      # another disk (e.g. RAM): just delete it
+        return
+    d = _origins()
+    d[in_trash] = path_.rstrip("/")
+    _save_origins(d)
+
+
+def origin(name):
+    """Where a file in the trash came from, or None."""
+    return _origins().get(name)
+
+
+def restore(name):
+    """Put a file of the trash back where it was; returns its new path."""
+    src = join(trash(), name)
+    d = _origins()
+    was = d.get(name) or join(desktop(), name)
+    folder, _, base = was.rpartition("/")
+    folder = folder or "/"
+    if not is_dir(folder):
+        folder = desktop()
+    dst = join(folder, unique(folder, base))
+    os.rename(src, dst)
+    d.pop(name, None)
+    _save_origins(d)
+    return dst
+
+
+def move(src, dst_folder):
+    """Move a file or folder into dst_folder (copying it across disks); returns the new name."""
+    src = src.rstrip("/")
+    if dst_folder.rstrip("/") == src or dst_folder.startswith(src + "/"):
+        raise OSError("no se puede mover una carpeta dentro de si misma")
+    name = unique(dst_folder, src.rsplit("/", 1)[-1])
+    try:
+        os.rename(src, join(dst_folder, name))
+    except OSError:
+        name = copy(src, dst_folder)
+        remove(src)
+    return name
 
 
 def remove(path_):
@@ -120,10 +187,14 @@ def empty_trash():
     t = trash()
     for n in os.listdir(t):
         remove(join(t, n))
+    _save_origins({})
 
 
 def copy(src, dst_folder):
-    name = unique(dst_folder, src.rstrip("/").rsplit("/", 1)[-1])
+    src = src.rstrip("/")
+    if is_dir(src) and (dst_folder.rstrip("/") == src or dst_folder.startswith(src + "/")):
+        raise OSError("no se puede copiar una carpeta dentro de si misma")
+    name = unique(dst_folder, src.rsplit("/", 1)[-1])
     dst = join(dst_folder, name)
     if is_dir(src):
         os.mkdir(dst)
