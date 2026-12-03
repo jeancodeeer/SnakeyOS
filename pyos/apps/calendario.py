@@ -4,7 +4,10 @@
 # mode: window
 #
 # A macOS Calendar-inspired Liquid Glass month calendar with day agenda.
-# Events are kept in /disk/Documentos/calendario.json.
+# Events are kept in /disk/Documentos/calendario.json. An event that starts
+# with a time ("09:30 Dentista") is kept in time order. Double click, F2 or
+# Enter edits the selected event; Ctrl+G goes to a date, Ctrl+F searches all
+# the events, Ctrl+X / Ctrl+V move an event to another day.
 import json
 import os
 import time
@@ -169,6 +172,102 @@ class App(Base):
         except OSError:
             pass
 
+    @staticmethod
+    def _time_key(text):
+        """Events with a time (9:30, 09:30) go first, in time order."""
+        t = text.split(" ", 1)[0]
+        if ":" in t:
+            h, _, m = t.partition(":")
+            if h.isdigit() and m[:2].isdigit():
+                return (0, int(h) * 60 + int(m[:2]))
+        return (1, 0)
+
+    def _sort_day(self, items, keep):
+        order = sorted(range(len(items)), key=lambda i: (self._time_key(items[i]), i))
+        items[:] = [items[i] for i in order]
+        return order.index(keep) if 0 <= keep < len(order) else keep
+
+    def edit(self, idx=None):
+        k = self.key()
+        items = self.events.get(k, [])
+        idx = self.sel_event if idx is None else idx
+        if not (0 <= idx < len(items)):
+            return
+
+        def done(text):
+            clean = (text or "").strip()
+            cur = self.events.get(k, [])
+            if not (0 <= idx < len(cur)):
+                return
+            if not clean:
+                self.remove(idx)
+                return
+            cur[idx] = clean
+            self.sel_event = self._sort_day(cur, idx)
+            self.save()
+            self.refresh()
+        ui.ask("Editar evento", "Evento (vacio lo borra):", items[idx], done)
+
+    def ask_date(self):
+        def done(text):
+            parts = (text or "").replace("-", "/").replace(".", "/").split("/")
+            try:
+                d, m, y = int(parts[0]), int(parts[1]), int(parts[2]) if len(parts) > 2 else self.year
+                if y < 100:
+                    y += 2000
+                if not (1 <= m <= 12 and 1 <= d <= days_in(y, m)):
+                    raise ValueError
+            except (ValueError, IndexError):
+                ui.toast("fecha no valida: usa dd/mm/aaaa")
+                return
+            self.year, self.month, self.day = y, m, d
+            self.sel_event = 0
+            self.agenda_top = 0
+            self.refresh()
+        ui.ask("Ir a una fecha", "Fecha (dd/mm/aaaa):", "%02d/%02d/%04d" % (self.day, self.month, self.year), done)
+
+    def search(self):
+        def done(q):
+            q = (q or "").strip().lower()
+            if not q:
+                return
+            hits = []
+            for k in sorted(self.events):
+                for i, ev in enumerate(self.events[k]):
+                    if q in ev.lower():
+                        hits.append((k, i, ev))
+            if not hits:
+                ui.toast("ningun evento contiene \"%s\"" % q)
+                return
+            items = []
+            for k, i, ev in hits[:15]:
+                y, m, d = (int(x) for x in k.split("-"))
+                label = "%02d/%02d/%04d  %s" % (d, m, y, ev)
+                items.append((label[:48], lambda y=y, m=m, d=d, i=i: self._jump(y, m, d, i)))
+            from desktop import wm
+            wm.wm.context_menu(wm.wm.mouse, items)
+        ui.ask("Buscar eventos", "Texto a buscar en todos los eventos:", "", done)
+
+    def _jump(self, y, m, d, i):
+        self.year, self.month, self.day = y, m, d
+        self.sel_event = i
+        self.agenda_top = 0
+        self._ensure_event_visible()
+        self.refresh()
+
+    def cut_event(self):
+        items = self.events.get(self.key(), [])
+        if 0 <= self.sel_event < len(items):
+            self._moving = items[self.sel_event]
+            self.remove(self.sel_event)
+            ui.toast("evento cortado: elige otro dia y pulsa Ctrl+V")
+
+    def paste_event(self):
+        text = getattr(self, "_moving", None)
+        if text:
+            self._moving = None
+            self.add(text)
+
     def add(self, text):
         clean = str(text).strip()
         if not clean:
@@ -177,7 +276,7 @@ class App(Base):
         items = self.events.setdefault(k, [])
         items.append(clean)
         self.field.set("")
-        self.sel_event = len(items) - 1
+        self.sel_event = self._sort_day(items, len(items) - 1)
         self._ensure_event_visible(len(items))
         self.save()
         self.refresh()
@@ -725,6 +824,12 @@ class App(Base):
                             if del_r.collidepoint(pos):
                                 self.remove(idx)
                                 return True
+                            now = time.ticks_ms()
+                            last = getattr(self, "_last_ev_click", (0, -1))
+                            self._last_ev_click = (now, idx)
+                            if last[1] == idx and time.ticks_diff(now, last[0]) < 420:
+                                self.edit(idx)
+                                return True
                             self.sel_event = idx
                             _sfx("click")
                             return True
@@ -753,6 +858,18 @@ class App(Base):
             if ui.ctrl(ev) and k == pygame.K_n:
                 self.field.focus = True
                 return True
+            if ui.ctrl(ev) and k == pygame.K_g:
+                self.ask_date()
+                return True
+            if ui.ctrl(ev) and k == pygame.K_f:
+                self.search()
+                return True
+            if ui.ctrl(ev) and k == pygame.K_x and not self.field.focus:
+                self.cut_event()
+                return True
+            if ui.ctrl(ev) and k == pygame.K_v and not self.field.focus and getattr(self, "_moving", None):
+                self.paste_event()
+                return True
             if not self.field.focus:
                 if k == pygame.K_LEFT:
                     self._shift_day(-1)
@@ -768,6 +885,9 @@ class App(Base):
                     return True
                 if k in (pygame.K_t, pygame.K_h):
                     self.go_today()
+                    return True
+                if k in (pygame.K_F2, pygame.K_RETURN, getattr(pygame, "K_KP_ENTER", -1)):
+                    self.edit()
                     return True
                 if k in (pygame.K_DELETE, pygame.K_BACKSPACE):
                     items = self.events.get(self.key(), [])
