@@ -1,6 +1,8 @@
 # Terminal: the Python console, in a window. Shell commands (ls, ps, ping,
 # wget...) work here as at the text console; blocks ending in ':' continue
-# on the next lines until an empty one.
+# on the next lines until an empty one. Tab completes names, attributes and
+# (inside quotes) file paths; Up/Down walk the history and Ctrl+R searches
+# it; Ctrl+V pastes several lines as if typed.
 import os
 import sys
 import time
@@ -116,6 +118,7 @@ class Terminal(App):
         self.hpos = 0
         self._draft = ""
         self.top = None
+        self._rsearch = None    # (query, index in history) while Ctrl+R searches
 
         self._scale = None
         self._cw = 8
@@ -670,6 +673,121 @@ class Terminal(App):
             i += 1
         return i
 
+    # ---- Tab completion and history search ----
+    def _open_quote(self, left):
+        """Index of the quote that opens the string the cursor is in, or -1."""
+        q, at, i = None, -1, 0
+        while i < len(left):
+            ch = left[i]
+            if q:
+                if ch == "\\":
+                    i += 1
+                elif ch == q:
+                    q = None
+            elif ch in "\"'":
+                q, at = ch, i
+            elif ch == "#":
+                break
+            i += 1
+        return at if q else -1
+
+    def _candidates(self, left):
+        """(the text being completed, [completions]) for the text left of the cursor."""
+        qi = self._open_quote(left)
+        if qi >= 0:                                       # a path inside a string
+            token = left[qi + 1:]
+            if "/" in token:
+                folder, stem = token.rsplit("/", 1)
+                where = folder or "/"
+            else:
+                folder, stem, where = None, token, "."
+            try:
+                names = os.listdir(where)
+            except OSError:
+                return token, []
+            out = []
+            for n in sorted(names):
+                if n.startswith(stem) and (stem.startswith(".") or not n.startswith(".")):
+                    full = (where.rstrip("/") + "/" + n) if where != "." else n
+                    try:
+                        is_dir = (os.stat(full)[0] & 0x4000) != 0
+                    except OSError:
+                        is_dir = False
+                    out.append(n + "/" if is_dir else n)
+            return stem, out
+        i = len(left)
+        while i > 0 and (left[i - 1].isalnum() or left[i - 1] in "_."):
+            i -= 1
+        word = left[i:]
+        if not word or word[0].isdigit():
+            return word, None
+        import builtins
+        if "." in word:
+            parts = word.split(".")
+            stem = parts.pop()
+            try:
+                obj = self.ns[parts[0]] if parts[0] in self.ns else getattr(builtins, parts[0])
+                for part in parts[1:]:
+                    obj = getattr(obj, part)
+                names = dir(obj)
+            except Exception:
+                return stem, []
+        else:
+            stem = word
+            names = list(self.ns) + dir(builtins) + list(_KEYWORDS)
+        return stem, sorted(set(n for n in names if n.startswith(stem) and (stem.startswith("_") or not n.startswith("_"))))
+
+    def complete(self):
+        left = self.input[:self.cursor]
+        stem, found = self._candidates(left)
+        if found is None:                                 # nothing to complete: indent
+            self._insert(" " * (4 - len(left) % 4))
+            return
+        if not found:
+            _sfx("error")
+            return
+        common = found[0]
+        for name in found:
+            while not name.startswith(common):
+                common = common[:-1]
+        if len(common) > len(stem):
+            self._insert(common[len(stem):])
+        elif len(found) > 1:
+            self.out(self.prompt() + self.input, kind="cont" if self.block else "prompt")
+            width = max(len(n) for n in found) + 2
+            per = max(1, self.cols() // width)
+            shown = found[:120]
+            for k in range(0, len(shown), per):
+                self.out("".join(n + " " * (width - len(n)) for n in shown[k:k + per]).rstrip(), kind="info")
+            if len(found) > len(shown):
+                self.out("... y %d mas" % (len(found) - len(shown)), kind="info")
+
+    def reverse_search(self):
+        """Ctrl+R: the newest history line containing the text typed (again: older ones)."""
+        if self._rsearch is None:
+            query, start = self.input, len(self.history) - 1
+        else:
+            query, idx = self._rsearch
+            start = idx - 1
+        for i in range(min(start, len(self.history) - 1), -1, -1):
+            if query in self.history[i]:
+                self._rsearch = (query, i)
+                self.input = self.history[i]
+                self.cursor = len(self.input)
+                self.hpos = i
+                self._set_notice("Historial: %s" % (query or "todo"))
+                return
+        _sfx("error")
+        self._set_notice("Sin coincidencias: %s" % query)
+
+    def paste(self, text):
+        """Pasted text: every line but the last runs as if typed and Enter pressed."""
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        for line in lines[:-1]:
+            self._insert(line.replace("\t", "    "))
+            self.submit()
+        self._insert(lines[-1].replace("\t", "    "))
+
     def _insert(self, s):
         if not s:
             return
@@ -775,8 +893,12 @@ class Terminal(App):
 
         k = ev.key
         c = ui.ctrl(ev)
+        if self._rsearch is not None and not (c and k == pygame.K_r):
+            self._rsearch = None
 
-        if k == pygame.K_RETURN or k == getattr(pygame, "K_KP_ENTER", -1):
+        if c and k == pygame.K_r:
+            self.reverse_search()
+        elif k == pygame.K_RETURN or k == getattr(pygame, "K_KP_ENTER", -1):
             self.submit()
         elif k == pygame.K_BACKSPACE:
             self._clear_selection()
@@ -830,7 +952,7 @@ class Terminal(App):
                 self.top = None
                 self._clear_selection()
         elif k == pygame.K_TAB:
-            self._insert("    ")
+            self.complete()
         elif c and k == pygame.K_c:
             if self._has_selection():
                 clipboard.set(self._selected_text())
@@ -846,8 +968,7 @@ class Terminal(App):
                 self.top = None
                 self._clear_selection()
         elif c and k == pygame.K_v:
-            raw = clipboard.get().replace("\r", "").split("\n")[0]
-            self._insert(raw)
+            self.paste(clipboard.get())
         elif c and k == pygame.K_l:
             self.clear()
         elif c and k == pygame.K_a:
@@ -876,6 +997,12 @@ class Terminal(App):
 
         self._reset_blink()
         return True
+
+
+_KEYWORDS = ("False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+             "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+             "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise",
+             "return", "try", "while", "with", "yield")
 
 
 def _strip_ansi(s):
