@@ -1,10 +1,14 @@
-# Paint: macOS Liquid Glass drawing studio; brush, shapes, flood fill, undo, BMP save/load.
+# Paint: macOS Liquid Glass drawing studio; brush, shapes, flood fill, text,
+# colour picker, undo/redo, BMP save/load.
+# Keys: 1-8 tools, [ ] brush size, F filled shapes (or hold Shift), Ctrl+Z /
+# Ctrl+Y undo and redo, Ctrl+S save. Right click on the canvas picks a colour;
+# click the current colour to type one (#RRGGBB).
 import math
 import pygame
 from desktop import theme as T, ui, glass
 from desktop.wm import App
 
-TOOLS = ("Lapiz", "Linea", "Rectangulo", "Circulo", "Relleno", "Borrador")
+TOOLS = ("Lapiz", "Linea", "Rectangulo", "Circulo", "Relleno", "Borrador", "Texto", "Gotero")
 BRUSH_SIZES = (2, 4, 8, 14)
 PALETTE = (
     (0, 0, 0),
@@ -32,6 +36,9 @@ _TOOL_ALIASES = {
     "relleno": "Relleno",
     "borrar": "Borrador",
     "borrador": "Borrador",
+    "texto": "Texto",
+    "gotero": "Gotero",
+    "color": "Gotero",
 }
 
 MAX_UNDO = 12
@@ -62,6 +69,10 @@ class Paint(App):
         self.hover_id = None
         self.hover_canvas = None
         self.undo_stack = []
+        self.redo_stack = []
+        self.fill_shapes = False
+        self.changed = False
+        self._force_close = False
         self._preview_surf = None
 
         self.path = ui.Field((16, 480, 260, 22), path or "/disk/dibujo.bmp", lambda _t: self.load())
@@ -224,10 +235,32 @@ class Paint(App):
         if len(self.undo_stack) >= MAX_UNDO:
             self.undo_stack.pop(0)
         self.undo_stack.append(self.canvas.copy())
+        self.redo_stack = []
+        self.changed = True
+
+    def redo(self):
+        if not self.redo_stack:
+            self.msg = "Nada que rehacer"
+            return False
+        self.undo_stack.append(self.canvas.copy())
+        self.canvas = self.redo_stack.pop()
+        if self.canvas.get_size() != (self._cw, self._ch):
+            c = pygame.Surface((self._cw, self._ch))
+            c.fill((255, 255, 255))
+            c.blit(self.canvas, (0, 0))
+            self.canvas = c
+        self.changed = True
+        self.msg = "Rehecho"
+        _sfx("click")
+        return True
 
     def undo(self):
         if not self.undo_stack:
             return False
+        self.redo_stack.append(self.canvas.copy())
+        if len(self.redo_stack) > MAX_UNDO:
+            self.redo_stack.pop(0)
+        self.changed = True
         snap = self.undo_stack.pop()
         if snap.get_size() == (self._cw, self._ch):
             self.canvas = snap
@@ -250,14 +283,61 @@ class Paint(App):
         self.msg = "Lienzo limpio"
         _sfx("click")
 
+    def pick_color(self, cp):
+        x, y = int(cp[0]), int(cp[1])
+        if 0 <= x < self._cw and 0 <= y < self._ch:
+            c = self.canvas.get_at((x, y))
+            self.color = (c[0], c[1], c[2])
+            self.msg = "Color #%02X%02X%02X" % self.color
+            _sfx("click")
+
+    def ask_color(self):
+        def done(s):
+            s = (s or "").strip().lstrip("#")
+            try:
+                if len(s) == 3:
+                    s = "".join(ch * 2 for ch in s)
+                if len(s) != 6:
+                    raise ValueError
+                self.color = (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+                if self.tool in ("Borrador", "Gotero"):
+                    self.tool = "Lapiz"
+                self.msg = "Color #%02X%02X%02X" % self.color
+            except ValueError:
+                self.msg = "error: color no valido (usa #RRGGBB)"
+                _sfx("error")
+        ui.ask("Color", "Color en hexadecimal (#RRGGBB):", "#%02X%02X%02X" % self.color, done)
+
+    def put_text(self, cp):
+        x, y = int(cp[0]), int(cp[1])
+
+        def done(s):
+            if not s:
+                return
+            self._push_undo()
+            f = ui.font(10 + self.brush_size * 3, bold=self.brush_size >= 8)
+            self.canvas.blit(f.render(s, True, self.color), (x, y))
+            self.msg = "Texto escrito"
+        ui.ask("Texto", "Texto a escribir en el dibujo:", "", done)
+
+    def toggle_fill(self):
+        self.fill_shapes = not self.fill_shapes
+        self.msg = "Figuras rellenas" if self.fill_shapes else "Figuras con borde"
+        _sfx("click")
+
     def save(self):
         path = self.path.text.strip()
         if not path:
             self.msg = "error: ruta vacia"
             _sfx("error")
             return
+        if not path.lower().endswith(".bmp"):          # pygame here writes BMP files only
+            base = path.rsplit(".", 1)[0] if "." in path.rsplit("/", 1)[-1] else path
+            path = base + ".bmp"
+            self.path.set(path)
         try:
             pygame.image.save(self.canvas, path)
+            self.changed = False
             self.msg = "Guardado " + path
             _sfx("click")
         except Exception as e:
@@ -277,6 +357,7 @@ class Paint(App):
                 self._push_undo()
             self.canvas.fill((255, 255, 255))
             self.canvas.blit(img, (0, 0))
+            self.changed = False
             self.msg = "Abierto " + path
             if not silent:
                 _sfx("click")
@@ -310,10 +391,20 @@ class Paint(App):
             cy = int(round(y0 + dy * t))
             pygame.draw.circle(self.canvas, color, (cx, cy), r)
 
+    def _filled(self):
+        if self.fill_shapes:
+            return True
+        try:
+            return bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+        except Exception:
+            return False
+
     def _draw_shape(self, surf, a, b):
         ax, ay = int(a[0]), int(a[1])
         bx, by = int(b[0]), int(b[1])
         w = self.brush_size
+        if self.tool in ("Rectangulo", "Circulo") and self._filled():
+            w = 10 ** 6                       # a stroke wider than the shape fills it
         if self.tool == "Linea":
             pygame.draw.line(surf, self.color, (ax, ay), (bx, by), w)
             if w > 2:
@@ -430,6 +521,12 @@ class Paint(App):
         elif tool == "Borrador":
             pygame.draw.rect(surf, fg, (x - 5, cy - 3, 10, 6), 1)
             pygame.draw.line(surf, fg, (x, cy - 3), (x, cy + 3), 1)
+        elif tool == "Texto":
+            pygame.draw.line(surf, fg, (x - 4, cy - 4), (x + 4, cy - 4), 2)
+            pygame.draw.line(surf, fg, (x, cy - 4), (x, cy + 5), 2)
+        elif tool == "Gotero":
+            pygame.draw.line(surf, fg, (x - 4, cy + 4), (x + 2, cy - 2), 2)
+            pygame.draw.circle(surf, fg, (x + 3, cy - 3), 2)
 
     def _draw_pill(self, surf, rect, label, active=False, hovered=False, disabled=False, glyph=None):
         if active:
@@ -624,6 +721,17 @@ class Paint(App):
             return changed
 
         # 3. Left mouse press
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 3 and not self.drawing:
+            cp = self.to_canvas(pos)
+            if 0 <= cp[0] < self._cw and 0 <= cp[1] < self._ch:
+                self.pick_color(cp)
+                return True
+            return False
+
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and ui.inside(self._active_color_rect, pos):
+            self.ask_color()
+            return True
+
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
             hit = self._hit_toolbar(pos)
             if hit is not None:
@@ -659,6 +767,12 @@ class Paint(App):
                     self._flood_fill(int(cp[0]), int(cp[1]))
                     _sfx("click")
                     return True
+                if self.tool == "Gotero":
+                    self.pick_color(cp)
+                    return True
+                if self.tool == "Texto":
+                    self.put_text(cp)
+                    return True
                 self.drawing = True
                 self.start = self.last = cp
                 if self.tool in ("Lapiz", "Borrador"):
@@ -674,7 +788,13 @@ class Paint(App):
         # 5. Keyboard shortcuts
         if ev.type == pygame.KEYDOWN:
             if ui.ctrl(ev) and ev.key == pygame.K_z:
-                self.undo()
+                if ui.shift(ev):
+                    self.redo()
+                else:
+                    self.undo()
+                return True
+            if ui.ctrl(ev) and ev.key == pygame.K_y:
+                self.redo()
                 return True
             if ui.ctrl(ev) and ev.key == pygame.K_s:
                 self.save()
@@ -689,8 +809,11 @@ class Paint(App):
                     return True
             if not self.path.focus:
                 ch = ev.unicode or ""
-                if ch in "123456":
+                if ch and ch in "12345678":
                     self.set_tool(TOOLS[int(ch) - 1])
+                    return True
+                if ch in ("f", "F"):
+                    self.toggle_fill()
                     return True
                 if ch in ("[", "-"):
                     self._step_brush(-1)
@@ -702,3 +825,16 @@ class Paint(App):
 
     def tick(self, now_ms):
         return False
+
+    def close(self):
+        if self.changed and not self._force_close:
+            from desktop import wm
+
+            def answer(discard):
+                if discard:
+                    self._force_close = True
+                    wm.wm.close(self.win)
+            wm.wm.confirm("Dibujo sin guardar", "El dibujo tiene cambios sin guardar. Cerrar sin guardar?", answer)
+            return False
+        self._closed = True
+        return True
