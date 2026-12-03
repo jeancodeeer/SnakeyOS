@@ -1,6 +1,10 @@
 # Editor: a macOS Liquid Glass code and text editor.
-# Ctrl+S saves, Ctrl+O opens the bar path, Ctrl+F finds, Ctrl+G goes to line,
-# Ctrl+Z undoes, F5 runs a .py file in a new process.
+# Ctrl+S saves, Ctrl+O opens the bar path, Ctrl+F finds, Ctrl+H replaces,
+# Ctrl+G goes to line, Ctrl+Z / Ctrl+Y undo and redo, F5 runs a .py file in a
+# new process. Shift+arrows or a mouse drag select text; Ctrl+A selects all,
+# Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste (the line when nothing is
+# selected), Ctrl+D duplicates the line, Ctrl+/ comments it out, Alt+Up/Down
+# move it, Ctrl+N starts a new file.
 import pygame
 from desktop import theme as T, ui, glass, clipboard
 from desktop.wm import App
@@ -93,6 +97,10 @@ SYNTAX_PALETTES = {
 _PY_CLUES = ("def ", "class ", "import ", "from ", "if __name__", "elif ", "try:", "except", "print(", "return ")
 
 
+_MOVE_KEYS = (pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT, pygame.K_HOME, pygame.K_END,
+              pygame.K_PAGEUP, pygame.K_PAGEDOWN)
+
+
 def _sfx(name):
     try:
         from desktop import sounds
@@ -145,6 +153,10 @@ class Editor(App):
         self._matches_dirty = True
         self._follow_cursor = True
         self._undo = []
+        self._redo = []
+        self.anchor = None          # selection start (row, col), or None
+        self._mouse_sel = False
+        self._force_close = False
         self._dragging_sb = False
         self._sb_track = None
 
@@ -246,6 +258,8 @@ class Editor(App):
             self.row = self.col = self.top = self.left = 0
             self.modified = False
             self._undo.clear()
+            self._redo.clear()
+            self.anchor = None
             self._tok_cache.clear()
             self._auto_py = None
             self._matches_dirty = True
@@ -415,14 +429,18 @@ class Editor(App):
 
     def _push_undo(self, r0, old_slice, new_count):
         self._undo.append((r0, old_slice, new_count, self.row, self.col))
+        self._redo = []
         if len(self._undo) > 80:
             del self._undo[0]
 
-    def _do_undo(self):
-        if not self._undo:
-            self.status = "nada que deshacer"
+    def _do_undo(self, redo=False):
+        src, dst = (self._redo, self._undo) if redo else (self._undo, self._redo)
+        if not src:
+            self.status = "nada que rehacer" if redo else "nada que deshacer"
             return False
-        r0, old_slice, new_count, old_row, old_col = self._undo.pop()
+        r0, old_slice, new_count, old_row, old_col = src.pop()
+        dst.append((r0, self.lines[r0:r0 + new_count], len(old_slice), self.row, self.col))
+        self.anchor = None
         self.lines[r0:r0 + new_count] = old_slice
         if not self.lines:
             self.lines = [""]
@@ -434,8 +452,218 @@ class Editor(App):
             self._invalidate_line(r0)
         else:
             self._invalidate_from(r0)
-        self.status = "deshecho"
+        self.status = "rehecho" if redo else "deshecho"
+        self._matches_dirty = True
         return True
+
+    # ---- selection and line commands ----
+
+    def _sel_range(self):
+        """((r0, c0), (r1, c1)) of the selection, in order, or None."""
+        a = self.anchor
+        if a is None or a == (self.row, self.col):
+            return None
+        b = (self.row, self.col)
+        return (a, b) if a < b else (b, a)
+
+    def _sel_text(self):
+        rng = self._sel_range()
+        if not rng:
+            return ""
+        (r0, c0), (r1, c1) = rng
+        if r0 == r1:
+            return self.lines[r0][c0:c1]
+        return "\n".join([self.lines[r0][c0:]] + self.lines[r0 + 1:r1] + [self.lines[r1][:c1]])
+
+    def _delete_sel(self):
+        """Remove the selected text (one undo step). True if there was one."""
+        rng = self._sel_range()
+        self.anchor = None
+        if not rng:
+            return False
+        (r0, c0), (r1, c1) = rng
+        self._push_undo(r0, self.lines[r0:r1 + 1], 1)
+        self.lines[r0:r1 + 1] = [self.lines[r0][:c0] + self.lines[r1][c1:]]
+        self.row, self.col = r0, c0
+        self._invalidate_from(r0)
+        self.modified = True
+        self._matches_dirty = True
+        self._follow_cursor = True
+        return True
+
+    def select_all(self):
+        self.anchor = (0, 0)
+        self.row = len(self.lines) - 1
+        self.col = len(self.lines[self.row])
+        self._follow_cursor = True
+
+    def _replace_all_lines(self, new_lines, status):
+        """A whole-document change, as one undo step."""
+        self._push_undo(0, self.lines[:], len(new_lines))
+        self.lines = new_lines or [""]
+        self.row = min(self.row, len(self.lines) - 1)
+        self.col = min(self.col, len(self.lines[self.row]))
+        self.anchor = None
+        self._invalidate_from(0)
+        self._matches_dirty = True
+        self.modified = True
+        self.status = status
+
+    def _sel_rows(self):
+        rng = self._sel_range()
+        if not rng:
+            return self.row, self.row
+        (r0, _), (r1, c1) = rng
+        if c1 == 0 and r1 > r0:
+            r1 -= 1                     # a selection ending at column 0 leaves that line out
+        return r0, r1
+
+    def _set_rows(self, r0, old, new):
+        self._push_undo(r0, old, len(new))
+        self.lines[r0:r0 + len(old)] = new
+        self._invalidate_from(r0)
+        self._matches_dirty = True
+        self.modified = True
+        self._follow_cursor = True
+
+    def _indent_rows(self, back):
+        r0, r1 = self._sel_rows()
+        old = self.lines[r0:r1 + 1]
+        new = []
+        for ln in old:
+            if back:
+                new.append(ln[min(4, len(ln) - len(ln.lstrip(" "))):])
+            else:
+                new.append("    " + ln if ln else ln)
+        if new == old:
+            return
+        self._set_rows(r0, old, new)
+        if self.anchor is not None:
+            self.anchor = (r0, 0)
+            self.row, self.col = r1, len(self.lines[r1])
+        else:
+            self.col = max(0, self.col + len(new[0]) - len(old[0]))
+
+    def _comment_mark(self):
+        p = self.path or self.bar.text
+        if p.endswith((".js", ".c", ".h", ".rs", ".css", ".java", ".cpp", ".go")):
+            return "// "
+        if p.endswith((".lua", ".sql")):
+            return "-- "
+        return "# "
+
+    def toggle_comment(self):
+        r0, r1 = self._sel_rows()
+        old = self.lines[r0:r1 + 1]
+        mark = self._comment_mark()
+        bare = mark.strip()
+        body = [ln for ln in old if ln.strip()]
+        if not body:
+            return
+        uncomment = all(ln.lstrip().startswith(bare) for ln in body)
+        new = []
+        if uncomment:
+            for ln in old:
+                lead = len(ln) - len(ln.lstrip())
+                rest = ln[lead:]
+                if rest.startswith(mark):
+                    rest = rest[len(mark):]
+                elif rest.startswith(bare):
+                    rest = rest[len(bare):]
+                new.append(ln[:lead] + rest)
+        else:
+            lead = min(len(ln) - len(ln.lstrip()) for ln in body)
+            for ln in old:
+                new.append(ln[:lead] + mark + ln[lead:] if ln.strip() else ln)
+        self._set_rows(r0, old, new)
+        i = self.row - r0
+        if 0 <= i < len(new):
+            self.col = max(0, min(len(new[i]), self.col + len(new[i]) - len(old[i])))
+        if self.anchor is not None:
+            ar = max(r0, min(r1, self.anchor[0]))
+            self.anchor = (ar, min(self.anchor[1], len(self.lines[ar])))
+        self.status = "comentario quitado" if uncomment else "comentado"
+
+    def duplicate_line(self):
+        r0, r1 = self._sel_rows()
+        block = self.lines[r0:r1 + 1]
+        self._set_rows(r0, block, block + block)
+        n = len(block)
+        self.row += n
+        if self.anchor is not None:
+            self.anchor = (self.anchor[0] + n, self.anchor[1])
+        self.status = "linea duplicada"
+
+    def move_lines(self, d):
+        r0, r1 = self._sel_rows()
+        if (d < 0 and r0 == 0) or (d > 0 and r1 >= len(self.lines) - 1):
+            return
+        a, b = (r0 - 1, r1) if d < 0 else (r0, r1 + 1)
+        old = self.lines[a:b + 1]
+        new = old[1:] + old[:1] if d < 0 else old[-1:] + old[:-1]
+        self._set_rows(a, old, new)
+        self.row += d
+        if self.anchor is not None:
+            self.anchor = (self.anchor[0] + d, self.anchor[1])
+
+    def ask_replace(self):
+        from desktop import wm
+
+        def with_find(q):
+            if not q:
+                return
+            self.find = q
+            self._matches_dirty = True
+            if self.subbar == "find":
+                self.find_field.set(q)
+
+            def with_repl(r):
+                text = "\n".join(self.lines)
+                n = text.count(q)
+                if not n:
+                    _sfx("error")
+                    self.status = "no encontrado: " + q
+                    _toast('No se encontro "%s"' % q)
+                    return
+                self._replace_all_lines(text.replace(q, r).split("\n"), "%d reemplazos" % n)
+                _toast("%d reemplazos" % n)
+            wm.wm.ask("Reemplazar", 'Reemplazar todas las veces "%s" por:' % q[:40], "", with_repl)
+
+        sel = self._sel_text()
+        if sel and "\n" not in sel:
+            q = sel
+        elif self.subbar == "find" and self.find_field.text:
+            q = self.find_field.text
+        else:
+            q = self.find
+        if q:
+            with_find(q)
+        else:
+            wm.wm.ask("Reemplazar", "Texto a buscar:", "", with_find)
+
+    def new_file(self):
+        def do_new(ok=True):
+            if not ok:
+                return
+            self.lines = [""]
+            self.row = self.col = self.top = self.left = 0
+            self.anchor = None
+            self.path = None
+            self.bar.set("/disk/nuevo.txt")
+            self.modified = False
+            self._undo.clear()
+            self._redo.clear()
+            self._tok_cache.clear()
+            self._auto_py = None
+            self._matches_dirty = True
+            self._layout()
+            self.status = "archivo nuevo"
+            self.win.set_title("Editor - sin nombre")
+        if self.modified:
+            from desktop import wm
+            wm.wm.confirm("Archivo nuevo", "Hay cambios sin guardar. Descartarlos?", do_new)
+        else:
+            do_new()
 
     # ---- drawing ----
 
@@ -557,6 +785,7 @@ class Editor(App):
 
         if len(self._tok_cache) > max(400, vis_rows * 4):
             self._tok_cache.clear()
+        sel = self._sel_range()
 
         for i in range(vis_rows):
             n = self.top + i
@@ -589,6 +818,13 @@ class Editor(App):
                         mcol = pal["match_cur"] if cur_match == (n, idx) else pal["match"]
                         pygame.draw.rect(surf, mcol, (mx, y, mw, lh - 1))
                     pos = idx + max(1, qlen)
+
+            if sel and sel[0][0] <= n <= sel[1][0]:
+                s0 = sel[0][1] if n == sel[0][0] else 0
+                s1 = sel[1][1] if n == sel[1][0] else len(raw) + 1
+                s0, s1 = max(s0, self.left), min(s1, right_col)
+                if s1 > s0:
+                    pygame.draw.rect(surf, T.SELECT, (code_x + (s0 - self.left) * cw, y, (s1 - s0) * cw, lh - 1))
 
             if not raw or self.left >= len(raw):
                 continue
@@ -857,14 +1093,50 @@ class Editor(App):
                     return True
         return False
 
+    def _cell_at(self, pos):
+        y0 = self._body_y()
+        row = max(0, min(len(self.lines) - 1, self.top + max(0, pos[1] - y0 - 3) // LH()))
+        if pos[0] < self._gutter_w:
+            return row, 0
+        cw = CW()
+        col = min(len(self.lines[row]), self.left + max(0, (pos[0] - self._gutter_w - 8 + cw // 2) // cw))
+        return row, col
+
+    def _select_word(self):
+        line = self.lines[self.row]
+        a = b = self.col
+        while a > 0 and (line[a - 1].isalnum() or line[a - 1] == "_"):
+            a -= 1
+        while b < len(line) and (line[b].isalnum() or line[b] == "_"):
+            b += 1
+        if b > a:
+            self.anchor = (self.row, a)
+            self.col = b
+
     def event(self, ev, pos):
         if ev.type == pygame.MOUSEMOTION:
             if self._dragging_sb:
                 self._scroll_to_sb_y(pos[1])
                 return True
+            if self._mouse_sel and pos is not None:
+                y0 = self._body_y()
+                if pos[1] < y0 and self.top > 0:
+                    self.top -= 1
+                elif pos[1] > self.win.h - self._status_h:
+                    self.top = min(max(0, len(self.lines) - self.rows()), self.top + 1)
+                cell = self._cell_at(pos)
+                if cell != (self.row, self.col):
+                    self.row, self.col = cell
+                    return True
+                return False
             return self._toolbar_and_subbar_mouse(ev, pos)
 
         if ev.type == pygame.MOUSEBUTTONUP:
+            if ev.button == 1 and self._mouse_sel:
+                self._mouse_sel = False
+                if self.anchor == (self.row, self.col):
+                    self.anchor = None
+                return True
             if ev.button == 1 and self._dragging_sb:
                 self._dragging_sb = False
                 return True
@@ -892,13 +1164,23 @@ class Editor(App):
                     self._dragging_sb = True
                     self._scroll_to_sb_y(pos[1])
                     return True
-                self.row = max(0, min(len(self.lines) - 1, self.top + max(0, pos[1] - y0 - 3) // LH()))
-                if pos[0] < self._gutter_w:
-                    self.col = 0
+                cell = self._cell_at(pos)
+                import time
+                now = time.ticks_ms()
+                last_t, last_cell = getattr(self, "_last_click", (0, None))
+                self._last_click = (now, cell)
+                if ui.shift(ev):
+                    if self.anchor is None:
+                        self.anchor = (self.row, self.col)
+                    self.row, self.col = cell
+                elif last_cell == cell and time.ticks_diff(now, last_t) < 400:
+                    self.row, self.col = cell
+                    self._select_word()
+                    self._last_click = (0, None)
                 else:
-                    code_x = self._gutter_w + 8
-                    cw = CW()
-                    self.col = min(len(self.lines[self.row]), self.left + max(0, (pos[0] - code_x + cw // 2) // cw))
+                    self.row, self.col = cell
+                    self.anchor = cell
+                    self._mouse_sel = True
                 self._follow_cursor = True
                 return True
             return False
@@ -937,6 +1219,12 @@ class Editor(App):
             self.bar.focus = True
             self.bar.cursor = len(self.bar.text)
             return True
+        if c and k == pygame.K_h:
+            self.ask_replace()
+            return True
+        if c and k == pygame.K_n:
+            self.new_file()
+            return True
         if k == pygame.K_F3:
             self._find_next(backward=sh)
             return True
@@ -967,9 +1255,39 @@ class Editor(App):
             return self.goto_field.event(ev, pos)
 
         # Editor area key handling
+        alt = getattr(ev, "mod", 0) & pygame.KMOD_ALT
+        if k in _MOVE_KEYS and not (alt and k in (pygame.K_UP, pygame.K_DOWN)):
+            if sh and self.anchor is None:
+                self.anchor = (self.row, self.col)
+            elif not sh:
+                if self.anchor is not None and k in (pygame.K_LEFT, pygame.K_RIGHT) and not c:
+                    rng = self._sel_range()
+                    self.anchor = None
+                    if rng:                    # an arrow drops the selection at its edge
+                        self.row, self.col = rng[0] if k == pygame.K_LEFT else rng[1]
+                        self._follow_cursor = True
+                        return True
+                self.anchor = None
         line = self.lines[self.row]
         if c and k == pygame.K_z:
-            return self._do_undo()
+            return self._do_undo(redo=sh)
+        elif c and k == pygame.K_y:
+            return self._do_undo(redo=True)
+        elif c and k == pygame.K_a:
+            self.select_all()
+        elif c and k == pygame.K_d:
+            self.duplicate_line()
+        elif c and k in (pygame.K_SLASH, getattr(pygame, "K_KP_DIVIDE", -1)):
+            self.toggle_comment()
+        elif alt and k in (pygame.K_UP, pygame.K_DOWN):
+            self.move_lines(-1 if k == pygame.K_UP else 1)
+        elif c and k == pygame.K_c and self._sel_range():
+            clipboard.set(self._sel_text())
+            self.status = "copiado"
+        elif c and k == pygame.K_x and self._sel_range():
+            clipboard.set(self._sel_text())
+            self._delete_sel()
+            self.status = "cortado"
         elif c and k == pygame.K_c:
             clipboard.set(line)
             self.status = "linea copiada"
@@ -992,6 +1310,7 @@ class Editor(App):
         elif c and k == pygame.K_v:
             txt = clipboard.get()
             if txt:
+                self._delete_sel()
                 self._insert(txt)
         elif c and k == pygame.K_HOME:
             self.row = 0
@@ -1025,7 +1344,13 @@ class Editor(App):
                     j += 1
                 self.col = j
             self._follow_cursor = True
+        elif k in (pygame.K_BACKSPACE, pygame.K_DELETE) and self._sel_range():
+            self._delete_sel()
+        elif k == pygame.K_TAB and (sh or self._sel_rows()[1] > self._sel_rows()[0]):
+            self._indent_rows(back=sh)
         elif k == pygame.K_RETURN:
+            self._delete_sel()
+            line = self.lines[self.row]
             indent = min(self.col, len(line) - len(line.lstrip(" ")))
             if self._is_python() and line[:self.col].rstrip().endswith(":"):
                 indent += 4
@@ -1061,17 +1386,8 @@ class Editor(App):
                 self._invalidate_from(self.row)
             self._follow_cursor = True
         elif k == pygame.K_TAB:
-            if sh:
-                lead = len(line) - len(line.lstrip(" "))
-                drop = min(4, lead)
-                if drop:
-                    self._push_undo(self.row, [line], 1)
-                    self.lines[self.row] = line[drop:]
-                    self.col = max(0, self.col - drop)
-                    self.modified = True
-                    self._invalidate_line(self.row)
-            else:
-                self._insert("    ")
+            self._delete_sel()
+            self._insert(" " * (4 - self.col % 4))
             self._follow_cursor = True
         elif k == pygame.K_UP:
             self.row = max(0, self.row - 1)
@@ -1107,10 +1423,13 @@ class Editor(App):
             self.col = len(line)
             self._follow_cursor = True
         elif ev.unicode and ord(ev.unicode[0]) >= 32 and not c:
+            self._delete_sel()
             self._insert(ev.unicode)
         else:
             return False
         self.col = min(self.col, len(self.lines[self.row]))
+        if self.anchor == (self.row, self.col):
+            self.anchor = None
         return True
 
     def run(self):
@@ -1126,4 +1445,14 @@ class Editor(App):
         self.status = "ejecutando %s (PID %d)" % (self.path, pid)
 
     def close(self):
-        return True
+        if not self.modified or self._force_close:
+            return True
+        from desktop import wm
+
+        def answer(discard):
+            if discard:
+                self._force_close = True
+                wm.wm.close(self.win)
+        name = (self.path or "sin nombre").rsplit("/", 1)[-1]
+        wm.wm.confirm("Cambios sin guardar", "%s tiene cambios sin guardar. Cerrar sin guardar?" % name, answer)
+        return False
