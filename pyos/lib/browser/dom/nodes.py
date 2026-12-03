@@ -278,9 +278,13 @@ def remove(p, node):
     i = _index(p.kids, node)
     if i < 0:
         throw_dom("NotFoundError", "The node to be removed is not a child of this node.")
+    conn = S.w.ce_defs and node.nt == 1 and connected(p)
     del p.kids[i]
     node.parent = None
     touch()
+    if conn:
+        for e in [node] + select.descendants(node):
+            custom_callback(e, "disconnectedCallback")
     queue_mutation(p, "childList", [], [node])
     return node
 
@@ -374,13 +378,19 @@ _JS_TYPES = ("", "text/javascript", "application/javascript", "text/ecmascript",
 
 
 def on_connected(node):
+    defs = S.w.ce_defs
     if node.tag == "script":
         lst = [node]
     else:
-        if not node.kids:
+        if not node.kids and not defs:
             return
-        lst = [e for e in select.descendants(node) if e.tag == "script"]
+        lst = [e for e in select.descendants(node) if e.tag == "script" or e.tag in defs]
+        if node.tag in defs:
+            lst.insert(0, node)
     for sc in lst:
+        if sc.tag != "script":
+            custom_callback(sc, "connectedCallback")
+            continue
         if sc.ran:
             continue
         sc.ran = True
@@ -399,6 +409,14 @@ def on_connected(node):
             web.add_timer(later, 0)
         else:
             run_script(text_of(sc), "inline", sc)
+
+
+def custom_callback(el, name, *args):
+    """A custom element's lifecycle callback (connectedCallback...), when its class has one."""
+    if el.tag in S.w.ce_defs:
+        f = el.get(name)
+        if isinstance(f, JSFunction):
+            guarded(f, el, *args)
 
 
 def run_script(code, name, el):
@@ -950,7 +968,7 @@ def _tl_each(t, f=UNDEF, this=UNDEF, *a):
 
 def _tl_iter(t, *a):
     from js import builtins
-    return rt.call(rt._ARRAY_VALUES[0], JSArray(t.list()))
+    return builtins.py_iterator(iter(t.list()))
 
 
 DOMTokenList.m(rt.SYM_ITERATOR)(_tl_iter)
@@ -1107,11 +1125,21 @@ class Dataset(JSObject):
 
 # ---- Element ----
 
+def _attr_changed(el, n, old, v):
+    if el.tag in S.w.ce_defs:
+        c = el.get("constructor")
+        obs = c.get("observedAttributes") if isinstance(c, JSObject) else UNDEF
+        if isinstance(obs, JSArray) and n in obs.a:
+            custom_callback(el, "attributeChangedCallback", n, old, v)
+
+
 def set_attr(el, n, v):
     a = el.attrs
     old = a.get(n)
     a[n] = v
     touch()
+    if S.w.ce_defs:
+        _attr_changed(el, n, old, v)
     if S.w.observers:
         queue_mutation(el, "attributes", [], [], n, old)
 
@@ -1121,6 +1149,8 @@ def remove_attr(el, n):
     if n in a:
         old = a.pop(n)
         touch()
+        if S.w.ce_defs:
+            _attr_changed(el, n, old, None)
         if S.w.observers:
             queue_mutation(el, "attributes", [], [], n, old)
 

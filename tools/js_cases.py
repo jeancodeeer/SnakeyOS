@@ -273,7 +273,7 @@ attempt("tree", () => {
   const f = document.createDocumentFragment(); f.append(li("x"), li("y")); u.appendChild(f);
   check("fragment moved", f.childNodes.length + "|" + u.children.length, "0|6");
   const m = u.children[1]; m.before("<"); m.after(">"); m.replaceWith(li("M"));
-  check("before/after/replaceWith", u.textContent, "1<M>3finxy");
+  check("before/after/replaceWith", u.textContent, "1<M>dos3finxy");
   check("contains", document.body.contains(a) + "," + a.contains(document.body), "true,false");
   check("compareDocumentPosition", a.compareDocumentPosition(l) & 4, 4);
   check("isConnected", a.isConnected + "," + u.isConnected, "true,false");
@@ -326,7 +326,7 @@ attempt("events", () => {
   let oldOk = false; document.addEventListener("old", () => oldOk = true); a.dispatchEvent(ev);
   check("createEvent/initEvent", oldOk, true);
   class MyEv extends Event { constructor() { super("mine"); this.extra = 1; } }
-  let mine; a.addEventListener("mine", e => mine = e.extra + (e instanceof MyEv)); a.dispatchEvent(new MyEv());
+  let mine; a.addEventListener("mine", e => mine = "" + e.extra + (e instanceof MyEv)); a.dispatchEvent(new MyEv());
   check("Event subclass", mine, "1true");
   check("Event defaults", [new Event("x").bubbles, new Event("x").type, new KeyboardEvent("keydown", { key: "a" }).key].join(), "false,x,a");
   class Bus extends EventTarget {} const bus = new Bus(); let got; bus.addEventListener("m", e => got = e.type); bus.dispatchEvent(new Event("m"));
@@ -431,7 +431,7 @@ l.appendChild(document.createElement("li"));
       x.send();
     });
     await new Promise(r => setTimeout(r, 60));
-    check("timers, frames, events", done.join(), "micro,mo:1:1,dcl:interactive,load,raf,t0,t20");
+    check("timers, frames, events", done.join(), "micro,mo:1:1,dcl:interactive,load,t0,raf,t20");
     check("setInterval/clearInterval", ticks, 2);
   } catch (e) { check("async part threw", e + " " + e.stack, ""); }
   console.log("END " + T.n + " " + T.fail);

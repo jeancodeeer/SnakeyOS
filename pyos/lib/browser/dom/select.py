@@ -169,11 +169,22 @@ def _attr(body):
         k = body.find(op)
         if k > 0:
             name = body[:k].strip().lower()
+            if not name or not _name_ok(name):
+                raise ValueError(body)
             v = body[k + len(op):].strip()
             if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
                 v = v[1:-1]
             return (name, op, v, ci)
+    if not body or not _name_ok(body):
+        raise ValueError(body)
     return (body.lower(), None, None, False)
+
+
+def _name_ok(n):
+    for c in n:
+        if not (c.isalpha() or c.isdigit() or c in "-_:"):
+            return False
+    return True
 
 
 def nth(arg, k):

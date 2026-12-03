@@ -192,7 +192,8 @@ def _h_each(hd, f=UNDEF, this=UNDEF, *a):
 
 
 def _values_iter(items):
-    return rt.call(rt._ARRAY_VALUES[0], JSArray(items))
+    from js import builtins
+    return builtins.py_iterator(iter(items))
 
 
 Headers.m("entries")(lambda hd, *a: _values_iter([JSArray([k, v]) for k, v in sorted(hd.h.items())]))
@@ -1098,6 +1099,15 @@ def parse_document(text):
     d = nodes.new_document()
     root = S.w.host.parse_document(s(text))
     if root is not None:
+        from browser import html
+        if not any(c.tag == "body" for c in root.children):
+            body = html.Node("body", {}, root)
+            body.children = [c for c in root.children if c.tag != "head"]
+            for c in body.children:
+                c.parent = body
+            root.children = [c for c in root.children if c.tag == "head"] + [body]
+        if not any(c.tag == "head" for c in root.children):
+            root.children.insert(0, html.Node("head", {}, root))
         el = nodes.from_html(root)
         nodes.insert(d, el, None, False)
     return d

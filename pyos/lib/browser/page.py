@@ -5,7 +5,7 @@ import pygame
 from urllib.parse import urljoin, urlsplit, urlencode, quote_plus
 from browser import html, css, layout
 
-USER_AGENT = "SnakeyOS-Navegador/1.0 (PyKernel; Python; sin JavaScript)"
+USER_AGENT = "SnakeyOS-Navegador/1.0 (PyKernel; Python; sin JavaScript)"  # servers send their simple pages
 # what page scripts read in navigator.userAgent: the usual shape, so their browser checks
 # (regular expressions written for real browsers) behave
 JS_USER_AGENT = "Mozilla/5.0 (X11; SnakeyOS x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 SnakeyOS/1.0"
@@ -36,8 +36,8 @@ a { color: #2456b8 }
 <form action="https://www.youtube.com/results" method="get" class="box"><b>YouTube</b>
 <input type="text" name="search_query" size="40"> <input type="submit" value="Buscar videos"></form>
 <p>Escribe en la barra de direcciones para buscar en Google. HTML, CSS, imagenes (PNG, BMP, GIF, JPEG),
-formularios, pestanas, marcadores, historial y descargas. No ejecuta JavaScript: Google y YouTube se muestran
-en una version sencilla hecha por el navegador (los videos no se reproducen).</p>
+formularios, pestanas, marcadores, historial, descargas y JavaScript (con un motor escrito en Python).
+Google y YouTube se muestran en una version sencilla hecha por el navegador (los videos no se reproducen).</p>
 <div class="box"><b>Sitios:</b><ul>
 <li><a href="https://www.google.com/">Google</a> - <a href="https://www.youtube.com/">YouTube</a></li>
 <li><a href="https://example.com/">example.com</a></li>
@@ -45,7 +45,7 @@ en una version sencilla hecha por el navegador (los videos no se reproducen).</p
 <li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo Lite (busqueda sin JavaScript)</a></li>
 <li><a href="https://text.npr.org/">NPR solo texto</a></li>
 <li><a href="https://lite.cnn.com/">CNN Lite</a></li>
-<li><a href="file:///lib/browser/README.html">Como funciona este navegador</a></li>
+<li><a href="about:navegador">Como funciona este navegador</a></li>
 </ul></div>
 <div class="box"><b>Atajos:</b> Ctrl+L barra de direcciones, Ctrl+T pestana nueva, Ctrl+W cerrar pestana,
 Ctrl+D marcador, Ctrl+F buscar, Ctrl+U ver codigo, Alt+Izq atras, F5 recargar, Inicio/Fin, RePag/AvPag.</div>
@@ -64,6 +64,9 @@ def fetch(url, data=None, method="GET", extra_headers=None):
     if url.startswith("about:"):
         if url in ABOUT:
             return Response(url, 200, "text/html", ABOUT[url].encode())
+        if url == "about:navegador":
+            from browser import about
+            return Response(url, 200, "text/html", about.page().encode())
         from browser import store
         page = store.about_page(url)
         if page:
