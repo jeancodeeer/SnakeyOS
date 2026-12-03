@@ -1217,7 +1217,7 @@ def div(a, b):
     if b == 0:
         if a != a or a == 0:
             return NAN
-        neg = (a < 0) != (math.copysign(1.0, b) < 0) if type(b) is float else a < 0
+        neg = (a < 0) != (type(b) is float and str(b)[0] == "-")
         return -INF if neg else INF
     r = a / b
     if type(a) is int and type(b) is int and a % b == 0:
@@ -1267,6 +1267,11 @@ def power(a, b):
         return INF if a > 0 or (type(b) is int and b % 2 == 0) else -INF
     except ValueError:
         return NAN
+
+
+# -0.0? (not math.copysign: on PyKernel it loses the sign of zero)
+def is_neg_zero(x):
+    return type(x) is float and x == 0 and str(x)[0] == "-"
 
 
 def neg(a):

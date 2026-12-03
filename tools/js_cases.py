@@ -431,7 +431,8 @@ l.appendChild(document.createElement("li"));
       x.send();
     });
     await new Promise(r => setTimeout(r, 60));
-    check("timers, frames, events", done.join(), "micro,mo:1:1,dcl:interactive,load,t0,raf,t20");
+    // raf and t20 may swap on a slow machine: frames follow the clock
+    check("timers, frames, events", done.slice(0, 5).join() + "|" + done.slice(5).sort().join(), "micro,mo:1:1,dcl:interactive,load,t0|raf,t20");
     check("setInterval/clearInterval", ticks, 2);
   } catch (e) { check("async part threw", e + " " + e.stack, ""); }
   console.log("END " + T.n + " " + T.fail);

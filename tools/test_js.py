@@ -158,7 +158,7 @@ def main():
             m.cmd("exec(%r)" % GUEST, 60)
             for name, src, want in js_cases.ENGINE:
                 want = want.strip("\n").split("\n")
-                out = m.cmd("got = engine_case(fetch_text(%r)); print(len(got), [i for i, (g, w) in enumerate(zip(got, %r)) "
+                out = m.cmd("got = engine_case(fetch_text(%r)); print(len(got), [(i, g) for i, (g, w) in enumerate(zip(got, %r)) "
                             "if g != w][:5])" % (base + name + ".txt", want), 300)
                 check("JS engine: %s.js cases" % name, ("%d []" % len(want)) in out, out[-300:])
             m.cmd("p = load(%r)" % (base + "dom.html"), 240)

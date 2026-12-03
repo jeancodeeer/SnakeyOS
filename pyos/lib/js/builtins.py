@@ -96,9 +96,9 @@ def same_value(a, b):
         if a != a:
             return b != b
         if a == 0 and b == 0:
-            return math.copysign(1, a) == math.copysign(1, b)
+            return rt.is_neg_zero(a) == rt.is_neg_zero(b)
     if (type(a) in (int, float)) and (type(b) in (int, float)) and a == 0 and b == 0:
-        return (type(a) is float and math.copysign(1, a) < 0) == (type(b) is float and math.copysign(1, b) < 0)
+        return rt.is_neg_zero(a) == rt.is_neg_zero(b)
     return rt.seq(a, b)
 
 
@@ -2369,9 +2369,51 @@ def _revive(holder, key, reviver):
     return call(reviver, holder, key, v)
 
 
+def _from_py(v):
+    """What Python's json module made -> JavaScript values."""
+    t = type(v)
+    if t is dict:
+        o = JSObject(OBJECT_PROTO)
+        p, ks = o.p, o.ks
+        for k, x in v.items():
+            if k not in p:
+                ks.append(k)
+            p[k] = _from_py(x)
+        return o
+    if t is list:
+        return JSArray([_from_py(x) for x in v])
+    if t is int:
+        return v if -rt.MAX_SAFE <= v <= rt.MAX_SAFE else float(v)
+    if t is float:
+        if v == int(v) and abs(v) <= rt.MAX_SAFE and not (v == 0 and str(v)[0] == "-"):
+            return int(v)
+        return v
+    return v
+
+
+def _fast_json(s):
+    """Python's own JSON parser (C in MicroPython: many times faster), for text it reads the way JavaScript
+    does; None when the engine's parser must decide (errors, NaN, odd escapes)."""
+    if len(s) < 64 or "NaN" in s or "Infinity" in s or "\\u" in s:
+        return None
+    try:
+        import json
+        v = json.loads(s)
+    except Exception:
+        return None
+    if type(v) is dict and "__proto__" in v:
+        return None
+    return v
+
+
 @fn(JSON, "parse", 2)
 def json_parse(F, this, text=UNDEF, reviver=UNDEF, *_):
-    p = _JSONParser(to_str(text))
+    s = to_str(text)
+    if not isinstance(reviver, JSFunction):
+        v = _fast_json(s)
+        if v is not None:
+            return _from_py(v)
+    p = _JSONParser(s)
     v = p.value()
     p.ws()
     if p.i < p.n:
