@@ -164,7 +164,8 @@ def main():
             m.cmd("p = load(%r)" % (base + "dom.html"), 240)
             m.cmd("import time; _ = [(time.sleep_ms(100), p.js.tick()) for _ in range(30)]", 180)
             out = m.cmd("print([x[1] for x in p.js.log if x[1].startswith(('FAIL', 'END')) or x[0] == 'error'])", 60)
-            check("DOM: the js_cases.py page's checks", "END" in out and " 0'" in out and "FAIL" not in out, out[-600:])
+            res = out.rstrip().splitlines()[-1]                             # the echoed command also says FAIL
+            check("DOM: the js_cases.py page's checks", res.startswith("['END ") and res.endswith(" 0']"), out[-600:])
             m.cmd("p.close()", 30)
             m.cmd("p = load(%r)" % (base + "js.html"), 180)
             m.cmd("import time; time.sleep_ms(300); p.js.tick()", 60)      # the browser's clock, as the app runs it
