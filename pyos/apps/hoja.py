@@ -16,6 +16,11 @@ import pygame
 from desktop import theme as T, ui, glass, clipboard
 from desktop.wm import App as Base
 
+
+def _alnum(c):
+    """str.isalnum for one character: MicroPython's str has no isalnum."""
+    return c.isalpha() or c.isdigit()
+
 COLS, ROWS = 26, 100
 CW, RH = 96, 25
 ROW_W = 46
@@ -348,7 +353,7 @@ def _map_refs(raw, fn):
             out.append(raw[i:j])
             i = j
             continue
-        if (ch == "$" or ch.isalpha()) and not (i and (raw[i - 1].isalnum() or raw[i - 1] in "_.")):
+        if (ch == "$" or ch.isalpha()) and not (i and (_alnum(raw[i - 1]) or raw[i - 1] in "_.")):
             j = i
             absc = raw[j] == "$"
             if absc:
@@ -362,7 +367,7 @@ def _map_refs(raw, fn):
             d = m
             while d < n and raw[d].isdigit():
                 d += 1
-            ok = 1 <= len(letters) <= 2 and d > m and not (d < n and (raw[d].isalnum() or raw[d] in "_("))
+            ok = 1 <= len(letters) <= 2 and d > m and not (d < n and (_alnum(raw[d]) or raw[d] in "_("))
             if ok:
                 ref = _parse_ref(letters + raw[m:d])
                 if ref is not None:
@@ -375,7 +380,7 @@ def _map_refs(raw, fn):
                     i = d
                     continue
             k = max(k, i + 1)
-            while k < n and (raw[k].isalnum() or raw[k] in "_."):
+            while k < n and (_alnum(raw[k]) or raw[k] in "_."):
                 k += 1
             out.append(raw[i:k])
             i = k
@@ -420,7 +425,7 @@ def _canon(raw):
             i = j
         elif ch.isalpha() or ch == "_":
             j = i
-            while j < n and (raw[j].isalnum() or raw[j] in "_."):
+            while j < n and (_alnum(raw[j]) or raw[j] in "_."):
                 j += 1
             word = raw[i:j]
             k = j
@@ -912,7 +917,7 @@ class App(Base):
                 i = j
             elif ch.isalpha() or ch == "_":
                 j = i + 1
-                while j < n and (expr[j].isalnum() or expr[j] == "_" or
+                while j < n and (_alnum(expr[j]) or expr[j] == "_" or
                                  (expr[j] == "." and j + 1 < n and expr[j + 1].isalpha())):
                     j += 1
                 word = expr[i:j]
@@ -926,7 +931,7 @@ class App(Base):
                     while m < n and expr[m] == " ":
                         m += 1
                     p = m
-                    while p < n and expr[p].isalnum():
+                    while p < n and _alnum(expr[p]):
                         p += 1
                     ref_b = _parse_ref(expr[m:p])
                     if ref_b is not None:

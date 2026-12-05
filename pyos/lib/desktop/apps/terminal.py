@@ -11,6 +11,11 @@ import pygame
 from desktop import theme as T, ui, glass, clipboard
 from desktop.wm import App
 
+
+def _alnum(c):
+    """str.isalnum for one character: MicroPython's str has no isalnum."""
+    return c.isalpha() or c.isdigit()
+
 HEADER_H = 30
 PAD_X = 10
 PAD_Y = 6
@@ -716,7 +721,7 @@ class Terminal(App):
                     out.append(n + "/" if is_dir else n)
             return stem, out
         i = len(left)
-        while i > 0 and (left[i - 1].isalnum() or left[i - 1] in "_."):
+        while i > 0 and (_alnum(left[i - 1]) or left[i - 1] in "_."):
             i -= 1
         word = left[i:]
         if not word or word[0].isdigit():

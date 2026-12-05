@@ -9,6 +9,11 @@ import pygame
 from desktop import theme as T, ui, glass, clipboard
 from desktop.wm import App
 
+
+def _alnum(c):
+    """str.isalnum for one character: MicroPython's str has no isalnum."""
+    return c.isalpha() or c.isdigit()
+
 _CW_SCALE = None
 _CW_VAL = 8
 _LH_VAL = 16
@@ -386,7 +391,7 @@ class Editor(App):
                 continue
             if ch == "@":
                 j = i + 1
-                while j < n and (line[j].isalnum() or line[j] in "_."):
+                while j < n and (_alnum(line[j]) or line[j] in "_."):
                     j += 1
                 tokens.append((i, line[i:j], deco_c))
                 prev_word = ""
@@ -394,7 +399,7 @@ class Editor(App):
                 continue
             if ch.isdigit():
                 j = i + 1
-                while j < n and (line[j].isalnum() or line[j] in "._"):
+                while j < n and (_alnum(line[j]) or line[j] in "._"):
                     j += 1
                 tokens.append((i, line[i:j], num_c))
                 prev_word = ""
@@ -402,7 +407,7 @@ class Editor(App):
                 continue
             if ch.isalpha() or ch == "_":
                 j = i + 1
-                while j < n and (line[j].isalnum() or line[j] == "_"):
+                while j < n and (_alnum(line[j]) or line[j] == "_"):
                     j += 1
                 word = line[i:j]
                 if word in KEYWORDS:
@@ -418,7 +423,7 @@ class Editor(App):
                 i = j
                 continue
             j = i + 1
-            while j < n and not (line[j].isalnum() or line[j] in "_#'\"@ \t"):
+            while j < n and not (_alnum(line[j]) or line[j] in "_#'\"@ \t"):
                 j += 1
             tokens.append((i, line[i:j], op_c))
             prev_word = ""
@@ -1105,9 +1110,9 @@ class Editor(App):
     def _select_word(self):
         line = self.lines[self.row]
         a = b = self.col
-        while a > 0 and (line[a - 1].isalnum() or line[a - 1] == "_"):
+        while a > 0 and (_alnum(line[a - 1]) or line[a - 1] == "_"):
             a -= 1
-        while b < len(line) and (line[b].isalnum() or line[b] == "_"):
+        while b < len(line) and (_alnum(line[b]) or line[b] == "_"):
             b += 1
         if b > a:
             self.anchor = (self.row, a)
@@ -1326,9 +1331,9 @@ class Editor(App):
                 self.col = len(self.lines[self.row])
             else:
                 j = self.col
-                while j > 0 and not (line[j - 1].isalnum() or line[j - 1] == "_"):
+                while j > 0 and not (_alnum(line[j - 1]) or line[j - 1] == "_"):
                     j -= 1
-                while j > 0 and (line[j - 1].isalnum() or line[j - 1] == "_"):
+                while j > 0 and (_alnum(line[j - 1]) or line[j - 1] == "_"):
                     j -= 1
                 self.col = j
             self._follow_cursor = True
@@ -1338,9 +1343,9 @@ class Editor(App):
                 self.col = 0
             else:
                 j, n = self.col, len(line)
-                while j < n and (line[j].isalnum() or line[j] == "_"):
+                while j < n and (_alnum(line[j]) or line[j] == "_"):
                     j += 1
-                while j < n and not (line[j].isalnum() or line[j] == "_"):
+                while j < n and not (_alnum(line[j]) or line[j] == "_"):
                     j += 1
                 self.col = j
             self._follow_cursor = True
