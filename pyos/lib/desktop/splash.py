@@ -87,12 +87,18 @@ def _boot_frame(screen, label, t, fade=0.0, progress=None):
     pygame.display.flip()
 
 
+# How long the boot animation shows its parts at least (ms): the logo fading
+# in, each step's label, and the fade out. Steps that take longer are not
+# held up; these only keep a fast boot from flashing by.
+FADE_IN, STEP_MIN, FADE_OUT = 400, 150, 250
+
+
 def splash(screen, steps, boot=False):
     """Show the logo while steps (a list of (label, fn)) run one by one."""
     t0 = _ms()
     if boot:
-        while _since(t0) < 550:
-            _boot_frame(screen, "", _since(t0), 1.0 - _since(t0) / 550.0, 0.02)
+        while _since(t0) < FADE_IN:
+            _boot_frame(screen, "", _since(t0), 1.0 - _since(t0) / float(FADE_IN), 0.02)
             _pump()
     total = max(1, len(steps))
     for i, (label, fn) in enumerate(steps):
@@ -103,13 +109,13 @@ def splash(screen, steps, boot=False):
             fn()
         except Exception:
             pass
-        while boot and _since(start) < 340:
+        while boot and _since(start) < STEP_MIN:
             _boot_frame(screen, label, _since(t0), 0.0, (i + 1) / total)
             _pump()
     if boot:
         end = _ms()
-        while _since(end) < 350:
-            _boot_frame(screen, "Listo", _since(t0), _since(end) / 350.0, 1.0)
+        while _since(end) < FADE_OUT:
+            _boot_frame(screen, "Listo", _since(t0), _since(end) / float(FADE_OUT), 1.0)
             _pump()
 
 
@@ -121,7 +127,9 @@ def _backdrop(screen):
     if _back is None or _back.get_size() != (w, h):
         from desktop import wm
         if getattr(wm, "_cached_wallpaper", None) is None:
-            wm._cached_wallpaper = wm.wallpaper()
+            from pyos import config
+            wm._cached_wallpaper_index = config.get("wallpaper", 0)
+            wm._cached_wallpaper = wm.wallpaper(wm._cached_wallpaper_index)
         _back = pygame.Surface((w, h))
         _back.blit(wm._cached_wallpaper, (0, 0))
         _cover(_back, 0.42)

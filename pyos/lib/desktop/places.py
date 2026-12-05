@@ -41,11 +41,24 @@ def trash():
 def ensure():
     """Create the user's folders the first time, with a welcome note."""
     base = home()
-    for d in (base,) + tuple(base + "/" + n for n in NAMES + (TRASH_NAME,)):
+    # one look at the folder instead of trying every mkdir: each disk access
+    # costs ~10 ms, and this runs at every start of the desktop
+    try:
+        have = set(os.listdir(base))
+    except OSError:
+        have = set()
         try:
-            os.mkdir(d)
+            os.mkdir(base)
         except OSError:
             pass
+    for n in NAMES + (TRASH_NAME,):
+        if n not in have:
+            try:
+                os.mkdir(base + "/" + n)
+            except OSError:
+                pass
+    if ".bienvenida" in have:
+        return
     welcome = desktop() + "/Bienvenida.txt"
     if not _exists(welcome) and not _exists(base + "/.bienvenida"):
         with open(welcome, "w") as f:

@@ -68,8 +68,12 @@ def _fonts():
 
 
 def _wallpaper():
+    # the one the user chose (the window manager takes it from here)
     from desktop import wm
-    wm._cached_wallpaper = wm.wallpaper()
+    from pyos import config
+    index = config.get("wallpaper", 0)
+    wm._cached_wallpaper = wm.wallpaper(index)
+    wm._cached_wallpaper_index = index
 
 
 def _apps():
