@@ -6,7 +6,26 @@
 #
 # Every pixel comes out as libwebp (the reference decoder) gives it,
 # colour upsampling included (tools/test_webp.py checks that).
+#
+# The per-pixel loops (lossy: inverse DCT, loop filter, YUV to BGRA; lossless:
+# the inverse transforms; alpha) are compiled by MicroPython's viper emitter;
+# the lossless pixels are kept in array('I'). They are written so that
+# they give the same result as plain Python too: that is how they run on ARM64
+# (no native emitter) and on CPython (tools/test_webp.py).
+from array import array
 from imaging import vp8_tables as T
+try:
+    import micropython
+except ImportError:                     # CPython: the viper functions run as plain Python
+    import builtins
+
+    class micropython:
+        @staticmethod
+        def viper(f):
+            return f
+    for _name in ("ptr8", "ptr32"):
+        if not hasattr(builtins, _name):
+            setattr(builtins, _name, object)
 
 
 class WebPError(ValueError):
@@ -66,14 +85,22 @@ def _chunks(d, i, end):
 
 def _argb_to_bgra(argb):
     out = bytearray(len(argb) * 4)
+    _bgra_bytes(argb, len(argb), out)
+    return out
+
+
+@micropython.viper
+def _bgra_bytes(argb: ptr32, n: int, out: ptr8):
+    i = 0
     o = 0
-    for p in argb:
+    while i < n:
+        p = int(argb[i])
         out[o] = p & 255
         out[o + 1] = (p >> 8) & 255
         out[o + 2] = (p >> 16) & 255
         out[o + 3] = (p >> 24) & 255
         o += 4
-    return out
+        i += 1
 
 
 # ======================================================================
@@ -256,7 +283,7 @@ def _entropy_image(br, w, h, top):
         codes.append((_read_code(br, 256 + 24 + cache_size), _read_code(br, 256), _read_code(br, 256),
                       _read_code(br, 256), _read_code(br, 40)))
     total = w * h
-    out = [0] * total
+    out = array("I", [0] * total)
     cache = [0] * cache_size if cache_size else None
     shift = 32 - cache_bits
     i = 0
@@ -354,124 +381,177 @@ def _image_stream(br, w, h):
         elif kind == 1:
             _uncolor(pixels, tw, h, bits, bw, data)
         elif kind == 2:
-            for i in range(len(pixels)):
-                p = pixels[i]
-                g = (p >> 8) & 255
-                pixels[i] = (p & 0xFF00FF00) | ((((p >> 16) & 255) + g) & 255) << 16 | (((p & 255) + g) & 255)
+            _add_green(pixels, len(pixels))
         else:
             pixels = _unindex(pixels, tw, h, bits, data)
     return pixels
-
-
-def _add(a, b):
-    return ((((a >> 24) + (b >> 24)) & 255) << 24 | ((((a >> 16) & 255) + ((b >> 16) & 255)) & 255) << 16 |
-            ((((a >> 8) & 255) + ((b >> 8) & 255)) & 255) << 8 | (((a & 255) + (b & 255)) & 255))
-
-
-def _avg(a, b):
-    return ((((a >> 24) + (b >> 24)) >> 1) << 24 | ((((a >> 16) & 255) + ((b >> 16) & 255)) >> 1) << 16 |
-            ((((a >> 8) & 255) + ((b >> 8) & 255)) >> 1) << 8 | (((a & 255) + (b & 255)) >> 1))
 
 
 def _clip(v):
     return 0 if v < 0 else 255 if v > 255 else v
 
 
-def _predict(mode, L, T, TL, TR):
-    if mode == 0:
-        return 0xFF000000
-    if mode == 1:
-        return L
-    if mode == 2:
-        return T
-    if mode == 3:
-        return TR
-    if mode == 4:
-        return TL
-    if mode == 5:
-        return _avg(_avg(L, TR), T)
-    if mode == 6:
-        return _avg(L, TL)
-    if mode == 7:
-        return _avg(L, T)
-    if mode == 8:
-        return _avg(TL, T)
-    if mode == 9:
-        return _avg(T, TR)
-    if mode == 10:
-        return _avg(_avg(L, TL), _avg(T, TR))
-    if mode == 11:                                    # select
-        pl = pt = 0
-        for s in (24, 16, 8, 0):
-            l, t, tl = (L >> s) & 255, (T >> s) & 255, (TL >> s) & 255
-            p = l + t - tl
-            pl += abs(p - l)
-            pt += abs(p - t)
-        return L if pl < pt else T
-    if mode == 12:                                    # clamped add-subtract, full
-        v = 0
-        for s in (24, 16, 8, 0):
-            v |= _clip(((L >> s) & 255) + ((T >> s) & 255) - ((TL >> s) & 255)) << s
-        return v
-    a = _avg(L, T)                                    # 13: clamped add-subtract, half
-    v = 0
-    for s in (24, 16, 8, 0):
-        x = (a >> s) & 255
-        d = x - ((TL >> s) & 255)
-        v |= _clip(x + (d // 2 if d >= 0 else -((-d) // 2))) << s
-    return v
+@micropython.viper
+def _add_green(px: ptr32, n: int):
+    i = 0
+    while i < n:
+        p = int(px[i])
+        g = (p >> 8) & 255
+        px[i] = (p & 0xFF00FF00) | (((((p >> 16) & 255) + g) & 255) << 16) | (((p & 255) + g) & 255)
+        i += 1
 
 
-def _unpredict(px, w, h, bits, bw, modes):
-    px[0] = _add(px[0], 0xFF000000)
-    for x in range(1, w):
-        px[x] = _add(px[x], px[x - 1])
-    for y in range(1, h):
-        row = y * w
-        px[row] = _add(px[row], px[row - w])
+@micropython.viper
+def _unpredict(px: ptr32, w: int, h: int, bits: int, bw: int, modes: ptr32):
+    """Undo the predictor transform. Pixels are added channel by channel (mod
+    256) two channels at a time; _avg is the per-channel floor average."""
+    i = 0
+    y = 0
+    while y < h:
         mrow = (y >> bits) * bw
-        for x in range(1, w):
-            i = row + x
-            mode = (modes[mrow + (x >> bits)] >> 8) & 15
-            px[i] = _add(px[i], _predict(mode, px[i - 1], px[i - w], px[i - w - 1], px[i - w + 1]))
+        x = 0
+        while x < w:
+            if y == 0:
+                pred = 0xFF000000
+                if x > 0:
+                    pred = int(px[i - 1])
+            elif x == 0:
+                pred = int(px[i - w])
+            else:
+                mode = (int(modes[mrow + (x >> bits)]) >> 8) & 15
+                L = int(px[i - 1])
+                T = int(px[i - w])
+                TL = int(px[i - w - 1])
+                TR = int(px[i - w + 1])
+                if mode == 0:
+                    pred = 0xFF000000
+                elif mode == 1:
+                    pred = L
+                elif mode == 2:
+                    pred = T
+                elif mode == 3:
+                    pred = TR
+                elif mode == 4:
+                    pred = TL
+                elif mode == 5:
+                    a = (L & TR) + (((L ^ TR) & 0xFEFEFEFE) >> 1)
+                    pred = (a & T) + (((a ^ T) & 0xFEFEFEFE) >> 1)
+                elif mode == 6:
+                    pred = (L & TL) + (((L ^ TL) & 0xFEFEFEFE) >> 1)
+                elif mode == 7:
+                    pred = (L & T) + (((L ^ T) & 0xFEFEFEFE) >> 1)
+                elif mode == 8:
+                    pred = (TL & T) + (((TL ^ T) & 0xFEFEFEFE) >> 1)
+                elif mode == 9:
+                    pred = (T & TR) + (((T ^ TR) & 0xFEFEFEFE) >> 1)
+                elif mode == 10:
+                    a = (L & TL) + (((L ^ TL) & 0xFEFEFEFE) >> 1)
+                    b = (T & TR) + (((T ^ TR) & 0xFEFEFEFE) >> 1)
+                    pred = (a & b) + (((a ^ b) & 0xFEFEFEFE) >> 1)
+                elif mode == 11:                        # select
+                    pl = 0
+                    pt = 0
+                    s = 0
+                    while s < 32:
+                        tl = (TL >> s) & 255
+                        d = ((T >> s) & 255) - tl
+                        if d < 0:
+                            d = 0 - d
+                        pl += d
+                        d = ((L >> s) & 255) - tl
+                        if d < 0:
+                            d = 0 - d
+                        pt += d
+                        s += 8
+                    pred = L if pl < pt else T
+                elif mode == 12:                        # clamped add-subtract, full
+                    pred = 0
+                    s = 0
+                    while s < 32:
+                        v = ((L >> s) & 255) + ((T >> s) & 255) - ((TL >> s) & 255)
+                        v = 0 if v < 0 else (255 if v > 255 else v)
+                        pred |= v << s
+                        s += 8
+                else:                                   # 13: clamped add-subtract, half
+                    a = (L & T) + (((L ^ T) & 0xFEFEFEFE) >> 1)
+                    pred = 0
+                    s = 0
+                    while s < 32:
+                        v = (a >> s) & 255
+                        d = v - ((TL >> s) & 255)
+                        if d >= 0:
+                            v += d >> 1
+                        else:
+                            v -= (0 - d) >> 1
+                        v = 0 if v < 0 else (255 if v > 255 else v)
+                        pred |= v << s
+                        s += 8
+            p = int(px[i])
+            px[i] = (((p & 0xFF00FF) + (pred & 0xFF00FF)) & 0xFF00FF) | \
+                (((p & 0xFF00FF00) + (pred & 0xFF00FF00)) & 0xFF00FF00)
+            i += 1
+            x += 1
+        y += 1
 
 
-def _s8(v):
-    return v - 256 if v > 127 else v
-
-
-def _uncolor(px, w, h, bits, bw, codes):
-    for y in range(h):
+@micropython.viper
+def _uncolor(px: ptr32, w: int, h: int, bits: int, bw: int, codes: ptr32):
+    i = 0
+    y = 0
+    while y < h:
         mrow = (y >> bits) * bw
-        row = y * w
-        for x in range(w):
-            c = codes[mrow + (x >> bits)]
-            g2r, g2b, r2b = _s8(c & 255), _s8((c >> 8) & 255), _s8((c >> 16) & 255)
-            p = px[row + x]
-            g = _s8((p >> 8) & 255)
+        x = 0
+        while x < w:
+            c = int(codes[mrow + (x >> bits)])
+            g2r = c & 255
+            if g2r > 127:
+                g2r -= 256
+            g2b = (c >> 8) & 255
+            if g2b > 127:
+                g2b -= 256
+            r2b = (c >> 16) & 255
+            if r2b > 127:
+                r2b -= 256
+            p = int(px[i])
+            g = (p >> 8) & 255
+            if g > 127:
+                g -= 256
             r = (((p >> 16) & 255) + ((g2r * g) >> 5)) & 255
-            b = ((p & 255) + ((g2b * g) >> 5) + ((r2b * _s8(r)) >> 5)) & 255
-            px[row + x] = (p & 0xFF00FF00) | r << 16 | b
+            sr = r
+            if sr > 127:
+                sr -= 256
+            b = ((p & 255) + ((g2b * g) >> 5) + ((r2b * sr) >> 5)) & 255
+            px[i] = (p & 0xFF00FF00) | (r << 16) | b
+            i += 1
+            x += 1
+        y += 1
 
 
 def _unindex(px, w, h, bits, pal):
-    n = len(pal)
-    out = [0] * (w * h)
-    if bits == 0:
-        for i in range(w * h):
-            k = (px[i] >> 8) & 255
-            out[i] = pal[k] if k < n else 0
-        return out
+    out = array("I", [0] * (w * h))
+    _unindex_into(px, w, h, bits, pal, len(pal), out)
+    return out
+
+
+@micropython.viper
+def _unindex_into(px: ptr32, w: int, h: int, bits: int, pal: ptr32, n: int, out: ptr32):
+    """Colour-indexed pixels (bits: 0 to 3 = 8, 4, 2 or 1 bits per index, several
+    packed in each pixel's green) -> ARGB; an index past the palette is 0."""
     per = 1 << bits
     bpp = 8 >> bits
     mask = (1 << bpp) - 1
     pw = (w + per - 1) >> bits
-    for y in range(h):
-        for x in range(w):
-            g = (px[y * pw + (x >> bits)] >> 8) & 255
+    o = 0
+    y = 0
+    while y < h:
+        x = 0
+        while x < w:
+            g = (int(px[y * pw + (x >> bits)]) >> 8) & 255
             k = (g >> (bpp * (x & (per - 1)))) & mask
-            out[y * w + x] = pal[k] if k < n else 0
-    return out
+            out[o] = int(pal[k]) if k < n else 0
+            o += 1
+            x += 1
+        y += 1
 
 
 # ======================================================================
@@ -488,24 +568,39 @@ def _apply_alpha(bgra, w, h, chunk):
         a = bytearray(((p >> 8) & 255) for p in argb)
     else:
         return
-    if filt:
-        for y in range(h):
-            row = y * w
-            for x in range(w):
-                i = row + x
+    if len(a) < w * h:
+        raise WebPError("truncated alpha")
+    _alpha_into(a, w, h, filt, bgra)
+
+
+@micropython.viper
+def _alpha_into(a: ptr8, w: int, h: int, filt: int, bgra: ptr8):
+    """Undo the alpha filter (1 horizontal, 2 vertical, 3 gradient) and put the
+    alpha values into the BGRA pixels."""
+    i = 0
+    y = 0
+    while y < h:
+        x = 0
+        while x < w:
+            if filt != 0:
                 if y == 0:
-                    pred = a[i - 1] if x else 0
+                    pred = 0
+                    if x > 0:
+                        pred = int(a[i - 1])
                 elif x == 0:
-                    pred = a[i - w]
+                    pred = int(a[i - w])
                 elif filt == 1:
-                    pred = a[i - 1]
+                    pred = int(a[i - 1])
                 elif filt == 2:
-                    pred = a[i - w]
+                    pred = int(a[i - w])
                 else:
-                    pred = _clip(a[i - 1] + a[i - w] - a[i - w - 1])
-                a[i] = (a[i] + pred) & 255
-    for i in range(w * h):
-        bgra[i * 4 + 3] = a[i]
+                    pred = int(a[i - 1]) + int(a[i - w]) - int(a[i - w - 1])
+                    pred = 0 if pred < 0 else (255 if pred > 255 else pred)
+                a[i] = (int(a[i]) + pred) & 255
+            bgra[i * 4 + 3] = a[i]
+            i += 1
+            x += 1
+        y += 1
 
 
 # ======================================================================
@@ -608,37 +703,46 @@ def _coeffs(br, probs, t, ctx, dq, n, out):
     return 16
 
 
-def _mul1(a):
-    return ((a * 20091) >> 16) + a
-
-
-def _mul2(a):
-    return (a * 35468) >> 16
-
-
-def _idct_add(c, plane, o, stride):
-    """Inverse DCT of the 16 coefficients c, added to the 4x4 pixels at plane[o]."""
-    tmp = [0] * 16
-    for i in range(4):
-        a = c[i] + c[8 + i]
-        b = c[i] - c[8 + i]
-        cc = _mul2(c[4 + i]) - _mul1(c[12 + i])
-        d = _mul1(c[4 + i]) + _mul2(c[12 + i])
+@micropython.viper
+def _idct_add(c: ptr32, plane: ptr8, o: int, stride: int, tmp: ptr32):
+    """Inverse DCT of the 16 coefficients c, added to the 4x4 pixels at plane[o].
+    tmp: 16 ints of scratch. Loads are sign-extended by hand (viper's are not)."""
+    i = 0
+    while i < 4:
+        c0 = ((int(c[i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        c4 = ((int(c[4 + i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        c8 = ((int(c[8 + i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        c12 = ((int(c[12 + i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        a = c0 + c8
+        b = c0 - c8
+        cc = ((c4 * 35468) >> 16) - (((c12 * 20091) >> 16) + c12)
+        d = (((c4 * 20091) >> 16) + c4) + ((c12 * 35468) >> 16)
         tmp[4 * i] = a + d
         tmp[4 * i + 1] = b + cc
         tmp[4 * i + 2] = b - cc
         tmp[4 * i + 3] = a - d
-    for i in range(4):
-        dc = tmp[i] + 4
-        a = dc + tmp[8 + i]
-        b = dc - tmp[8 + i]
-        cc = _mul2(tmp[4 + i]) - _mul1(tmp[12 + i])
-        d = _mul1(tmp[4 + i]) + _mul2(tmp[12 + i])
+        i += 1
+    i = 0
+    while i < 4:
+        t0 = ((int(tmp[i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        t4 = ((int(tmp[4 + i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        t8 = ((int(tmp[8 + i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        t12 = ((int(tmp[12 + i]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        dc = t0 + 4
+        a = dc + t8
+        b = dc - t8
+        cc = ((t4 * 35468) >> 16) - (((t12 * 20091) >> 16) + t12)
+        d = (((t4 * 20091) >> 16) + t4) + ((t12 * 35468) >> 16)
         r = o + i * stride
-        plane[r] = _clip(plane[r] + ((a + d) >> 3))
-        plane[r + 1] = _clip(plane[r + 1] + ((b + cc) >> 3))
-        plane[r + 2] = _clip(plane[r + 2] + ((b - cc) >> 3))
-        plane[r + 3] = _clip(plane[r + 3] + ((a - d) >> 3))
+        v = int(plane[r]) + ((a + d) >> 3)
+        plane[r] = 0 if v < 0 else (255 if v > 255 else v)
+        v = int(plane[r + 1]) + ((b + cc) >> 3)
+        plane[r + 1] = 0 if v < 0 else (255 if v > 255 else v)
+        v = int(plane[r + 2]) + ((b - cc) >> 3)
+        plane[r + 2] = 0 if v < 0 else (255 if v > 255 else v)
+        v = int(plane[r + 3]) + ((a - d) >> 3)
+        plane[r + 3] = 0 if v < 0 else (255 if v > 255 else v)
+        i += 1
 
 
 def _iwht(dc, blocks):
@@ -849,6 +953,12 @@ def _vp8(d):
         V[r * us] = 129
     top_modes = [0] * (mbw * 4)
     top_nz = [[0] * 9 for _ in range(mbw)]             # 4 Y, 2 U, 2 V, Y2
+    # the coefficients of a macroblock's 24 blocks (16 Y, 4 U, 4 V), 16 each
+    coef = array("i", [0] * 384)
+    zero = array("i", [0] * 384)
+    view = memoryview(coef)
+    blocks = [view[16 * k:16 * k + 16] for k in range(24)]
+    tmp = array("i", [0] * 16)
     finfo = []                                          # per macroblock: (limit, ilevel, hev, inner)
     for mb_y in range(mbh):
         tb = parts[mb_y & (nparts - 1)]
@@ -884,7 +994,7 @@ def _vp8(d):
 
             # residuals
             qy, qy2, quv = quants[seg]
-            blocks = [[0] * 16 for _ in range(24)]
+            coef[:] = zero
             tnz = top_nz[mb_x]
             nonzero = False
             if not skip:
@@ -935,16 +1045,16 @@ def _vp8(d):
                     for bx in range(4):
                         o = yo + by * 4 * ys + bx * 4
                         _predict4(bmodes[by * 4 + bx], Y, o, ys)
-                        _idct_add(blocks[by * 4 + bx], Y, o, ys)
+                        _idct_add(blocks[by * 4 + bx], Y, o, ys, tmp)
             else:
                 _predict_big(ymode, Y, yo, ys, 16, mb_x, mb_y)
                 for k in range(16):
-                    _idct_add(blocks[k], Y, yo + (k >> 2) * 4 * ys + (k & 3) * 4, ys)
+                    _idct_add(blocks[k], Y, yo + (k >> 2) * 4 * ys + (k & 3) * 4, ys, tmp)
             uo = (mb_y * 8 + 1) * us + mb_x * 8 + 1
             for ch, P in ((0, U), (1, V)):
                 _predict_big(uvmode, P, uo, us, 8, mb_x, mb_y)
                 for k in range(4):
-                    _idct_add(blocks[16 + ch * 4 + k], P, uo + (k >> 1) * 4 * us + (k & 1) * 4, us)
+                    _idct_add(blocks[16 + ch * 4 + k], P, uo + (k >> 1) * 4 * us + (k & 1) * 4, us, tmp)
 
             # loop filter strength of this macroblock
             if level or seg_on:
@@ -1014,125 +1124,192 @@ def _vp8(d):
 
     # YUV -> BGRA, with the chroma rows interpolated as libwebp's "fancy" upsampler does
     out = bytearray(w * h * 4)
-    _fancy_row(out, 0, Y, ys + 1, U, V, us + 1, us + 1, w, None, 0)
+    uv1 = array("I", [0] * w)
+    uv2 = array("I", [0] * w)
+    _fancy_uv(uv1, uv2, U, V, us + 1, us + 1, w)
+    _yuv_row(out, 0, Y, ys + 1, uv1, w)
     k = 1
     while 2 * k - 1 < h:
         top_c = k * us + 1
         cur_c = (k + 1) * us + 1 if k < (h + 1) >> 1 else top_c
-        bottom = 2 * k if 2 * k < h else None
-        _fancy_row(out, 2 * k - 1, Y, (2 * k) * ys + 1, U, V, top_c, cur_c, w,
-                   bottom, (2 * k + 1) * ys + 1)
+        _fancy_uv(uv1, uv2, U, V, top_c, cur_c, w)
+        _yuv_row(out, (2 * k - 1) * w * 4, Y, (2 * k) * ys + 1, uv1, w)
+        if 2 * k < h:
+            _yuv_row(out, 2 * k * w * 4, Y, (2 * k + 1) * ys + 1, uv2, w)
         k += 1
     return w, h, out
 
 
-def _bgra(out, o, y, u, v):
-    yy = (y * 19077) >> 8
-    out[o] = _c8(yy + ((u * 33050) >> 8) - 17685)
-    out[o + 1] = _c8(yy - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708)
-    out[o + 2] = _c8(yy + ((v * 26149) >> 8) - 14234)
-    out[o + 3] = 255
-
-
-def _fancy_row(out, row, Y, yt, U, V, ct, cc, w, row2, yb):
-    """One row (or a pair: row and row2 = row + 1) of pixels; ct/cc: the chroma
-    rows above and at these rows. u and v are packed in one number (u low,
-    v high) exactly as libwebp packs them, so the rounding is the same."""
+@micropython.viper
+def _fancy_uv(uv1: ptr32, uv2: ptr32, U: ptr8, V: ptr8, ct: int, cc: int, w: int):
+    """The chroma of a pair of pixel rows, as libwebp's "fancy" upsampler makes it:
+    uv1 for the upper row (from the chroma rows ct above and cc at the pair),
+    uv2 for the lower one. u and v are packed in one number (u low, v high)
+    exactly as libwebp packs them, so the rounding is the same."""
     M = 0xFFFFFFFF
-    W = w * 4
-    o1 = row * W
-    o2 = (row2 if row2 is not None else row) * W
-    tl = U[ct] | V[ct] << 16
-    l = U[cc] | V[cc] << 16
-    uv0 = ((3 * tl + l + 0x00020002) & M) >> 2
-    _bgra(out, o1, Y[yt], uv0 & 255, uv0 >> 16)
-    if row2 is not None:
-        uv0 = ((3 * l + tl + 0x00020002) & M) >> 2
-        _bgra(out, o2, Y[yb], uv0 & 255, uv0 >> 16)
+    tl = int(U[ct]) | (int(V[ct]) << 16)
+    l = int(U[cc]) | (int(V[cc]) << 16)
+    uv1[0] = ((3 * tl + l + 0x00020002) & M) >> 2
+    uv2[0] = ((3 * l + tl + 0x00020002) & M) >> 2
     last = (w - 1) >> 1
-    for x in range(1, last + 1):
-        t = U[ct + x] | V[ct + x] << 16
-        uv = U[cc + x] | V[cc + x] << 16
+    x = 1
+    while x <= last:
+        t = int(U[ct + x]) | (int(V[ct + x]) << 16)
+        uv = int(U[cc + x]) | (int(V[cc + x]) << 16)
         avg = (tl + t + l + uv + 0x00080008) & M
         d12 = ((avg + 2 * (t + l)) & M) >> 3
         d03 = ((avg + 2 * (tl + uv)) & M) >> 3
-        a = ((d12 + tl) & M) >> 1
-        b = ((d03 + t) & M) >> 1
-        _bgra(out, o1 + (2 * x - 1) * 4, Y[yt + 2 * x - 1], a & 255, a >> 16)
-        _bgra(out, o1 + 2 * x * 4, Y[yt + 2 * x], b & 255, b >> 16)
-        if row2 is not None:
-            a = ((d03 + l) & M) >> 1
-            b = ((d12 + uv) & M) >> 1
-            _bgra(out, o2 + (2 * x - 1) * 4, Y[yb + 2 * x - 1], a & 255, a >> 16)
-            _bgra(out, o2 + 2 * x * 4, Y[yb + 2 * x], b & 255, b >> 16)
+        uv1[2 * x - 1] = ((d12 + tl) & M) >> 1
+        uv1[2 * x] = ((d03 + t) & M) >> 1
+        uv2[2 * x - 1] = ((d03 + l) & M) >> 1
+        uv2[2 * x] = ((d12 + uv) & M) >> 1
         tl = t
         l = uv
-    if not w & 1:
-        uv0 = ((3 * tl + l + 0x00020002) & M) >> 2
-        _bgra(out, o1 + (w - 1) * 4, Y[yt + w - 1], uv0 & 255, uv0 >> 16)
-        if row2 is not None:
-            uv0 = ((3 * l + tl + 0x00020002) & M) >> 2
-            _bgra(out, o2 + (w - 1) * 4, Y[yb + w - 1], uv0 & 255, uv0 >> 16)
+        x += 1
+    if not (w & 1):
+        uv1[w - 1] = ((3 * tl + l + 0x00020002) & M) >> 2
+        uv2[w - 1] = ((3 * l + tl + 0x00020002) & M) >> 2
 
 
-def _c8(v):
-    return 0 if v < 0 else 255 if v >= 16384 else v >> 6
+@micropython.viper
+def _yuv_row(out: ptr8, o: int, Y: ptr8, yo: int, uv: ptr32, w: int):
+    """A row of w pixels: luma Y[yo:], packed chroma uv -> BGRA at out[o:]."""
+    x = 0
+    while x < w:
+        y = (int(Y[yo + x]) * 19077) >> 8
+        c = int(uv[x])
+        u = c & 255
+        v = c >> 16
+        b = y + ((u * 33050) >> 8) - 17685
+        g = y - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708
+        r = y + ((v * 26149) >> 8) - 14234
+        out[o] = 0 if b < 0 else (255 if b >= 16384 else b >> 6)
+        out[o + 1] = 0 if g < 0 else (255 if g >= 16384 else g >> 6)
+        out[o + 2] = 0 if r < 0 else (255 if r >= 16384 else r >> 6)
+        out[o + 3] = 255
+        o += 4
+        x += 1
 
 
 # ---- the loop filter (RFC 6386 section 15) ----
 
-def _s1(v):
-    return -128 if v < -128 else 127 if v > 127 else v
-
-
-def _s2(v):
-    return -16 if v < -16 else 15 if v > 15 else v
-
-
-def _simple(P, o, step, along, n, thresh):
+@micropython.viper
+def _simple(P: ptr8, o: int, step: int, along: int, n: int, thresh: int):
     t2 = 2 * thresh + 1
-    for i in range(n):
+    i = 0
+    while i < n:
         q = o + i * along
-        p1, p0, q0, q1 = P[q - 2 * step], P[q - step], P[q], P[q + step]
-        if 4 * abs(p0 - q0) + abs(p1 - q1) <= t2:
-            a = 3 * (q0 - p0) + _s1(p1 - q1)
-            P[q - step] = _clip(p0 + _s2((a + 3) >> 3))
-            P[q] = _clip(q0 - _s2((a + 4) >> 3))
+        p1 = int(P[q - 2 * step])
+        p0 = int(P[q - step])
+        q0 = int(P[q])
+        q1 = int(P[q + step])
+        d = p0 - q0
+        if d < 0:
+            d = 0 - d
+        e = p1 - q1
+        if e < 0:
+            e = 0 - e
+        if 4 * d + e <= t2:
+            s = p1 - q1
+            s = -128 if s < -128 else (127 if s > 127 else s)
+            a = 3 * (q0 - p0) + s
+            f = (a + 3) >> 3
+            f = -16 if f < -16 else (15 if f > 15 else f)
+            v = p0 + f
+            P[q - step] = 0 if v < 0 else (255 if v > 255 else v)
+            f = (a + 4) >> 3
+            f = -16 if f < -16 else (15 if f > 15 else f)
+            v = q0 - f
+            P[q] = 0 if v < 0 else (255 if v > 255 else v)
+        i += 1
 
 
-def _loop(P, o, step, along, n, thresh, ithresh, hev_t, edge):
+@micropython.viper
+def _loop(P: ptr8, o: int, step: int, along: int, n: int, thresh: int, ithresh: int, hev_t: int, edge: int):
     """The normal filter across one edge: edge=True for a macroblock edge (6 pixels), else inner (4)."""
     t2 = 2 * thresh + 1
-    for i in range(n):
+    i = 0
+    while i < n:
         q = o + i * along
-        p3, p2, p1, p0 = P[q - 4 * step], P[q - 3 * step], P[q - 2 * step], P[q - step]
-        q0, q1, q2, q3 = P[q], P[q + step], P[q + 2 * step], P[q + 3 * step]
-        if 4 * abs(p0 - q0) + abs(p1 - q1) > t2:
+        i += 1
+        p3 = int(P[q - 4 * step])
+        p2 = int(P[q - 3 * step])
+        p1 = int(P[q - 2 * step])
+        p0 = int(P[q - step])
+        q0 = int(P[q])
+        q1 = int(P[q + step])
+        q2 = int(P[q + 2 * step])
+        q3 = int(P[q + 3 * step])
+        d = p0 - q0
+        if d < 0:
+            d = 0 - d
+        e = p1 - q1
+        if e < 0:
+            e = 0 - e
+        if 4 * d + e > t2:
             continue
-        if (abs(p3 - p2) > ithresh or abs(p2 - p1) > ithresh or abs(p1 - p0) > ithresh or
-                abs(q3 - q2) > ithresh or abs(q2 - q1) > ithresh or abs(q1 - q0) > ithresh):
+        d = p3 - p2
+        if d > ithresh or d < 0 - ithresh:
             continue
-        if abs(p1 - p0) > hev_t or abs(q1 - q0) > hev_t:      # high edge variance
-            a = 3 * (q0 - p0) + _s1(p1 - q1)
-            P[q - step] = _clip(p0 + _s2((a + 3) >> 3))
-            P[q] = _clip(q0 - _s2((a + 4) >> 3))
+        d = p2 - p1
+        if d > ithresh or d < 0 - ithresh:
+            continue
+        d1 = p1 - p0
+        if d1 > ithresh or d1 < 0 - ithresh:
+            continue
+        d = q3 - q2
+        if d > ithresh or d < 0 - ithresh:
+            continue
+        d = q2 - q1
+        if d > ithresh or d < 0 - ithresh:
+            continue
+        d2 = q1 - q0
+        if d2 > ithresh or d2 < 0 - ithresh:
+            continue
+        if d1 > hev_t or d1 < 0 - hev_t or d2 > hev_t or d2 < 0 - hev_t:      # high edge variance
+            s = p1 - q1
+            s = -128 if s < -128 else (127 if s > 127 else s)
+            a = 3 * (q0 - p0) + s
+            f = (a + 3) >> 3
+            f = -16 if f < -16 else (15 if f > 15 else f)
+            v = p0 + f
+            P[q - step] = 0 if v < 0 else (255 if v > 255 else v)
+            f = (a + 4) >> 3
+            f = -16 if f < -16 else (15 if f > 15 else f)
+            v = q0 - f
+            P[q] = 0 if v < 0 else (255 if v > 255 else v)
         elif edge:
-            a = _s1(3 * (q0 - p0) + _s1(p1 - q1))
+            s = p1 - q1
+            s = -128 if s < -128 else (127 if s > 127 else s)
+            a = 3 * (q0 - p0) + s
+            a = -128 if a < -128 else (127 if a > 127 else a)
             a1 = (27 * a + 63) >> 7
             a2 = (18 * a + 63) >> 7
             a3 = (9 * a + 63) >> 7
-            P[q - 3 * step] = _clip(p2 + a3)
-            P[q - 2 * step] = _clip(p1 + a2)
-            P[q - step] = _clip(p0 + a1)
-            P[q] = _clip(q0 - a1)
-            P[q + step] = _clip(q1 - a2)
-            P[q + 2 * step] = _clip(q2 - a3)
+            v = p2 + a3
+            P[q - 3 * step] = 0 if v < 0 else (255 if v > 255 else v)
+            v = p1 + a2
+            P[q - 2 * step] = 0 if v < 0 else (255 if v > 255 else v)
+            v = p0 + a1
+            P[q - step] = 0 if v < 0 else (255 if v > 255 else v)
+            v = q0 - a1
+            P[q] = 0 if v < 0 else (255 if v > 255 else v)
+            v = q1 - a2
+            P[q + step] = 0 if v < 0 else (255 if v > 255 else v)
+            v = q2 - a3
+            P[q + 2 * step] = 0 if v < 0 else (255 if v > 255 else v)
         else:
             a = 3 * (q0 - p0)
-            a1 = _s2((a + 4) >> 3)
-            a2 = _s2((a + 3) >> 3)
+            a1 = (a + 4) >> 3
+            a1 = -16 if a1 < -16 else (15 if a1 > 15 else a1)
+            a2 = (a + 3) >> 3
+            a2 = -16 if a2 < -16 else (15 if a2 > 15 else a2)
             a3 = (a1 + 1) >> 1
-            P[q - 2 * step] = _clip(p1 + a3)
-            P[q - step] = _clip(p0 + a2)
-            P[q] = _clip(q0 - a1)
-            P[q + step] = _clip(q1 - a3)
+            v = p1 + a3
+            P[q - 2 * step] = 0 if v < 0 else (255 if v > 255 else v)
+            v = p0 + a2
+            P[q - step] = 0 if v < 0 else (255 if v > 255 else v)
+            v = q0 - a1
+            P[q] = 0 if v < 0 else (255 if v > 255 else v)
+            v = q1 - a3
+            P[q + step] = 0 if v < 0 else (255 if v > 255 else v)
