@@ -1,15 +1,22 @@
 # Images: macOS Preview-style Liquid Glass image viewer.
-# View PNG, BMP, GIF and JPEG files, zoom (+/-, 0 fit, wheel), rotate 90° (R),
-# pan when zoomed, and browse the folder with Left / Right arrow keys.
+# View PNG, BMP, GIF, JPEG and WebP files, zoom (+/-, 0 fit, wheel), rotate
+# 90° (R), pan when zoomed, and browse the folder with Left / Right arrow keys.
+# F5 starts a slideshow over the whole screen (Space pauses, Up/Down change
+# the interval, Esc stops), Supr moves the picture to the trash (after
+# asking) and F (or the Fondo button) makes it the desktop wallpaper.
 import os
+import time
 import pygame
 from pygame.constants import SRCALPHA
 from desktop import theme as T, ui, glass
 from desktop.wm import App
 
-EXT = (".png", ".bmp", ".gif", ".jpg", ".jpeg")
+EXT = (".png", ".bmp", ".gif", ".jpg", ".jpeg", ".webp")
+WALL_EXT = (".png", ".jpg", ".jpeg", ".bmp", ".gif")     # what the desktop takes as wallpaper
 TOOLBAR_H = 42
 PILL_H = 28
+INTERVALS = (2, 3, 5, 8, 15)                              # slideshow seconds per picture
+HUD_MS = 2500                                             # how long the slideshow's hint stays
 
 
 def _sfx(name):
@@ -63,6 +70,15 @@ class Images(App):
         self._down_btn = None
         self._dragging = False
         self._drag_last = (0, 0)
+
+        self.show = False              # slideshow running
+        self.show_paused = False
+        self.show_interval = 3
+        self._show_next = 0
+        self._show_maxed = False       # the slideshow maximized the window
+        self._show_key = None
+        self._show_surf = None
+        self._hud_until = 0
 
         self._layout()
         self.open(path or "/share/images")
@@ -154,6 +170,225 @@ class Images(App):
         idx = (files.index(name) + d) % len(files)
         prefix = "" if folder == "/" else folder
         self.open(prefix + "/" + files[idx])
+
+    # ---- slideshow ----
+
+    def start_slideshow(self):
+        if self.show:
+            return
+        if self.img is None:
+            if not self._folder_files:
+                ui.toast("No hay imagenes para el pase")
+                return
+            folder = self._folder_path or "/"
+            self.open(("" if folder == "/" else folder) + "/" + self._folder_files[0])
+        self.show = True
+        self.show_paused = False
+        self._dragging = False
+        if not getattr(self.win, "maximized", True) and hasattr(self.win, "toggle_maximize"):
+            self.win.toggle_maximize()               # as big as the desktop lets a window be
+            self._show_maxed = True
+        now = time.ticks_ms()
+        self._show_next = time.ticks_add(now, self.show_interval * 1000)
+        self._hud_until = time.ticks_add(now, HUD_MS)
+        _sfx("click")
+        self.redraw()
+
+    def stop_slideshow(self):
+        if not self.show:
+            return
+        self.show = False
+        self._show_key = None
+        self._show_surf = None
+        if self._show_maxed and getattr(self.win, "maximized", False):
+            self.win.toggle_maximize()
+        self._show_maxed = False
+        self.redraw()
+
+    def _show_hud(self):
+        self._hud_until = time.ticks_add(time.ticks_ms(), HUD_MS)
+
+    def _show_restart_timer(self):
+        self._show_next = time.ticks_add(time.ticks_ms(), self.show_interval * 1000)
+
+    def _show_step(self, d):
+        self.step(d)
+        self._show_restart_timer()
+        self._show_hud()
+
+    def set_interval(self, d):
+        i = INTERVALS.index(self.show_interval) if self.show_interval in INTERVALS else 1
+        self.show_interval = INTERVALS[max(0, min(len(INTERVALS) - 1, i + d))]
+        self._show_restart_timer()
+        self._show_hud()
+
+    def toggle_pause(self):
+        self.show_paused = not self.show_paused
+        self._show_restart_timer()
+        self._show_hud()
+
+    def tick(self, now_ms):
+        if not self.show:
+            return False
+        changed = False
+        if not self.show_paused and time.ticks_diff(now_ms, self._show_next) >= 0:
+            self._show_next = time.ticks_add(now_ms, self.show_interval * 1000)
+            self.step(1)
+            changed = True
+        if self._hud_until and time.ticks_diff(now_ms, self._hud_until) >= 0:
+            self._hud_until = 0
+            changed = True
+        return changed
+
+    def _show_image(self, w, h):
+        """The current picture scaled to fit w x h (cached)."""
+        if not self.img:
+            return None
+        key = (self.path, self.rot, w, h)
+        if key != self._show_key or self._show_surf is None:
+            base = self._get_rotated_base()
+            bw, bh = base.get_size()
+            z = min(w / max(1, bw), h / max(1, bh))
+            size = (max(1, int(bw * z)), max(1, int(bh * z)))
+            self._show_surf = base if size == (bw, bh) else pygame.transform.scale(base, size)
+            self._show_key = key
+        return self._show_surf
+
+    def _event_show(self, ev, pos):
+        if ev.type == pygame.KEYDOWN:
+            k = ev.key
+            if k in (pygame.K_ESCAPE, pygame.K_F5):
+                self.stop_slideshow()
+            elif k in (pygame.K_SPACE, pygame.K_p):
+                self.toggle_pause()
+            elif k in (pygame.K_RIGHT, pygame.K_PAGEDOWN, pygame.K_RETURN):
+                self._show_step(1)
+            elif k in (pygame.K_LEFT, pygame.K_PAGEUP, pygame.K_BACKSPACE):
+                self._show_step(-1)
+            elif k == pygame.K_UP:
+                self.set_interval(1)
+            elif k == pygame.K_DOWN:
+                self.set_interval(-1)
+            elif k == pygame.K_DELETE:
+                self.show_paused = True
+                self.ask_delete()
+            else:
+                return False
+            return True
+        if ev.type == pygame.MOUSEBUTTONDOWN:
+            if ev.button == 1:
+                self._show_step(1)
+            elif ev.button == 3:
+                self._show_step(-1)
+            elif ev.button in (4, 5):
+                self._show_step(-1 if ev.button == 4 else 1)
+            return True
+        if ev.type == pygame.MOUSEMOTION:
+            was = self._hud_until
+            self._show_hud()
+            return not was
+        return ev.type == pygame.MOUSEBUTTONUP
+
+    def _draw_show(self, surf):
+        w, h = self.win.w, self.win.h
+        surf.fill((0, 0, 0))
+        img = self._show_image(w, h)
+        if img is not None:
+            iw, ih = img.get_size()
+            surf.blit(img, ((w - iw) // 2, (h - ih) // 2))
+        else:
+            f = ui.font(14, bold=True)
+            ui.text(surf, self.msg or "Sin imagen", w // 2, h // 2 - 10, (220, 224, 232), f, w - 40, center=True)
+        if not (self._hud_until or self.show_paused):
+            return
+        name = _split_path(self.path or "")[1]
+        pos = ""
+        if self._file_index >= 0 and self._folder_files:
+            pos = "%d/%d  •  " % (self._file_index + 1, len(self._folder_files))
+        info = "%s%s  •  %d s (Arriba/Abajo)  •  Espacio: %s  •  Esc: salir" % (
+            pos, name, self.show_interval, "seguir" if self.show_paused else "pausa")
+        if self.show_paused:
+            info = "En pausa  •  " + info
+        f = ui.font(12)
+        pw = min(max(120, w - 24), max(160, ((ui.width(info, f) + 28 + 23) // 24) * 24))
+        px, py = (w - pw) // 2, h - PILL_H - 16
+        surf.blit(glass.panel(pw, PILL_H, radius=14, alpha=200, tint=(18, 20, 28, 210), border=True), (px, py))
+        ui.text(surf, info, px + pw // 2, py + (PILL_H - f.get_height()) // 2, (236, 238, 246), f, pw - 22,
+                center=True)
+
+    # ---- trash & wallpaper ----
+
+    def ask_delete(self):
+        if not self.path or self._file_index < 0:
+            return
+        name = _split_path(self.path)[1]
+        path = self.path
+
+        def answer(ok):
+            if ok and self.path == path:
+                self.delete_current()
+        ui.confirm("Mover a la papelera", 'Mover "%s" a la papelera?' % name, answer)
+
+    def delete_current(self):
+        from desktop import places
+        folder, name = _split_path(self.path)
+        idx = self._file_index
+        try:
+            places.to_trash(self.path)
+        except OSError as e:
+            _sfx("error")
+            ui.toast("No se pudo borrar: %s" % e)
+            return
+        _sfx("trash")
+        ui.toast('"%s" en la papelera' % name)
+        files = self._scan_folder(folder)
+        if files:
+            self.open(("" if folder == "/" else folder) + "/" + files[min(max(0, idx), len(files) - 1)])
+            if self.show:
+                self._show_restart_timer()
+        else:
+            self.stop_slideshow()
+            self.open(folder)
+
+    def set_wallpaper(self):
+        """Make the picture the desktop background (Settings > Personalizacion
+        lists the pictures of Imagenes as wallpapers: it goes there if needed)."""
+        if not self.img or not self.path:
+            return
+        from desktop import wm, places
+        from pyos import settings
+        path = self.path
+        try:
+            pics = wm._wallpaper_pictures()
+            if path not in pics:
+                folder = places.path("Imagenes")
+                try:
+                    os.mkdir(folder)
+                except OSError:
+                    pass
+                if path.lower().endswith(WALL_EXT):
+                    name = places.copy(path, folder)
+                else:                                     # e.g. WebP: keep a PNG copy
+                    from desktop.apps.paint import write_image
+                    stem = _split_path(path)[1].rsplit(".", 1)[0]
+                    name = places.unique(folder, stem + ".png")
+                    write_image(self.img, folder + "/" + name)
+                path = folder + "/" + name
+                pics = wm._wallpaper_pictures()
+            index = len(wm.WALLPAPERS) + pics.index(path)
+        except (OSError, ValueError) as e:
+            _sfx("error")
+            ui.toast("No se pudo poner de fondo: %s" % e)
+            return
+        settings.set("wallpaper", index)
+        w = wm.wm
+        if w is not None:
+            w.wall_index = index
+            w.wallpaper = wm.wallpaper(index)
+            glass.clear_cache()
+            w.dirty = True
+        _sfx("click")
+        ui.toast("Fondo de escritorio cambiado")
 
     def ask_open(self):
         try:
@@ -299,6 +534,7 @@ class Images(App):
         rot_lbl = "" if tiny else ("90°" if compact else "Rotar")
         rot_w = 28 if tiny else (42 if compact else 64)
         btns.append(("rotate", pygame.Rect(x, by, rot_w, bh), rot_lbl))
+        left_end = x + rot_w + gap
 
         open_lbl = "..." if tiny else "Abrir"
         open_w = 34 if tiny else (54 if compact else 62)
@@ -306,7 +542,19 @@ class Images(App):
         if ox + open_w <= w - 4:
             btns.append(("open", pygame.Rect(ox, by, open_w, bh), open_lbl))
         else:
-            btns.append(("open", pygame.Rect(w - open_w - 4, by, open_w, bh), open_lbl))
+            ox = w - open_w - 4
+            btns.append(("open", pygame.Rect(ox, by, open_w, bh), open_lbl))
+
+        # slideshow, wallpaper and trash, right to left before Abrir, while they fit
+        wide = w >= 600
+        rx = ox - gap
+        for bid, label, bw in (("delete", "", bw_sq), ("wallpaper", "Fondo" if wide else "", 58 if wide else bw_sq),
+                               ("slideshow", "Pase" if wide else "", 56 if wide else bw_sq)):
+            if rx - bw < left_end:
+                break
+            rx -= bw
+            btns.append((bid, pygame.Rect(rx, by, bw, bh), label))
+            rx -= 2
 
         self._buttons = btns
 
@@ -376,6 +624,21 @@ class Images(App):
             if label:
                 f = ui.font(12)
                 ui.text(surf, label, ix + 9, rect.y + (rect.h - f.get_height()) // 2, fg, f, rect.right - ix - 12)
+        elif bid in ("slideshow", "wallpaper"):
+            ix = rect.x + 12 if label else cx
+            if bid == "slideshow":
+                pygame.draw.polygon(surf, fg, ((ix - 3, cy - 5), (ix - 3, cy + 5), (ix + 5, cy)))
+            else:
+                pygame.draw.rect(surf, fg, (ix - 6, cy - 5, 12, 10), 1)
+                pygame.draw.polygon(surf, fg, ((ix - 5, cy + 4), (ix - 1, cy - 1), (ix + 2, cy + 2), (ix + 5, cy + 4)))
+            if label:
+                f = ui.font(12)
+                ui.text(surf, label, ix + 9, rect.y + (rect.h - f.get_height()) // 2, fg, f, rect.right - ix - 12)
+        elif bid == "delete":
+            pygame.draw.line(surf, fg, (cx - 6, cy - 4), (cx + 6, cy - 4), 2)
+            pygame.draw.line(surf, fg, (cx - 2, cy - 6), (cx + 2, cy - 6), 2)
+            pygame.draw.rect(surf, fg, (cx - 4, cy - 3, 9, 10), 1)
+            pygame.draw.line(surf, fg, (cx, cy - 1), (cx, cy + 4))
         elif bid == "open":
             f = ui.font(12, bold=True)
             ui.text(surf, label, cx, rect.y + (rect.h - f.get_height()) // 2, fg, f, rect.w - 8, center=True)
@@ -395,8 +658,12 @@ class Images(App):
             enabled = True
             if bid in ("prev", "next"):
                 enabled = can_step
-            elif bid in ("zoom_out", "zoom_in", "fit", "rotate"):
+            elif bid in ("zoom_out", "zoom_in", "fit", "rotate", "wallpaper"):
                 enabled = has_img
+            elif bid == "slideshow":
+                enabled = has_img or bool(self._folder_files)
+            elif bid == "delete":
+                enabled = bool(self.path) and self._file_index >= 0
 
             is_open = bid == "open"
             is_active = (bid == "fit" and self._fit_mode and has_img)
@@ -480,6 +747,9 @@ class Images(App):
                 center=True)
 
     def draw(self, surf):
+        if self.show:
+            self._draw_show(surf)
+            return
         mode = getattr(T, "mode", "claro")
         if mode == "contraste":
             canvas_bg = (0, 0, 0)
@@ -553,8 +823,16 @@ class Images(App):
             self.rotate_90()
         elif bid == "open":
             self.ask_open()
+        elif bid == "slideshow":
+            self.start_slideshow()
+        elif bid == "wallpaper":
+            self.set_wallpaper()
+        elif bid == "delete":
+            self.ask_delete()
 
     def event(self, ev, pos):
+        if self.show:
+            return self._event_show(ev, pos)
         if ev.type == pygame.MOUSEMOTION:
             if self._dragging and pos is not None:
                 dx = pos[0] - self._drag_last[0]
@@ -629,6 +907,12 @@ class Images(App):
                 self.step(1)
             elif k == pygame.K_LEFT:
                 self.step(-1)
+            elif k == pygame.K_F5:
+                self.start_slideshow()
+            elif k == pygame.K_DELETE:
+                self.ask_delete()
+            elif (k == pygame.K_f or u in ("f", "F")) and not ctrl:
+                self.set_wallpaper()
             else:
                 return False
             return True
@@ -637,11 +921,10 @@ class Images(App):
 
 
 def load_any(path):
-    low = path.lower()
-    if low.endswith((".jpg", ".jpeg")):
-        from imaging import jpeg
-        return jpeg.load(path)
-    if low.endswith(".gif"):
-        from imaging import gif
-        return gif.load(path)
-    return pygame.image.load(path)
+    """Decode with imaging (PNG in viper, JPEG, GIF, WebP, SVG), which is much
+    faster than PyKernel's pygame.image.load for PNG; pygame is the fallback."""
+    try:
+        import imaging
+        return imaging.load(path)
+    except Exception:
+        return pygame.image.load(path)

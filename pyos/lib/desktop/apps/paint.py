@@ -1,5 +1,6 @@
 # Paint: macOS Liquid Glass drawing studio; brush, shapes, flood fill, text,
-# colour picker, undo/redo, BMP save/load.
+# colour picker, undo/redo. Saves PNG (imaging/png_write.py) or BMP, by the
+# file's extension (PNG when it has none); opens PNG, BMP, JPEG, GIF and WebP.
 # Keys: 1-8 tools, [ ] brush size, F filled shapes (or hold Shift), Ctrl+Z /
 # Ctrl+Y undo and redo, Ctrl+S save. Right click on the canvas picks a colour;
 # click the current colour to type one (#RRGGBB).
@@ -75,7 +76,7 @@ class Paint(App):
         self._force_close = False
         self._preview_surf = None
 
-        self.path = ui.Field((16, 480, 260, 22), path or "/disk/dibujo.bmp", lambda _t: self.load())
+        self.path = ui.Field((16, 480, 260, 22), path or "/disk/dibujo.png", lambda _t: self.load())
         self.form = ui.Form()
         self.form.add(self.path)
 
@@ -331,12 +332,12 @@ class Paint(App):
             self.msg = "error: ruta vacia"
             _sfx("error")
             return
-        if not path.lower().endswith(".bmp"):          # pygame here writes BMP files only
+        if not path.lower().endswith((".png", ".bmp")):
             base = path.rsplit(".", 1)[0] if "." in path.rsplit("/", 1)[-1] else path
-            path = base + ".bmp"
+            path = base + ".png"
             self.path.set(path)
         try:
-            pygame.image.save(self.canvas, path)
+            write_image(self.canvas, path)
             self.changed = False
             self.msg = "Guardado " + path
             _sfx("click")
@@ -352,7 +353,7 @@ class Paint(App):
                 _sfx("error")
             return
         try:
-            img = pygame.image.load(path)
+            img = read_image(path)
             if push_undo:
                 self._push_undo()
             self.canvas.fill((255, 255, 255))
@@ -838,3 +839,26 @@ class Paint(App):
             return False
         self._closed = True
         return True
+
+
+def write_image(surf, path):
+    """Save as PNG (by extension .png) or BMP."""
+    if path.lower().endswith(".png"):
+        try:
+            from imaging import png_write      # PyKernel's pygame writes BMP only
+        except ImportError:
+            png_write = None                   # pygame on a PC writes PNG itself
+        if png_write is not None:
+            png_write.save(surf, path)
+            return
+    pygame.image.save(surf, path)
+
+
+def read_image(path):
+    """Open an image with the fast decoders of imaging (PNG in viper, JPEG, GIF,
+    WebP), falling back to pygame.image.load."""
+    try:
+        import imaging
+        return imaging.load(path)
+    except Exception:
+        return pygame.image.load(path)
