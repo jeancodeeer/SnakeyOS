@@ -5,10 +5,12 @@
 #
 # Plain text editor (macOS TextEdit / Liquid Glass style): open and save files,
 # undo/redo, live find and replace, word wrap, zoom, status bar and scrollbar.
+# Shift+arrows/Home/End, a mouse drag, a double click (word), a triple click
+# (line) or Ctrl+A select text; copy, cut, paste, typing and delete act on it.
 import time
 import pygame
 from pygame.constants import SRCALPHA
-from desktop import theme as T, ui, glass, clipboard
+from desktop import theme as T, ui, glass, clipboard, textsel
 from desktop.wm import App as Base
 
 
@@ -18,6 +20,10 @@ def _sfx(name):
         sounds.play(name)
     except Exception:
         pass
+
+
+_MOVE_KEYS = (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN, pygame.K_HOME, pygame.K_END,
+              pygame.K_PAGEUP, pygame.K_PAGEDOWN)
 
 
 class App(Base):
@@ -36,6 +42,9 @@ class App(Base):
         self.size_px = 13
         self.modified = False
         self.last_find = ""
+        self.anchor = None             # selection start (row, col), or None
+        self._mouse_sel = False
+        self._clicks = textsel.Clicks()
 
         # Bounded undo/redo history
         self._undo = []
@@ -100,8 +109,11 @@ class App(Base):
                 ("Deshacer (Ctrl+Z)", self.undo),
                 ("Rehacer (Ctrl+Y)", self.redo),
                 None,
-                ("Copiar todo", self.copy_all),
+                ("Cortar (Ctrl+X)", self.cut),
+                ("Copiar (Ctrl+C)", self.copy),
                 ("Pegar (Ctrl+V)", self.paste),
+                ("Seleccionar todo (Ctrl+A)", self.select_all),
+                ("Copiar todo", self.copy_all),
                 None,
                 ("Buscar... (Ctrl+F)", self.ask_find),
                 ("Buscar siguiente (F3)", self.find_next),
@@ -139,6 +151,7 @@ class App(Base):
         self.col = 0
         self.top = 0
         self.left_col = 0
+        self.anchor = None
         self.modified = False
         self._undo.clear()
         self._redo.clear()
@@ -166,6 +179,7 @@ class App(Base):
         self.col = 0
         self.top = 0
         self.left_col = 0
+        self.anchor = None
         self.modified = False
         self._undo.clear()
         self._redo.clear()
@@ -226,6 +240,7 @@ class App(Base):
         self.row = max(0, min(len(self.lines) - 1, row))
         self.col = max(0, min(len(self.lines[self.row]), col))
         self.modified = mod
+        self.anchor = None
         self._last_undo_kind = None
         self._doc_ver += 1
         self._scroll_to_cursor = True
@@ -243,6 +258,7 @@ class App(Base):
         self.row = max(0, min(len(self.lines) - 1, row))
         self.col = max(0, min(len(self.lines[self.row]), col))
         self.modified = mod
+        self.anchor = None
         self._last_undo_kind = None
         self._doc_ver += 1
         self._scroll_to_cursor = True
@@ -253,7 +269,12 @@ class App(Base):
     def _insert_raw(self, s, kind="insert", coalesce=False):
         if not s:
             return
-        self._push_undo(kind=kind, coalesce=coalesce)
+        if self._sel():
+            self._push_undo(kind=kind, coalesce=False)     # typing over a selection: one undo step
+            self._del_sel_raw()
+        else:
+            self.anchor = None
+            self._push_undo(kind=kind, coalesce=coalesce)
         s = s.replace("\r\n", "\n")
         line = self.lines[self.row]
         parts = s.split("\n")
@@ -272,6 +293,81 @@ class App(Base):
 
     def insert(self, s):
         self._insert_raw(s, kind="insert", coalesce=False)
+
+    # ---- selection ----
+    def _sel(self):
+        """((r0, c0), (r1, c1)) of the selection, in order, or None."""
+        a = self.anchor
+        if a is None:
+            return None
+        a = textsel.clamp(self.lines, a)
+        if a == (self.row, self.col):
+            return None
+        return textsel.order(a, (self.row, self.col))
+
+    def selected_text(self):
+        sel = self._sel()
+        return textsel.text(self.lines, sel[0], sel[1]) if sel else ""
+
+    def _del_sel_raw(self):
+        sel = self._sel()
+        self.anchor = None
+        if not sel:
+            return False
+        (r0, c0), (r1, c1) = sel
+        self.lines[r0:r1 + 1] = [self.lines[r0][:c0] + self.lines[r1][c1:]]
+        self.row, self.col = r0, c0
+        self._doc_ver += 1
+        self._scroll_to_cursor = True
+        return True
+
+    def delete_selection(self):
+        """Remove the selected text as one undo step; False if nothing is selected."""
+        if not self._sel():
+            return False
+        self._push_undo(kind="del_sel", coalesce=False)
+        self._del_sel_raw()
+        if not self.modified:
+            self.modified = True
+            self.update_title()
+        return True
+
+    def select_all(self):
+        self.anchor = (0, 0)
+        self.row = len(self.lines) - 1
+        self.col = len(self.lines[self.row])
+        self._scroll_to_cursor = True
+
+    def select_word(self):
+        a, b = textsel.word(self.lines[self.row], self.col)
+        if b > a:
+            self.anchor = (self.row, a)
+            self.col = b
+
+    def select_line(self):
+        self.anchor = (self.row, 0)
+        if self.row + 1 < len(self.lines):
+            self.row, self.col = self.row + 1, 0
+        else:
+            self.col = len(self.lines[self.row])
+
+    def copy(self):
+        """Ctrl+C: the selection, or the whole line when nothing is selected."""
+        if self._sel():
+            clipboard.set(self.selected_text())
+            ui.toast("copiado")
+        else:
+            clipboard.set(self.lines[self.row])
+            ui.toast("linea copiada")
+
+    def cut(self):
+        """Ctrl+X: the selection, or the whole line when nothing is selected."""
+        if self._sel():
+            clipboard.set(self.selected_text())
+            self.delete_selection()
+            ui.toast("cortado")
+        else:
+            self.cut_line()
 
     def copy_all(self):
         clipboard.set("\n".join(self.lines))
@@ -343,6 +439,7 @@ class App(Base):
                 j = self.lines[r].lower().rfind(w_low, 0, end)
                 if j >= 0:
                     self.row, self.col = r, j
+                    self.anchor = None
                     self._scroll_to_cursor = True
                     return
         else:
@@ -352,6 +449,7 @@ class App(Base):
                 j = self.lines[r].lower().find(w_low, start)
                 if j >= 0:
                     self.row, self.col = r, j
+                    self.anchor = None
                     self._scroll_to_cursor = True
                     return
         ui.toast('no se encontro "%s"' % word)
@@ -372,6 +470,7 @@ class App(Base):
             if line[self.col:self.col + len(old)].lower() != old.lower():
                 return
         self._push_undo(kind="replace", coalesce=False)
+        self.anchor = None
         self.lines[self.row] = line[:self.col] + new + line[self.col + len(old):]
         self.col += len(new)
         self._doc_ver += 1
@@ -396,6 +495,7 @@ class App(Base):
         count = sum(line.count(old) for line in self.lines)
         if count > 0:
             self._push_undo(kind="replace_all", coalesce=False)
+            self.anchor = None
             self.lines = [line.replace(old, new) for line in self.lines]
             self.col = min(self.col, len(self.lines[self.row]))
             self._doc_ver += 1
@@ -705,6 +805,7 @@ class App(Base):
                     lst.append(mc)
 
         # Visible text rows & caret
+        sel = self._sel()
         editor_focused = not (self.find_mode and (self.find_field.focus or self.repl_field.focus))
         for k in range(n):
             j = self.top + k
@@ -716,6 +817,18 @@ class App(Base):
             row_y = tr.y + k * lh
             slice_end = view_start + vis_cols + 2
             chunk = line[view_start:slice_end]
+
+            if sel:
+                last = j + 1 >= len(vis) or vis[j + 1][0] != i
+                row_end = len(line) if last else vis[j + 1][1]
+                sp = textsel.span(view_start, row_end, sel, i, len(line), last)
+                if sp:
+                    s0, s1, brk = sp
+                    sx0 = tr.x + ui.width(line[view_start:s0], f)
+                    sx1 = tr.x + ui.width(line[view_start:s1], f) + (cw // 2 if brk else 0)
+                    sx0, sx1 = max(tr.x, sx0), min(tr.right, sx1)
+                    if sx1 > sx0:
+                        pygame.draw.rect(surf, T.SELECT, (sx0, row_y, sx1 - sx0, lh - 1))
 
             active_slices = []
             if match_by_row and i in match_by_row:
@@ -830,6 +943,8 @@ class App(Base):
         # Cursor position & counts
         n_lin, n_pal, n_car = self._get_stats()
         pos_str = "Ln %d, Col %d" % (self.row + 1, self.col + 1)
+        if sel:
+            pos_str += "  (%d sel.)" % len(self.selected_text())
         x += ui.text(surf, pos_str, x, ty, T.TEXT, sf) + 14
 
         avail = self._wrap_pill_rect.x - x - 8
@@ -869,6 +984,26 @@ class App(Base):
 
         self._sync_metrics()
         self._layout()
+
+        # Selecting text with the mouse held down
+        if self._mouse_sel:
+            if ev.type == pygame.MOUSEMOTION and pos:
+                tr = self._text_rect
+                if pos[1] < tr.y and self.top > 0:
+                    self.top -= 1
+                elif pos[1] >= tr.bottom:
+                    max_top = max(0, len(self._get_visual()) - self.rows_on_screen())
+                    self.top = min(max_top, self.top + 1)
+                cell = self._pos_to_cursor(pos)
+                if cell != (self.row, self.col):
+                    self.row, self.col = cell
+                    return True
+                return False
+            if ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+                self._mouse_sel = False
+                if self.anchor == (self.row, self.col):
+                    self.anchor = None
+                return True
 
         # Active scrollbar dragging
         if self._sb_drag:
@@ -989,7 +1124,23 @@ class App(Base):
             if ev.button == 1 and self._sheet_rect.collidepoint(pos):
                 self.find_field.focus = False
                 self.repl_field.focus = False
-                self.row, self.col = self._pos_to_cursor(pos)
+                cell = self._pos_to_cursor(pos)
+                if ui.shift(ev):
+                    if self.anchor is None:
+                        self.anchor = (self.row, self.col)
+                    self.row, self.col = cell
+                else:
+                    clicks = self._clicks.click(cell)
+                    self.row, self.col = cell
+                    self.anchor = None
+                    if clicks == 2:
+                        self.select_word()
+                    elif clicks == 3:
+                        self.select_line()
+                    else:
+                        self.anchor = cell
+                        self._mouse_sel = True
+                self._last_undo_kind = None
                 self._scroll_to_cursor = True
                 return True
 
@@ -997,6 +1148,17 @@ class App(Base):
             return False
 
         k, c = ev.key, ui.ctrl(ev)
+        if k in _MOVE_KEYS:
+            if ui.shift(ev):
+                if self.anchor is None:
+                    self.anchor = (self.row, self.col)
+            else:
+                sel = self._sel()
+                self.anchor = None
+                if sel and k in (pygame.K_LEFT, pygame.K_RIGHT) and not c:
+                    self.row, self.col = sel[0] if k == pygame.K_LEFT else sel[1]
+                    self._scroll_to_cursor = True
+                    return True      # an arrow drops the selection at its edge
         line = self.lines[self.row]
         if c and k == pygame.K_s:
             self.save()
@@ -1018,12 +1180,11 @@ class App(Base):
         elif c and k == pygame.K_v:
             self.paste()
         elif c and k == pygame.K_a:
-            self.copy_all()
+            self.select_all()
         elif c and k == pygame.K_c:
-            clipboard.set(self.lines[self.row])
-            ui.toast("linea copiada")
+            self.copy()
         elif c and k == pygame.K_x:
-            self.cut_line()
+            self.cut()
         elif c and k in (pygame.K_EQUALS, pygame.K_PLUS):
             self.zoom(2)
         elif c and k == pygame.K_MINUS:
@@ -1038,6 +1199,8 @@ class App(Base):
             self._insert_raw("\n", kind="newline", coalesce=False)
         elif k == pygame.K_TAB:
             self._insert_raw("    ", kind="tab", coalesce=False)
+        elif k in (pygame.K_BACKSPACE, pygame.K_DELETE) and self.delete_selection():
+            pass
         elif k == pygame.K_BACKSPACE:
             if self.col:
                 self._push_undo(kind="bs", coalesce=True)
@@ -1125,6 +1288,7 @@ class App(Base):
         """Ctrl+X: the line goes to the clipboard and out of the text."""
         clipboard.set(self.lines[self.row] + "\n")
         self._push_undo(kind="cut", coalesce=False)
+        self.anchor = None
         if len(self.lines) > 1:
             del self.lines[self.row]
             self.row = min(self.row, len(self.lines) - 1)
