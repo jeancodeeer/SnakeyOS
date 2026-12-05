@@ -8,9 +8,12 @@
 # in. Documents are saved like Word does: .docx (Word, LibreOffice, Google
 # Docs open it), and also .pdf, .html (the web browser shows it) or .txt.
 # Ctrl+F finds (F3 the next one), Ctrl+H replaces, F5 inserts the date.
+# Shift+arrows/Home/End, a mouse drag, a double click (word), a triple click
+# (paragraph) or Ctrl+A select text; copy, cut, paste, typing and delete act
+# on the selection, and formatting applies to every paragraph it touches.
 import time
 import pygame
-from desktop import theme as T, ui, glass, clipboard
+from desktop import theme as T, ui, glass, clipboard, textsel
 from desktop.wm import App as Base
 
 STYLES = {"titulo": (32, True), "subtitulo": (24, True), "normal": (15, False)}
@@ -23,6 +26,7 @@ PAPER_MAX_W = 740
 TEXT_PAD_X = 28
 TEXT_PAD_Y = 10
 UNDO_LIMIT = 60
+SEL_COLOR = (196, 218, 252)      # the paper is always white
 
 
 def new_par(text="", style="normal"):
@@ -101,6 +105,10 @@ class _ToolPill(ui.Widget):
         return False
 
 
+_MOVE_KEYS = (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN, pygame.K_HOME, pygame.K_END,
+              pygame.K_PAGEUP, pygame.K_PAGEDOWN)
+
+
 class App(Base):
     title = "Escritor"
     size = (760, 540)
@@ -113,6 +121,9 @@ class App(Base):
         self.scroll = 0.0
         self.target_scroll = 0.0
         self.modified = False
+        self.anchor = None             # selection start (paragraph, col), or None
+        self._mouse_sel = False
+        self._clicks = textsel.Clicks()
 
         self._undo = []
         self._redo = []
@@ -140,6 +151,8 @@ class App(Base):
                          ("Exportar a Word (.docx)", lambda: self.export("docx")), None,
                          ("Ver en el navegador", self.preview), ("Imprimir...", self.print)]),
             ("Editar", [("Deshacer (Ctrl+Z)", self.undo), ("Rehacer (Ctrl+Y)", self.redo), None,
+                        ("Cortar (Ctrl+X)", self.cut), ("Copiar (Ctrl+C)", self.copy),
+                        ("Seleccionar todo (Ctrl+A)", self.select_all),
                         ("Copiar el parrafo", lambda: clipboard.set(self.cur()["text"])),
                         ("Copiar todo el texto", lambda: clipboard.set(self.plain())),
                         ("Pegar (Ctrl+V)", self.paste), None,
@@ -263,6 +276,7 @@ class App(Base):
         self.pars = [dict(par) for par in pars] or [new_par()]
         self.p = max(0, min(p, len(self.pars) - 1))
         self.col = max(0, min(col, len(self.pars[self.p]["text"])))
+        self.anchor = None
         self._burst_kind = None
         self._invalidate_layout()
         self.touch()
@@ -295,11 +309,19 @@ class App(Base):
         self._restore(self._redo.pop())
 
     def set(self, key, value):
-        par = self.cur()
-        if par.get(key) == value:
+        """Format the cursor's paragraph, or every paragraph the selection touches."""
+        sel = self._sel()
+        if sel:
+            rows = range(sel[0][0], sel[1][0] + 1)
+        else:
+            self._clamp_cursor()
+            rows = (self.p,)
+        targets = [self.pars[i] for i in rows if self.pars[i].get(key) != value]
+        if not targets:
             return
         self._push_undo()
-        par[key] = value
+        for par in targets:
+            par[key] = value
         self._invalidate_layout()
         self.touch()
         self._ensure_cursor_visible()
@@ -320,6 +342,7 @@ class App(Base):
         if not text:
             return
         self._push_undo()
+        self._del_sel_raw()
         pieces = text.replace("\r\n", "\n").split("\n")
         for k, piece in enumerate(pieces):
             if k:
@@ -339,7 +362,14 @@ class App(Base):
         if not s:
             return
         burst = None if s in (" ", "\t", "\n") or len(s) > 1 else "type"
-        self._push_undo(burst)
+        if self._sel():
+            self._push_undo()                   # typing over a selection: one undo step
+            self._del_sel_raw()
+            self._burst_kind = burst
+            self._burst_ms = time.ticks_ms()
+        else:
+            self.anchor = None
+            self._push_undo(burst)
         self._insert_raw(s)
         self._invalidate_layout()
         self.touch()
@@ -356,10 +386,76 @@ class App(Base):
 
     def split(self):
         self._push_undo()
+        self._del_sel_raw()
         self._split_raw()
         self._invalidate_layout()
         self.touch()
         self._ensure_cursor_visible()
+
+    # ---- selection ----
+    def _texts(self):
+        return [par["text"] for par in self.pars]
+
+    def _sel(self):
+        """((p0, c0), (p1, c1)) of the selection, in order, or None."""
+        a = self.anchor
+        if a is None:
+            return None
+        self._clamp_cursor()
+        a = textsel.clamp(self._texts(), a)
+        if a == (self.p, self.col):
+            return None
+        return textsel.order(a, (self.p, self.col))
+
+    def selected_text(self):
+        """The selection; paragraphs joined with newlines (as paste splits them)."""
+        sel = self._sel()
+        return textsel.text(self._texts(), sel[0], sel[1]) if sel else ""
+
+    def _del_sel_raw(self):
+        sel = self._sel()
+        self.anchor = None
+        if not sel:
+            return False
+        (p0, c0), (p1, c1) = sel
+        first = self.pars[p0]
+        first["text"] = first["text"][:c0] + self.pars[p1]["text"][c1:]
+        del self.pars[p0 + 1:p1 + 1]
+        self.p, self.col = p0, c0
+        self._invalidate_layout()
+        return True
+
+    def delete_selection(self):
+        """Remove the selected text as one undo step; False if nothing is selected."""
+        if not self._sel():
+            return False
+        self._push_undo()
+        self._del_sel_raw()
+        self.touch()
+        self._ensure_cursor_visible()
+        return True
+
+    def select_all(self):
+        self.anchor = (0, 0)
+        self.p = len(self.pars) - 1
+        self.col = len(self.pars[self.p]["text"])
+        self._burst_kind = None
+        self._ensure_cursor_visible()
+
+    def copy(self):
+        """Ctrl+C: the selection, or all the text when nothing is selected."""
+        if self._sel():
+            clipboard.set(self.selected_text())
+            ui.toast("copiado")
+        else:
+            clipboard.set(self.plain())
+            ui.toast("todo el texto copiado")
+
+    def cut(self):
+        if self._sel():
+            clipboard.set(self.selected_text())
+            self.delete_selection()
+            ui.toast("cortado")
 
     # ---- find and replace ----
     def ask_find(self):
@@ -394,6 +490,7 @@ class App(Base):
         nxt = [h for h in hits if h >= cur and h != (self.p, self.col - len(q))]
         i, j = nxt[0] if nxt else hits[0]
         self.p, self.col = i, j + len(q)
+        self.anchor = (i, j)                    # the match is selected: typing replaces it
         self._burst_kind = None
         self._ensure_cursor_visible()
         ui.toast('"%s": %d de %d' % (q, hits.index((i, j)) + 1, len(hits)))
@@ -413,6 +510,7 @@ class App(Base):
                         continue
                     if n == 0:
                         self._push_undo()
+                        self.anchor = None
                     out, k, tl = [], 0, t.lower()
                     j = tl.find(low)
                     while j >= 0:
@@ -458,6 +556,7 @@ class App(Base):
         self.path = None
         self.pars = [new_par()]
         self.p = self.col = 0
+        self.anchor = None
         self.scroll = self.target_scroll = 0.0
         self.modified = False
         self._undo.clear()
@@ -560,6 +659,7 @@ class App(Base):
                 par["color"] = min(range(len(COLORS)), key=lambda i: sum((a - b) ** 2 for a, b in zip(COLORS[i], rgb)))
             self.pars = pars or [new_par()]
             self.path, self.p, self.col, self.modified = path, 0, 0, False
+            self.anchor = None
             self.scroll = self.target_scroll = 0.0
             self._undo.clear()
             self._redo.clear()
@@ -595,6 +695,7 @@ class App(Base):
             pars = [new_par(p) for p in text.replace("\r\n", "\n").split("\n")]
         self.pars = pars or [new_par()]
         self.path, self.p, self.col, self.modified = path, 0, 0, False
+        self.anchor = None
         self.scroll = self.target_scroll = 0.0
         self._undo.clear()
         self._redo.clear()
@@ -794,6 +895,29 @@ class App(Base):
         oy = TEXT_PAD_Y - scroll_i
         view_h = vp.h
 
+        # Selection behind the text
+        sel = self._sel()
+        if sel:
+            for k, (i, start, line, x, y, f) in enumerate(rows):
+                ly = oy + y
+                fh = f.get_height()
+                if i < sel[0][0] or i > sel[1][0] or ly + fh < 0 or ly >= view_h:
+                    continue
+                nxt = rows[k + 1] if k + 1 < len(rows) else None
+                last = nxt is None or nxt[0] != i
+                text = self.pars[i]["text"]
+                sp = textsel.span(start, len(text) if last else nxt[1], sel, i, len(text), last)
+                if sp:
+                    s0, s1, brk = sp
+                    a = max(0, min(len(line), s0 - start))
+                    b = max(0, min(len(line), s1 - start))
+                    if not last and s1 > start + len(line):
+                        brk = True              # the space where the line wraps
+                    x0 = x + ui.width(line[:a], f)
+                    x1 = x + ui.width(line[:b], f) + (6 if brk else 0)
+                    if x1 > x0:
+                        pygame.draw.rect(ps, SEL_COLOR, (x0, ly, x1 - x0, fh + 2))
+
         # Subtle active-paragraph indicator in left margin
         cur_top, cur_bot = None, None
         for i, start, line, x, y, f in rows:
@@ -862,6 +986,8 @@ class App(Base):
             self._word_count, self._char_count, self.p + 1, len(self.pars),
             style, ", Negrita" if par["bold"] else "", align,
         )
+        if sel:
+            left_txt = "%d caracteres seleccionados  ·  " % len(self.selected_text()) + left_txt
         right_txt = ("* Sin guardar" if self.modified else "Guardado") if self.path else ("* Borrador" if self.modified else "Nuevo")
         rw = ui.width(right_txt, sf) + 18
         ty = sy + (STATUS_H - sf.get_height()) // 2
@@ -891,9 +1017,48 @@ class App(Base):
         self.p, self.col = i, min(start + k, len(self.pars[i]["text"]))
         self._ensure_cursor_visible()
 
+    def _hit(self, pos):
+        """The (paragraph, col) under a point of the window, or None."""
+        rows, _ = self.layout()
+        if not rows:
+            return None
+        vp = self._viewport_rect()
+        y = pos[1] - (vp.y + TEXT_PAD_Y) + int(round(self.scroll))
+        best = rows[0]
+        for row in rows:
+            if row[4] <= y:
+                best = row
+        i, start, line, x, _, f = best
+        k = 0
+        while k < len(line):
+            w0 = ui.width(line[:k], f)
+            w1 = ui.width(line[:k + 1], f)
+            if (w0 + w1) // 2 >= pos[0] - vp.x - x:
+                break
+            k += 1
+        return i, min(start + k, len(self.pars[i]["text"]))
+
     def event(self, ev, pos):
         if self.menu.event(ev, pos):
             return True
+
+        # Selecting text with the mouse held down
+        if self._mouse_sel:
+            if ev.type == pygame.MOUSEMOTION and pos:
+                vp = self._viewport_rect()
+                if pos[1] < vp.y:
+                    self.target_scroll = max(0.0, self.target_scroll - 18)
+                elif pos[1] >= vp.bottom:
+                    self.target_scroll = min(float(self._max_scroll(vp=vp)), self.target_scroll + 18)
+                cell = self._hit(pos)
+                if cell and cell != (self.p, self.col):
+                    self.p, self.col = cell
+                return True
+            if ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+                self._mouse_sel = False
+                if self.anchor == (self.p, self.col):
+                    self.anchor = None
+                return True
 
         if ev.type == pygame.MOUSEMOTION:
             used = self.form.event(ev, pos)
@@ -946,21 +1111,26 @@ class App(Base):
                     return True
 
                 if page.collidepoint(pos):
-                    y = max(0, pos[1] - (vp.y + TEXT_PAD_Y) + int(round(self.scroll)))
-                    best = rows[0] if rows else None
-                    for i, start, line, x, ly, f in rows:
-                        if ly <= y:
-                            best = (i, start, line, x, f)
-                    if best:
-                        i, start, line, x, f = best
-                        k = 0
-                        while k < len(line):
-                            w0 = ui.width(line[:k], f)
-                            w1 = ui.width(line[:k + 1], f)
-                            if (w0 + w1) // 2 >= pos[0] - vp.x - x:
-                                break
-                            k += 1
-                        self.p, self.col = i, min(start + k, len(self.pars[i]["text"]))
+                    cell = self._hit(pos)
+                    if cell:
+                        if ui.shift(ev):
+                            if self.anchor is None:
+                                self.anchor = (self.p, self.col)
+                            self.p, self.col = cell
+                        else:
+                            clicks = self._clicks.click(cell)
+                            self.p, self.col = cell
+                            self.anchor = None
+                            text = self.pars[self.p]["text"]
+                            if clicks == 2:
+                                a, b = textsel.word(text, self.col)
+                                if b > a:
+                                    self.anchor, self.col = (self.p, a), b
+                            elif clicks == 3:
+                                self.anchor, self.col = (self.p, 0), len(text)
+                            else:
+                                self.anchor = cell
+                                self._mouse_sel = True
                         self._burst_kind = None
                     return True
 
@@ -968,6 +1138,18 @@ class App(Base):
             return False
 
         k, c, sh = ev.key, ui.ctrl(ev), ui.shift(ev)
+        if k in _MOVE_KEYS:
+            if sh:
+                if self.anchor is None:
+                    self.anchor = (self.p, self.col)
+            else:
+                sel = self._sel()
+                self.anchor = None
+                if sel and k in (pygame.K_LEFT, pygame.K_RIGHT) and not c:
+                    self.p, self.col = sel[0] if k == pygame.K_LEFT else sel[1]
+                    self._burst_kind = None
+                    self._ensure_cursor_visible()
+                    return True      # an arrow drops the selection at its edge
         par = self.cur()
         text = par["text"]
 
@@ -1000,7 +1182,11 @@ class App(Base):
         elif c and k == pygame.K_v:
             self.paste()
         elif c and k == pygame.K_c:
-            clipboard.set(self.plain())
+            self.copy()
+        elif c and k == pygame.K_x:
+            self.cut()
+        elif c and k == pygame.K_a:
+            self.select_all()
         elif c and k == pygame.K_1:
             self.set("style", "titulo")
         elif c and k == pygame.K_2:
@@ -1024,6 +1210,8 @@ class App(Base):
             self._ensure_cursor_visible()
         elif k == pygame.K_RETURN:
             self.split()
+        elif k in (pygame.K_BACKSPACE, pygame.K_DELETE) and self.delete_selection():
+            pass
         elif k == pygame.K_BACKSPACE:
             if self.col:
                 self._push_undo("bs")
