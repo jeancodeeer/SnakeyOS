@@ -205,7 +205,8 @@ class WindowManager:
         from pyos import config
         self.wall_index = config.get("wallpaper", 0)
         cached = globals().get("_cached_wallpaper")
-        self.wallpaper = cached if cached is not None and self.wall_index == 0 and \
+        self.wallpaper = cached if cached is not None and \
+            globals().get("_cached_wallpaper_index", 0) == self.wall_index and \
             cached.get_size() == tuple(T.SCREEN) else wallpaper(self.wall_index)
         self.dialog = None
         self.last_input = time.ticks_ms()

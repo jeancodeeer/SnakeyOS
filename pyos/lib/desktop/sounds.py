@@ -1,13 +1,22 @@
 # Pure Python + PyGame synthesized macOS-inspired Liquid Glass UI sound effects.
 # Generates compact 22050 Hz 16-bit mono PCM buffers lazily on first play,
 # never interrupting active audio (Music/Videos) unless priority=True.
+#
+# The tones are made in fixed point by viper functions (a sine table, a phase
+# accumulator, an envelope multiplied down sample by sample): the start-up
+# chord takes a few tens of ms instead of ~0.8 s with math.sin/math.exp per
+# sample, and differs from the floating-point version by a sample value or two
+# out of 31000. On ARM64 (no native emitter) the same functions run as plain
+# Python, so every value they keep is masked.
 import math
-import struct
+import micropython
 import time
+from array import array
 
 RATE = 22050
 _cache = {}
 _last_at = {}
+_SINE = []                 # one sine cycle, 1024 steps + 1, as +-32767
 
 
 def enabled():
@@ -18,41 +27,80 @@ def enabled():
         return True
 
 
-def _env_samples(length, attack=0.005, decay=5.0):
-    n = max(1, length)
-    att = max(1, int(RATE * attack))
-    out = []
-    for i in range(n):
-        a = (i / att) if i < att else 1.0
-        d = math.exp(-decay * i / n)
-        out.append(a * d)
-    return out
+def _sine():
+    if not _SINE:
+        _SINE.append(array("i", [int(round(32767 * math.sin(2 * math.pi * k / 1024))) for k in range(1025)]))
+    return _SINE[0]
+
+
+@micropython.viper
+def _tone_into(mix: ptr32, o: int, n: int, att: int, step: int, amp: int, k: int, inc: int, dinc: int,
+               h2: int, sine: ptr32):
+    """Add a tone of n samples at mix[o:]. att: attack samples, step: 2**30 / att;
+    amp: peak in 1/256 of an output step; k: the per-sample decay factor
+    (2**30 = 1.0); inc, dinc: the phase step and how it changes each sample
+    (cycles * 2**48); h2: second harmonic (2**15 = 1.0). sine: _sine()."""
+    mask = 0xFFFFFFFFFFFF
+    phase = 0
+    env = 1 << 30
+    i = 0
+    while i < n:
+        phase = (phase + inc) & mask
+        inc += dinc
+        idx = phase >> 38
+        frac = (phase >> 22) & 0xFFFF
+        a = int(sine[idx])
+        a = ((a + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        b = int(sine[idx + 1])
+        b = ((b + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        s = a + (((b - a) * frac) >> 16)
+        p2 = (phase << 1) & mask
+        idx = p2 >> 38
+        frac = (p2 >> 22) & 0xFFFF
+        a = int(sine[idx])
+        a = ((a + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        b = int(sine[idx + 1])
+        b = ((b + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        s += (h2 * (a + (((b - a) * frac) >> 16))) >> 15
+        lvl = (amp * env) >> 30
+        if i < att:
+            lvl = (lvl * (i * step)) >> 30
+        v = int(mix[o + i])
+        v = ((v + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        v += (lvl * s) >> 15
+        mix[o + i] = v
+        env = (env * k) >> 30
+        i += 1
+
+
+@micropython.viper
+def _to_pcm16(mix: ptr32, n: int, out: ptr8):
+    """Mixed samples (1/256 of an output step) -> 16-bit little-endian, +-31000."""
+    i = 0
+    while i < n:
+        v = int(mix[i])
+        v = ((v + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        if v < 0:
+            v = 0 - ((0 - v) >> 8)
+        else:
+            v = v >> 8
+        if v > 31000:
+            v = 31000
+        elif v < -31000:
+            v = -31000
+        out[2 * i] = v & 0xFF
+        out[2 * i + 1] = (v >> 8) & 0xFF
+        i += 1
 
 
 def _tone(freq, secs, vol=0.28, decay=5.0, f_end=None, h2=0.22, attack=0.004):
+    """A tone, as the parameters _tone_into takes (it is made by _render)."""
     n = max(1, int(RATE * secs))
     att = max(1, int(RATE * attack))
-    out = [0.0] * n
-    phase = 0.0
-    two_pi = 2.0 * math.pi
-    for i in range(n):
-        t = i / n
-        f = freq if f_end is None else (freq + (f_end - freq) * t)
-        phase += two_pi * f / RATE
-        env = (i / att if i < att else 1.0) * math.exp(-decay * t)
-        s = math.sin(phase) + h2 * math.sin(phase * 2.0)
-        out[i] = vol * env * s
-    return out
-
-
-def _mix(*parts):
-    length = max(int(s * RATE) + len(p) for s, p in parts)
-    out = [0.0] * length
-    for start, p in parts:
-        o = int(start * RATE)
-        for i, v in enumerate(p):
-            out[o + i] += v
-    return out
+    f_end = freq if f_end is None else f_end
+    scale = float(1 << 48) / RATE
+    return ("tone", n, att, (1 << 30) // att, int(vol * 31000 * 256), int(math.exp(-decay / n) * (1 << 30)),
+            int(freq * scale), int((f_end - freq) / n * scale), int(h2 * 32768))
 
 
 def _noise_rustle(secs=0.11, vol=0.16):
@@ -68,20 +116,33 @@ def _noise_rustle(secs=0.11, vol=0.16):
         t = i / n
         env = math.sin(math.pi * min(1.0, t * 5.0)) * math.exp(-4.0 * t)
         out[i] = vol * env * hp
-    return out
+    return ("samples", n, out)
 
 
-def _pack(samples):
-    buf = bytearray(len(samples) * 2)
-    o = 0
-    for v in samples:
-        if v > 1.0:
-            v = 1.0
-        elif v < -1.0:
-            v = -1.0
-        struct.pack_into("<h", buf, o, int(v * 31000))
-        o += 2
-    return bytes(buf)
+def _mix(*parts):
+    """parts: (start seconds, sound) -> a list of (start sample, sound)."""
+    return [(int(start * RATE), p) for start, p in parts]
+
+
+def _length(part):
+    return part[1]
+
+
+def _render(parts):
+    """A sound (_tone, _noise_rustle or _mix) -> 16-bit PCM bytes."""
+    if parts and isinstance(parts[0], str):
+        parts = [(0, parts)]
+    length = max(o + _length(p) for o, p in parts)
+    mix = array("i", [0] * length)
+    for o, p in parts:
+        if p[0] == "tone":
+            _tone_into(mix, o, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], _sine())
+        else:
+            for i, v in enumerate(p[2]):
+                mix[o + i] += int(v * 31000 * 256)
+    out = bytearray(2 * length)
+    _to_pcm16(mix, length, out)
+    return bytes(out)
 
 
 def _build_samples(name):
@@ -159,7 +220,7 @@ def pcm(name):
     if data is None:
         if len(_cache) > 24:
             _cache.clear()
-        data = _pack(_build_samples(name))
+        data = _render(_build_samples(name))
         _cache[name] = data
     return data
 

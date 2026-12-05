@@ -1,5 +1,6 @@
-# Baseline JPEG decoder: Huffman decoding in Python, the inverse DCT and the
-# colour conversion compiled by MicroPython's viper emitter.
+# Baseline JPEG decoder: the Huffman decoding, the inverse DCT and the colour
+# conversion are compiled by MicroPython's viper emitter (on ARM64, where there
+# is no native emitter, _decode_scan runs as plain Python and the others in C).
 # Supports 8-bit baseline (SOF0/SOF1), grayscale or YCbCr, any subsampling,
 # restart markers. Progressive JPEGs raise ValueError.
 import micropython
@@ -151,58 +152,191 @@ def _gray(dst: ptr8, y: ptr8, w: int, h: int, ystride: int):
 _gray = _arch.fast(_gray, 'jpeg_gray')
 
 
-class _Bits:
-    def __init__(self, data, pos):
-        self.data, self.pos = data, pos
-        self.acc, self.n = 0, 0
-
-    def fill(self):
-        data = self.data
-        while self.n <= 24:
-            b = 0
-            if self.pos < len(data):
-                b = data[self.pos]
-                if b == 0xFF:
-                    nxt = data[self.pos + 1] if self.pos + 1 < len(data) else 0
-                    if nxt == 0:
-                        self.pos += 2
-                    else:
-                        b = 0                 # a marker: feed zeros
-                else:
-                    self.pos += 1
-            self.acc = (self.acc << 8) | b
-            self.n += 8
-
-    def bits(self, k):
-        if not k:
-            return 0
-        if self.n < k:
-            self.fill()
-        self.n -= k
-        v = (self.acc >> self.n) & ((1 << k) - 1)
-        self.acc &= (1 << self.n) - 1
-        return v
-
-    def huff(self, table):
-        lookup, maxlen = table
-        code = 0
-        for length in range(1, maxlen + 1):
-            code = (code << 1) | self.bits(1)
-            v = lookup.get((length << 16) | code)
-            if v is not None:
-                return v
-        raise ValueError("bad Huffman code")
-
-    def restart(self):
-        self.acc = self.n = 0
-        data = self.data
-        while self.pos + 1 < len(data) and not (data[self.pos] == 0xFF and 0xD0 <= data[self.pos + 1] <= 0xD7):
-            self.pos += 1
-        self.pos += 2
+# A Huffman table as 819 ints (one array per table, see _table):
+#   [0, 512)    9-bit lookahead: (length << 8) | symbol for codes up to 9 bits, 0 if none
+#   [512, 529)  first code of each length (index = length)
+#   [529, 546)  last code of each length + 1 (0: no code of that length)
+#   [546, 563)  where the symbols of each length start in the symbol list
+#   [563, 819)  the symbols
+_T_MIN, _T_MAX, _T_PTR, _T_SYM, _T_SIZE = 512, 529, 546, 563, 819
 
 
-def _extend(v, k):
-    return v - (1 << k) + 1 if k and v < (1 << (k - 1)) else v
+def _table(counts, symbols):
+    t = array("i", [0] * _T_SIZE)
+    code = k = 0
+    for length in range(1, 17):
+        n = counts[length - 1]
+        t[_T_MIN + length] = code
+        t[_T_PTR + length] = k
+        for _ in range(n):
+            if length <= 9 and code < (1 << length):
+                first = code << (9 - length)
+                for e in range(first, first + (1 << (9 - length))):
+                    if not t[e]:
+                        t[e] = (length << 8) | symbols[k]
+            t[_T_SYM + k] = symbols[k]
+            code += 1
+            k += 1
+        if n:
+            t[_T_MAX + length] = code
+        code <<= 1
+    return t
+
+
+@micropython.viper
+def _decode_scan(data: ptr8, n: int, pos: int, dc: ptr32, ac: ptr32, comp: ptr32, ncomp: int,
+                 zz: ptr8, blk: ptr32, blko, planes, mx: int, my: int, restart: int) -> int:
+    """The entropy-coded data of a baseline scan: Huffman decoding, dequantising
+    and the inverse DCT of every block into its component's plane.
+    dc/ac: the Huffman tables of all components one after the other (_T_SIZE
+    ints each); comp: 8 ints per component (h, v, plane stride, DC table offset,
+    AC table offset, quantisation table in natural order (64 ints, in comp after
+    the component records), DC prediction, -). Returns 0, or -1 for a bad code.
+    Written so that it also gives the same result as plain Python (ARM64):
+    blk is array('i') there, so no value relies on 32-bit wrap-around."""
+    acc = 0                     # bits read ahead; only the low nb bits are valid
+    nb = 0
+    left = restart              # MCUs until the next restart marker
+    by = 0
+    while by < my:
+        bx = 0
+        while bx < mx:
+            if restart != 0:
+                if left == 0:
+                    acc = 0
+                    nb = 0
+                    while pos + 1 < n:
+                        if int(data[pos]) == 0xFF:
+                            m = int(data[pos + 1])
+                            if m >= 0xD0 and m <= 0xD7:
+                                break
+                        pos += 1
+                    pos += 2
+                    c = 0
+                    while c < ncomp:
+                        comp[c * 8 + 6] = 0
+                        c += 1
+                    left = restart
+                left -= 1
+            c = 0
+            while c < ncomp:
+                cb = c * 8
+                ch = int(comp[cb])
+                cv = int(comp[cb + 1])
+                stride = int(comp[cb + 2])
+                dco = int(comp[cb + 3])
+                aco = int(comp[cb + 4])
+                qo = int(comp[cb + 5])
+                plane = planes[c]
+                v = 0
+                while v < cv:
+                    u = 0
+                    while u < ch:
+                        k = 0
+                        while k < 64:
+                            blk[k] = 0
+                            k += 1
+                        k = 0
+                        while k < 64:
+                            # at least 16 bits ahead (zeros at a marker or past the end)
+                            if nb < 16:
+                                while nb <= 24:
+                                    b = 0
+                                    if pos < n:
+                                        b = int(data[pos])
+                                        if b == 0xFF:
+                                            nxt = 0
+                                            if pos + 1 < n:
+                                                nxt = int(data[pos + 1])
+                                            if nxt == 0:
+                                                pos += 2
+                                            else:
+                                                b = 0
+                                        else:
+                                            pos += 1
+                                    acc = (acc << 8) | b
+                                    nb += 8
+                            if k == 0:
+                                tab = dc
+                                to = dco
+                            else:
+                                tab = ac
+                                to = aco
+                            e = int(tab[to + ((acc >> (nb - 9)) & 511)])
+                            if e != 0:
+                                ln = e >> 8
+                                sym = e & 255
+                            else:
+                                sym = -1
+                                ln = 10
+                                while ln <= 16:
+                                    code = (acc >> (nb - ln)) & ((1 << ln) - 1)
+                                    if code >= int(tab[to + 512 + ln]) and code < int(tab[to + 529 + ln]):
+                                        sym = int(tab[to + 563 + int(tab[to + 546 + ln]) + code -
+                                                      int(tab[to + 512 + ln])])
+                                        break
+                                    ln += 1
+                                if sym < 0:
+                                    return -1
+                            nb -= ln
+                            acc &= (1 << nb) - 1
+                            if k == 0:
+                                s = sym
+                                r = 0
+                            else:
+                                s = sym & 15
+                                r = sym >> 4
+                                if s == 0:
+                                    if r != 15:
+                                        break
+                                    k += 16
+                                    continue
+                                k += r
+                                if k > 63:
+                                    break
+                            val = 0
+                            if s != 0:
+                                if s > 16:
+                                    return -1
+                                if nb < s:
+                                    while nb <= 24:
+                                        b = 0
+                                        if pos < n:
+                                            b = int(data[pos])
+                                            if b == 0xFF:
+                                                nxt = 0
+                                                if pos + 1 < n:
+                                                    nxt = int(data[pos + 1])
+                                                if nxt == 0:
+                                                    pos += 2
+                                                else:
+                                                    b = 0
+                                            else:
+                                                pos += 1
+                                        acc = (acc << 8) | b
+                                        nb += 8
+                                val = (acc >> (nb - s)) & ((1 << s) - 1)
+                                nb -= s
+                                acc &= (1 << nb) - 1
+                                if val < (1 << (s - 1)):
+                                    val = val - (1 << s) + 1
+                            if k == 0:
+                                # signed 32-bit, whether the load gave it back signed or not
+                                pred = ((int(comp[cb + 6]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+                                pred += val
+                                comp[cb + 6] = pred
+                                blk[0] = pred * int(comp[qo])
+                            else:
+                                z = int(zz[k])
+                                blk[z] = val * int(comp[qo + z])
+                            k += 1
+                        _idct(blko, plane, stride, ((by * cv + v) * 8) * stride + (bx * ch + u) * 8)
+                        u += 1
+                    v += 1
+                c += 1
+            bx += 1
+        by += 1
+    return 0
 
 
 def decode(data):
@@ -239,15 +373,7 @@ def decode(data):
                 tc, th = seg[j] >> 4, seg[j] & 15
                 counts = seg[j + 1:j + 17]
                 symbols = seg[j + 17:j + 17 + sum(counts)]
-                lookup, code, k = {}, 0, 0
-                for length in range(1, 17):
-                    for _ in range(counts[length - 1]):
-                        lookup[(length << 16) | code] = symbols[k]
-                        code += 1
-                        k += 1
-                    code <<= 1
-                maxlen = max([n + 1 for n in range(16) if counts[n]] or [1])
-                ht[(tc, th)] = (lookup, maxlen)
+                ht[(tc, th)] = _table(counts, symbols)
                 j += 17 + sum(counts)
         elif marker in (0xC0, 0xC1):
             h, w = (seg[1] << 8) | seg[2], (seg[3] << 8) | seg[4]
@@ -277,53 +403,31 @@ def _scan(data, pos, w, h, comps, qt, restart):
     vmax = max(c["v"] for c in comps)
     mcux, mcuy = 8 * hmax, 8 * vmax
     mx, my = (w + mcux - 1) // mcux, (h + mcuy - 1) // mcuy
-    for c in comps:
+    n = len(comps)
+    # the tables each component uses, one after the other; the component
+    # records, then their quantisation tables in natural order
+    dc, ac, dco, aco = array("i"), array("i"), {}, {}
+    info = array("i", [0] * (72 * n))
+    planes = []
+    for ci, c in enumerate(comps):
+        if id(c["dc"]) not in dco:
+            dco[id(c["dc"])] = len(dc)
+            dc.extend(c["dc"])
+        if id(c["ac"]) not in aco:
+            aco[id(c["ac"])] = len(ac)
+            ac.extend(c["ac"])
         c["stride"] = mx * c["h"] * 8
         c["plane"] = bytearray(c["stride"] * my * c["v"] * 8)
-        c["pred"] = 0
+        planes.append(c["plane"])
         q = qt[c["q"]]
-        c["qz"] = [0] * 64
+        qo = 8 * n + 64 * ci
         for k in range(64):
-            c["qz"][ZIGZAG[k]] = q[k]
-    bits = _Bits(data, pos)
+            info[qo + ZIGZAG[k]] = q[k]
+        for k, v in enumerate((c["h"], c["v"], c["stride"], dco[id(c["dc"])], aco[id(c["ac"])], qo)):
+            info[8 * ci + k] = v
     blk = array("i", [0] * 64)
-    zz = ZIGZAG
-    count = 0
-    for by in range(my):
-        for bx in range(mx):
-            if restart and count and count % restart == 0:
-                bits.restart()
-                for c in comps:
-                    c["pred"] = 0
-            count += 1
-            for c in comps:
-                q = c["qz"]
-                for v in range(c["v"]):
-                    for u in range(c["h"]):
-                        for k in range(64):
-                            blk[k] = 0
-                        t = bits.huff(c["dc"])
-                        diff = _extend(bits.bits(t), t)
-                        c["pred"] += diff
-                        blk[0] = c["pred"] * q[0]
-                        k = 1
-                        while k < 64:
-                            rs = bits.huff(c["ac"])
-                            r, s = rs >> 4, rs & 15
-                            if s == 0:
-                                if r != 15:
-                                    break
-                                k += 16
-                                continue
-                            k += r
-                            if k > 63:
-                                break
-                            z = zz[k]
-                            blk[z] = _extend(bits.bits(s), s) * q[z]
-                            k += 1
-                        x0 = (bx * c["h"] + u) * 8
-                        y0 = (by * c["v"] + v) * 8
-                        _idct(blk, c["plane"], c["stride"], y0 * c["stride"] + x0)
+    if _decode_scan(data, len(data), pos, dc, ac, info, n, ZIGZAG, blk, blk, planes, mx, my, restart):
+        raise ValueError("bad Huffman code")
     surf = pygame.Surface((w, h))
     if len(comps) == 1:
         _gray(surf._buf, comps[0]["plane"], w, h, comps[0]["stride"])
