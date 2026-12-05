@@ -4,6 +4,7 @@
 # Values: undefined is UNDEF, null is None, booleans are bool, numbers are int
 # or float, strings are str, everything else is a JSObject (or a Symbol).
 import math
+from js import numconv
 
 try:
     RecursionError
@@ -557,24 +558,10 @@ def num_str(v, radix=10):
         return float_radix(v, radix)
     if v == int(v) and abs(v) < 9007199254740992.0:
         return str(int(v))
-    # the shortest digits that read back as the same number
-    s = None
-    for p in range(1, 18):
-        t = "%.*e" % (p - 1, v)
-        if float(t) == v:
-            s = t
-            break
-    if s is None:
-        s = "%.16e" % v
-    mant, _, ex = s.partition("e")
-    e = int(ex)
-    neg = mant.startswith("-")
-    if neg:
-        mant = mant[1:]
-    digits = mant.replace(".", "")
-    digits = digits.rstrip("0") or "0"
+    # the shortest digits that read back as the same number (exactly: see numconv.py)
+    neg = v < 0
+    digits, n = numconv.shortest(-v if neg else v)
     k = len(digits)
-    n = e + 1
     if k <= n <= 21:
         out = digits + "0" * (n - k)
     elif 0 < n <= 21:
@@ -675,19 +662,8 @@ def str_to_num(s):
             return INF
         if s == "-Infinity":
             return -INF
-        c = s[-1]
-        if not ("0" <= c <= "9" or c == "."):
-            return NAN
-        for ch in s:
-            if not ("0" <= ch <= "9" or ch in ".eE+-"):
-                return NAN
-        if "." not in s and "e" not in s and "E" not in s:
-            v = int(s)
-            return v if -MAX_SAFE <= v <= MAX_SAFE else float(v)
-        f = float(s)
-        if f == int(f) and -MAX_SAFE <= f <= MAX_SAFE:
-            return int(f)
-        return f
+        v = numconv.decimal(s)
+        return NAN if v is None else v
     except (ValueError, OverflowError):
         return NAN
 
@@ -1217,12 +1193,12 @@ def div(a, b):
     if b == 0:
         if a != a or a == 0:
             return NAN
-        neg = (a < 0) != (type(b) is float and str(b)[0] == "-")
+        neg = (a < 0) != is_neg_zero(b)
         return -INF if neg else INF
     r = a / b
     if type(a) is int and type(b) is int and a % b == 0:
         q = a // b
-        if -MAX_SAFE <= q <= MAX_SAFE:
+        if -MAX_SAFE <= q <= MAX_SAFE and (q != 0 or b > 0):     # 0 / -5 is -0
             return q
     return r
 
@@ -1237,7 +1213,9 @@ def mod(a, b):
         if b == 0:
             return NAN
         r = abs(a) % abs(b)
-        return -r if a < 0 else r
+        if a < 0:
+            return -r if r else -0.0                            # -4 % 2 is -0
+        return r
     if b == 0 or a != a or b != b or a == INF or a == -INF:
         return NAN
     if b == INF or b == -INF:

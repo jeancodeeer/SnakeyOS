@@ -10,7 +10,7 @@ from js.rt import FuncInfo
 
 
 class State:
-    """The page whose scripts are running (one at a time: the JavaScript realm is shared)."""
+    """The page whose scripts are running (one at a time; each page has its own realm, see js/realm.py)."""
     w = None
 
 

@@ -190,7 +190,94 @@ all 1,2,3
 rejected,fulfilled
 race fast
 '''),
+    ("numbers", r'''// numbers <-> text, exactly (MicroPython's own float() and formatting round wrongly)
+let bad = 0;
+for (let i = 0; i < 3000; i++) { const x = i / 3; const t = String(x); if (Number(t) !== x || parseFloat(t) !== x) bad++; }
+const js = JSON.parse("[" + Array.from({ length: 300 }, (_, i) => String(i / 3)).join(",") + "]");
+print("round trip", bad, js.filter((x, i) => x !== i / 3).length);
+print(0.1 + 0.2, 5e-324, 1.7976931348623157e308, 1e21, 1e-7, 123e-20, -0, 1 / -0, Object.is(-0, Number("-0")));
+print(String(-0), (-0).toFixed(1), JSON.stringify(-0), [-0] + "", Object.is(JSON.parse("-0.0"), -0));
+print(Number.MAX_VALUE === 1.7976931348623157e308, Number.MIN_VALUE === 5e-324, 5e-324 / 2, 2.4703282292062328e-324);
+print(2.3333333333333335 === 7 / 3, Number("2.3333333333333335") === 7 / 3, parseFloat("2.3333333333333335e0x") === 7 / 3, JSON.parse("[2.3333333333333335]")[0] === 7 / 3);
+print(9007199254740993, 2 ** 53 + 2, 123456789012345680000, 1e21 + 1, 0.000001, 1e-7, 4.35, 1.5e300 * -1);
+print((1.005).toFixed(2), (1.45).toFixed(1), (-1.5).toFixed(0), (0.5).toFixed(0), (2.5).toFixed(0), (1e21).toFixed(2), (-0.0000001).toFixed(2));
+print((123.456).toPrecision(4), (0.000001234).toPrecision(2), (123456).toPrecision(2), (25).toExponential(0), (123.456).toExponential(), (0).toExponential(2));
+print(Number("  .5e1 "), Number("5."), Number("1e"), Number("+-1"), Number("1_0"), Number("0x1F"), Number("-0x1"), Number("1e-400"), Number("-1e400"));
+print(1 / Math.round(-0.4), 1 / Math.trunc(-0.5), 1 / Math.ceil(-0.5), 1 / Math.max(-0, 0), 1 / Math.min(0, -0), 1 / Math.atan2(-0, 1), Math.atan2(-0, -1), 1 / (0 / -5), 1 / (-4 % 2));
+''', r'''round trip 0 0
+0.30000000000000004 5e-324 1.7976931348623157e+308 1e+21 1e-7 1.23e-18 0 -Infinity true
+0 0.0 0 0 true
+true true 0 5e-324
+true true true true
+9007199254740992 9007199254740994 123456789012345680000 1e+21 0.000001 1e-7 4.35 -1.5e+300
+1.00 1.4 -2 1 3 1e+21 -0.00
+123.5 0.0000012 1.2e+5 3e+1 1.23456e+2 0.00e+0
+5 5 NaN NaN NaN 31 NaN 0 -Infinity
+-Infinity -Infinity -Infinity Infinity -Infinity -Infinity -3.141592653589793 -Infinity -Infinity
+'''),
 ]
+
+# Realms: each js.Context has its own global object and built-ins. Python source (the guest runs it too):
+# realm_checks() -> ([(name, ok, detail)], {"realm_ms": ..., "switch_ms": ...})
+REALM = r'''
+def realm_checks():
+    import js, time
+    from js import realm
+    try:
+        ms = time.ticks_ms
+    except AttributeError:
+        ms = lambda: int(time.time() * 1000)
+    out = []
+
+    def ck(name, got, want):
+        out.append((name, got == want, "%r, want %r" % (got, want)))
+    a = js.Context(None)
+    b = js.Context(None)
+    a.eval("var shared = 'A'; let lexA = 1; globalThis.fetch = function () { return 'mine' };"
+           "Array.prototype.foo = function () { return 'A' }; Object.prototype.bar = 1;"
+           "String.prototype.trim = function () { return 'hacked' }; Math.max = () => -1;"
+           "JSON.stringify = () => 'x'; Array.prototype.map.tag = 7; Array.prototype.push(5);"
+           "Object.setPrototypeOf(Math, null); Object.freeze(Number.prototype); var later = [];"
+           "Promise.resolve().then(() => later.push('job'))")
+    b.eval("var shared = 'B'")
+    ck("realm: globals are the page's own", (a.eval("shared"), b.eval("shared")), ("A", "B"))
+    ck("realm: let/const are the page's own", b.eval("typeof lexA"), "undefined")
+    ck("realm: a replaced global stays in its page", (a.eval("typeof fetch"), b.eval("typeof fetch")),
+       ("function", "undefined"))
+    ck("realm: Array.prototype additions do not leak", b.eval("[].foo === undefined && !('foo' in Array.prototype)"), True)
+    ck("realm: Object.prototype additions do not leak", b.eval("({}).bar"), None)
+    ck("realm: replaced methods do not leak", b.eval("' x '.trim() + Math.max(1, 2) + JSON.stringify([1])"), "x2[1]")
+    ck("realm: built-in functions' own properties", b.eval("Array.prototype.map.tag"), None)
+    ck("realm: Array.prototype's elements", b.eval("Array.prototype.length"), 0)
+    ck("realm: prototypes and frozen built-ins", b.eval("typeof Math.hasOwnProperty + Object.isFrozen(Number.prototype)"),
+       "functionfalse")
+    ck("realm: the other page keeps its changes", a.eval("[].foo() + ({}).bar + ' x '.trim() + Math.max(1, 2) + "
+                                                        "Array.prototype.length + Object.isFrozen(Number.prototype)"),
+       "A1hacked-11true")
+    c = js.Context(None)
+    ck("realm: a new page starts clean", c.eval("typeof shared + typeof [].foo + JSON.stringify({a: 1})"),
+       'undefinedundefined{"a":1}')
+    a.run_jobs()
+    ck("realm: promise jobs survive another page's start", a.eval("later.join()"), "job")
+    ck("realm: a closed page is gone", (c.close(), b.eval("shared"))[1], "B")
+    a.close()
+    b.close()
+    n = 20
+    t = ms()
+    for _ in range(n):
+        js.Context(None).close()
+    made = (ms() - t) / n
+    x = js.Context(None)
+    y = js.Context(None)
+    t = ms()
+    for _ in range(n):
+        x.eval("1")
+        y.eval("1")
+    switch = (ms() - t) / (2 * n)
+    x.close()
+    y.close()
+    return out, {"realm_ms": made, "switch_ms": switch, "builtins": realm.count()}
+'''
 
 DOM_PAGE = r'''<!doctype html><html><head><title>DOM</title></head><body>
 <div id="a" class="x y" data-foo-bar="1" style="color: red; margin-top: 4px"><p class="p1">uno</p><p class="p2">dos <b>tres</b></p><span>s</span></div>
@@ -507,6 +594,34 @@ def run_dom(text=DOM_PAGE, url="http://example.com/carpeta/pagina.html", wait_ms
     return log
 
 
+TWO_PAGES = (
+    '''<!doctype html><html><head><title>Uno</title></head><body><script>
+Array.prototype.marca = 1; var mine = "A"; window.fetch = () => "propio";
+setTimeout(() => console.log("A " + typeof [].marca + " " + mine + " " + fetch() + " " + document.title), 30);
+</script></body></html>''',
+    '''<!doctype html><html><head><title>Dos</title></head><body><script>
+console.log("B " + typeof [].marca + " " + typeof mine + " " + typeof fetch("data:,x").then + " " + document.title);
+</script></body></html>''')
+
+
+def run_two_pages(wait_ms=1000):
+    """Two pages open at once (two tabs): what each logged."""
+    from browser import script
+    a = script.Scripts(FakePage("http://example.com/uno.html", TWO_PAGES[0]))
+    a.start()
+    b = script.Scripts(FakePage("http://example.com/dos.html", TWO_PAGES[1]))
+    b.start()
+    t0 = time.time()
+    while time.time() - t0 < wait_ms / 1000 and not a.log:
+        time.sleep(0.01)
+        a.tick()
+        b.tick()
+    out = [m for _, m in a.log + b.log]
+    a.close()
+    b.close()
+    return sorted(out)
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.join(here, "..", "pyos", "lib"))
@@ -524,6 +639,16 @@ def main():
         for i, g, w in bad[:10]:
             print("      line %d: got %r, want %r" % (i + 1, g, w))
         ok = ok and not bad
+    ns = {}
+    exec(REALM, ns)
+    results, times = ns["realm_checks"]()
+    for name, good, detail in results:
+        if verbose or not good:
+            print("%s  %s%s" % ("PASS" if good else "FAIL", name, "" if good else ": " + detail))
+        ok = ok and good
+    print("%s  realms: %d/%d checks (new realm %.2f ms, switch %.3f ms, %d built-ins)" % (
+        "PASS" if all(r[1] for r in results) else "FAIL", sum(1 for r in results if r[1]), len(results),
+        times["realm_ms"], times["switch_ms"], times["builtins"]))
     t = time.time()
     log = run_dom()
     end = [m for _, m in log if m.startswith("END")]
@@ -534,7 +659,11 @@ def main():
             print("      %s %s" % (lv, m))
     good = end and not fails and not other
     print("%s  DOM: %s (%.2fs)" % ("PASS" if good else "FAIL", end[0] if end else "did not finish", time.time() - t))
-    return ok and good
+    two = run_two_pages()
+    want = ["A number A propio Uno", "B undefined undefined function Dos"]
+    print("%s  DOM: two pages at once keep their own realms%s" % (
+        "PASS" if two == want else "FAIL", "" if two == want else ": %r, want %r" % (two, want)))
+    return ok and good and two == want
 
 
 if __name__ == "__main__":

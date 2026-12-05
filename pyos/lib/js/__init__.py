@@ -6,12 +6,17 @@
 #                                     str; objects come back as JSON text)
 #   ctx.run_jobs(timeout_ms=1000)     waiting promise reactions; how many ran
 #   ctx.memory(), ctx.gc(), ctx.close()
+#   ctx.enter()                       make its realm the running one (every call above does it)
+#   ctx.on_enter = f                  f() each time it is entered (the DOM points at its page)
 #   js.set_clock(epoch_ms, tz_minutes, tsc_per_ms)
+#
+# Every Context is its own realm (js/realm.py): its own global object, top-level let/const,
+# promise jobs and built-ins, so what one page changes never reaches another.
 #
 # A script that throws raises js.Error with JavaScript's message and stack.
 # A script that runs past its time is stopped ("script stopped: it ran too long").
 import time
-from js import rt, interp, compiler
+from js import rt, interp, compiler, realm
 from js.rt import UNDEF, JSObject, JSFunction, R
 from js.lexer import JSSyntaxError
 
@@ -29,7 +34,6 @@ Error = JSError
 
 
 _built = [False]
-_snapshot = {}
 _last_stop = [""]
 
 
@@ -45,9 +49,8 @@ def _setup():
         return
     from js import builtins, builtins2
     builtins.install_globals(_global_eval)
-    g = R.glob
-    _snapshot["p"] = dict(g.p)
-    _snapshot["ks"] = list(g.ks)
+    from js import regexp
+    realm.setup((rt, interp, builtins, builtins2, regexp))
     ns = _NS
     for mod in (rt, interp):
         for name in dir(mod):
@@ -63,11 +66,11 @@ def _setup():
 
 _NS = {}
 _SCRIPTS = {}            # big scripts (libraries), compiled once
-_TMPL = {}
 
 
 def _tmpl_strings(k):
-    a = _TMPL.get(id(k))
+    tm = realm.current().tmpl
+    a = tm.get(id(k))
     if a is None:
         cooked, raws = k
         a = rt.JSArray([UNDEF if c is None else c for c in cooked])
@@ -75,7 +78,7 @@ def _tmpl_strings(k):
         a.p["raw"] = rt.Slot(raw, e=False, w=False, c=False)
         a.ks.append("raw")
         a.ext = False
-        _TMPL[id(k)] = a
+        tm[id(k)] = a
     return a
 
 
@@ -121,7 +124,7 @@ def _to_python(v):
     if t is int:
         return v
     if t is float:
-        if v == v and v == int(v) and -9e15 < v < 9e15:
+        if -9e15 < v < 9e15 and v == int(v):
             return int(v)
         return v
     if isinstance(v, JSObject):
@@ -168,17 +171,12 @@ def last_stop():
 class Context:
     def __init__(self, callback=None):
         _setup()
-        g = R.glob
-        # a fresh global object: what earlier pages added is gone
-        g.p = dict(_snapshot["p"])
-        g.ks = list(_snapshot["ks"])
-        g.proto = rt.OBJECT_PROTO
-        g.x = None
-        R.lex.clear()
-        R.jobs[:] = []
+        # its own realm: a global object and built-ins of its own (see realm.py)
+        self.realm = realm.new()
         self.callback = callback
         self.closed = False
         self.on_error = None            # on_error(text): a promise rejected that nobody handled
+        self.on_enter = None            # on_enter(): this context's scripts are about to run
 
         def unhandled(e):
             h = self.on_error
@@ -187,7 +185,8 @@ class Context:
                     h(str(e))
                 except Exception:
                     pass
-        R.on_error = unhandled
+        self._unhandled = unhandled
+        self.enter()
         from js.interp import native_fn
 
         def py(F, this, name=UNDEF, arg=UNDEF, *_):
@@ -196,14 +195,25 @@ class Context:
                 return None
             r = cb(rt.to_str(name), None if arg is None or arg is UNDEF else rt.to_str(arg))
             return None if r is None else r
-        g.define("__py", native_fn(py, "__py", 2))
+        R.glob.define("__py", native_fn(py, "__py", 2))
+
+    def enter(self):
+        """Make this context's realm the running one (every call into it does this)."""
+        self._check_open()
+        if realm.enter(self.realm):
+            _NS["LEX"] = R.lex
+        R.on_error = self._unhandled
         R.ticks_ms = _ticks
+        h = self.on_enter
+        if h is not None:
+            h()
 
     def _check_open(self):
         if self.closed:
             raise ValueError("JavaScript context is closed")
 
     def _run(self, f, timeout):
+        self.enter()
         R.deadline = (_ticks() + int(timeout)) if timeout and timeout > 0 else 0
         try:
             return f()
@@ -237,7 +247,7 @@ class Context:
         return self._run(f, timeout_ms)
 
     def run_jobs(self, timeout_ms=1000, mem_extra=0):
-        self._check_open()
+        self.enter()
         R.deadline = _ticks() + int(timeout_ms)
         try:
             return interp.run_jobs()
@@ -264,4 +274,5 @@ class Context:
         self.closed = True
         self.callback = None
         self.on_error = None
-        R.jobs[:] = []
+        self.on_enter = None
+        realm.drop(self.realm)

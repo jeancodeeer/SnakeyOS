@@ -40,6 +40,7 @@ fetch("datos.json").then(r => r.json()).then(d => { datos.innerHTML = "fetch: <b
 setTimeout(() => { document.querySelector("#reloj").textContent = "temporizador: OK"; }, 200);
 const n = +(localStorage.getItem("visitas") || 0) + 1; localStorage.setItem("visitas", n);
 visitas.textContent = "visitas: " + n;
+Array.prototype.marca = 1;
 btn.addEventListener("click", () => menu.classList.toggle("oculto"));
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("oculto", p.id !== "p" + t.dataset.p));
@@ -56,6 +57,10 @@ function App() {
 }
 ReactDOM.createRoot(document.getElementById("root")).render(e(App));
 </script></body></html>"""
+
+ISO = """<!doctype html><html><head><title>Otra</title></head><body><p id="r">sin script</p>
+<script>document.getElementById("r").textContent = "iso:" + typeof [].marca + "," + typeof n + "," + typeof visitas;</script>
+</body></html>"""
 
 VUE = """<!doctype html><html><head><title>Vue</title></head><body>
 <div id="app"><h1>{{ t }}</h1><p>total {{ items.length }}</p><button id="add" type="button" @click="items.push('x')">Agregar</button>
@@ -135,6 +140,7 @@ def main():
         (d / "js.html").write_text(PAGE)
         (d / "datos.json").write_text('{"frutas": ["manzana", "pera", "uva"]}')
         (d / "externo.js").write_text('document.getElementById("ext").textContent = "externo: OK";')
+        (d / "iso.html").write_text(ISO)
         have_react = npm(d, "react", "18.3.1", "umd/react.production.min.js", "react.js") and \
             npm(d, "react-dom", "18.3.1", "umd/react-dom.production.min.js", "react-dom.js")
         have_vue = npm(d, "vue", "3.5.13", "dist/vue.global.prod.js", "vue.js")
@@ -161,6 +167,14 @@ def main():
                 out = m.cmd("got = engine_case(fetch_text(%r)); print(len(got), [(i, g) for i, (g, w) in enumerate(zip(got, %r)) "
                             "if g != w][:5])" % (base + name + ".txt", want), 300)
                 check("JS engine: %s.js cases" % name, ("%d []" % len(want)) in out, out[-300:])
+            m.cmd("exec(%r)" % js_cases.REALM, 60)
+            out = m.cmd("r, tm = realm_checks(); print('REALMS', [x[0] + ': ' + x[2] for x in r if not x[1]], "
+                        "sum(1 for x in r if x[1]), len(r), tm)", 300)
+            res = [ln for ln in out.splitlines() if ln.startswith("REALMS ")]
+            res = res[-1] if res else out[-400:]
+            print("      " + res)
+            check("JS realms: each context has its own globals and built-ins", res.startswith("REALMS [] ")
+                  and res.split()[2] == res.split()[3], res)
             m.cmd("p = load(%r)" % (base + "dom.html"), 240)
             m.cmd("import time; _ = [(time.sleep_ms(100), p.js.tick()) for _ in range(30)]", 180)
             out = m.cmd("print([x[1] for x in p.js.log if x[1].startswith(('FAIL', 'END')) or x[0] == 'error'])", 60)
@@ -175,6 +189,10 @@ def main():
             check("page: fetch() and JSON", "manzana, pera, uva" in out, out[-400:])
             check("page: setTimeout()", "temporizador: OK" in out, out[-400:])
             check("page: localStorage and an external script", "visitas: 1" in out and "externo: OK" in out, out[-400:])
+            m.cmd("q = load(%r)" % (base + "iso.html"), 120)           # a second tab, while the first stays open
+            out = m.cmd("print(repr(text(q)))", 60)
+            check("tabs: a second page does not see the first one's globals or Array.prototype",
+                  "iso:undefined,undefined,undefined" in out, out[-300:])
             out = m.cmd("p.js.event(by_id(p, 'btn'), 'click'); print(repr(text(p)))", 60)
             check("page: a click runs the page's handler (the menu opens)", "Menu desplegado" in out, out[-300:])
             out = m.cmd("p.js.event(first_text(p, 'Dos'), 'click'); print(repr(text(p)))", 60)

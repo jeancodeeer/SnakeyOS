@@ -3,7 +3,7 @@
 # Error, Map, Set, Promise, Reflect, Proxy, typed arrays, Date...).
 import math
 import time
-from js import rt, interp
+from js import rt, interp, numconv
 from js.rt import (UNDEF, MISSING, HOLE, JSObject, JSArray, JSFunction, Slot, JSThrow, Symbol, R,
                    OBJECT_PROTO, FUNCTION_PROTO, ARRAY_PROTO, STRING_PROTO, NUMBER_PROTO, BOOLEAN_PROTO,
                    SYMBOL_PROTO, ERROR_PROTO, ITERATOR_PROTO, GENERATOR_PROTO, ASYNC_GENERATOR_PROTO,
@@ -813,10 +813,12 @@ def num_to_fixed(F, this, d=UNDEF, *_):
         return "NaN"
     if abs(n) >= 1e21:
         return rt.num_str(n)
-    s = "%.*f" % (int(d), n)
-    if s.startswith("-") and float(s) == 0:
-        s = s[1:] if n > -0.5 * 10 ** -d else s
-    return s
+    d = int(d)
+    s = str(numconv.scaled(abs(n), d))
+    if d:
+        s = "0" * (d + 1 - len(s)) + s
+        s = s[:-d] + "." + s[-d:]
+    return "-" + s if n < 0 else s
 
 
 @fn(NUMBER_PROTO, "toPrecision", 1)
@@ -832,14 +834,13 @@ def num_to_precision(F, this, p=UNDEF, *_):
     p = int(p)
     if n == 0:
         return "0" + ("." + "0" * (p - 1) if p > 1 else "")
-    e = int(math.floor(math.log10(abs(n))))
-    s = "%.*e" % (p - 1, n)
-    e = int(s.split("e")[1])
+    sign = "-" if n < 0 else ""
+    digits, e = numconv.digits_at(abs(n), p)
     if e < -6 or e >= p:
-        m, ex = s.split("e")
-        ex = int(ex)
-        return m + "e" + ("+" if ex >= 0 else "-") + str(abs(ex))
-    return "%.*f" % (max(0, p - 1 - e), n)
+        return sign + _exp_text(digits, e)
+    if e >= 0:
+        return sign + digits[:e + 1] + ("." + digits[e + 1:] if p > e + 1 else "")
+    return sign + "0." + "0" * (-e - 1) + digits
 
 
 @fn(NUMBER_PROTO, "toExponential", 1)
@@ -847,21 +848,23 @@ def num_to_exponential(F, this, d=UNDEF, *_):
     n = this_num(this)
     if n != n or n in (INF, -INF):
         return rt.num_str(n)
-    if d is UNDEF:
-        s = rt.num_str(float(n))
-        m = "%e" % n
-        digits = None
-        for k in range(0, 17):
-            t = "%.*e" % (k, n)
-            if float(t) == n:
-                digits = t
-                break
-        s = digits or m
+    f = None if d is UNDEF else to_int(d)
+    if f is not None and (f < 0 or f > 100):
+        throw_range("toExponential() argument must be between 0 and 100")
+    sign = "-" if n < 0 else ""
+    n = abs(n)
+    if n == 0:
+        return "0" + ("." + "0" * int(f) if f else "") + "e+0"
+    if f is None:
+        digits, e = numconv.shortest(float(n))
+        e -= 1
     else:
-        s = "%.*e" % (int(to_int(d)), n)
-    m, ex = s.split("e")
-    ex = int(ex)
-    return m + "e" + ("+" if ex >= 0 else "-") + str(abs(ex))
+        digits, e = numconv.digits_at(n, int(f) + 1)
+    return sign + _exp_text(digits, e)
+
+
+def _exp_text(digits, e):
+    return digits[0] + ("." + digits[1:] if len(digits) > 1 else "") + "e" + ("+" if e >= 0 else "-") + str(abs(e))
 
 
 def parse_int(F, this, s=UNDEF, radix=UNDEF, *_):
@@ -917,10 +920,8 @@ def parse_float(F, this, s=UNDEF, *_):
             while j < n and s[j].isdigit():
                 j += 1
             k = j
-    v = float(s[:k])
-    if v == int(v) and abs(v) <= rt.MAX_SAFE:
-        return int(v)
-    return v
+    v = numconv.decimal(s[:k])
+    return NAN if v is None else v
 
 
 PARSE_INT = native_fn(parse_int, "parseInt", 2)
@@ -970,7 +971,7 @@ def _m1(name, f):
 
 
 def _floor(x):
-    if type(x) is int:
+    if type(x) is int or x == 0:
         return x
     if x != x or x in (INF, -INF):
         return x
@@ -978,7 +979,7 @@ def _floor(x):
 
 
 def _ceil(x):
-    if type(x) is int:
+    if type(x) is int or x == 0:
         return x
     if x != x or x in (INF, -INF):
         return x
@@ -989,7 +990,7 @@ def _ceil(x):
 
 
 def _round(x):
-    if type(x) is int:
+    if type(x) is int or x == 0:
         return x
     if x != x or x in (INF, -INF):
         return x
@@ -1000,10 +1001,12 @@ def _round(x):
 
 
 def _trunc(x):
-    if type(x) is int:
+    if type(x) is int or x == 0:
         return x
     if x != x or x in (INF, -INF):
         return x
+    if -1 < x < 0:
+        return -0.0
     return int(x) if abs(x) < 9e15 else float(int(x))
 
 
@@ -1080,7 +1083,7 @@ def math_max(F, this, *a):
         x = to_num(x)
         if x != x:
             return NAN
-        if x > r:
+        if x > r or (x == 0 and r == 0 and not rt.is_neg_zero(x)):   # +0 beats -0
             r = x
     return r
 
@@ -1092,7 +1095,7 @@ def math_min(F, this, *a):
         x = to_num(x)
         if x != x:
             return NAN
-        if x < r:
+        if x < r or (x == 0 and r == 0 and rt.is_neg_zero(x)):       # -0 beats +0
             r = x
     return r
 
@@ -1104,7 +1107,14 @@ def math_pow(F, this, a=UNDEF, b=UNDEF, *_):
 
 @fn(MATH, "atan2", 2)
 def math_atan2(F, this, a=UNDEF, b=UNDEF, *_):
-    return math.atan2(to_num(a), to_num(b))
+    a = to_num(a)
+    b = to_num(b)
+    if a == 0 and b == b:
+        # the zero cases by hand: they hang on the sign of zero, which PyKernel's libm can lose
+        if b > 0 or (b == 0 and not rt.is_neg_zero(b)):
+            return a
+        return -math.pi if rt.is_neg_zero(a) else math.pi
+    return math.atan2(a, b)
 
 
 @fn(MATH, "hypot", 2)
@@ -2292,8 +2302,7 @@ class _JSONParser:
             text = s[self.i:j]
             self.i = j
             if isf:
-                v = float(text)
-                return int(v) if v == int(v) and abs(v) <= rt.MAX_SAFE and text != "-0.0" else v
+                return numconv.decimal(text)
             v = int(text)
             if text == "-0":
                 return -0.0
@@ -2385,10 +2394,23 @@ def _from_py(v):
     if t is int:
         return v if -rt.MAX_SAFE <= v <= rt.MAX_SAFE else float(v)
     if t is float:
-        if v == int(v) and abs(v) <= rt.MAX_SAFE and not (v == 0 and str(v)[0] == "-"):
+        if v == int(v) and abs(v) <= rt.MAX_SAFE and not rt.is_neg_zero(v):
             return int(v)
         return v
     return v
+
+
+# MicroPython reads decimals right only up to 16 digits and small exponents: JSON text with longer
+# numbers (17 digits and points in a row) or exponents goes to the engine's exact parser.
+try:
+    import sys as _sys
+    _INEXACT_FLOATS = _sys.implementation.name == "micropython"
+except Exception:
+    _INEXACT_FLOATS = True
+_LONG_NUMBER = []
+if _INEXACT_FLOATS:
+    import re as _re
+    _LONG_NUMBER.append(_re.compile("[0-9][eE]|" + "[0-9.]" * 17))
 
 
 def _fast_json(s):
@@ -2396,6 +2418,8 @@ def _fast_json(s):
     does; None when the engine's parser must decide (errors, NaN, odd escapes)."""
     if len(s) < 64 or "NaN" in s or "Infinity" in s or "\\u" in s:
         return None
+    if _INEXACT_FLOATS and _LONG_NUMBER[0].search(s) is not None:
+        return None                     # MicroPython's json would round such numbers wrongly
     try:
         import json
         v = json.loads(s)
