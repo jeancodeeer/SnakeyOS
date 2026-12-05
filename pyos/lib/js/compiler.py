@@ -1333,7 +1333,7 @@ class FnGen:
                 return "NAN"
             if v == rt.INF:
                 return "INF"
-            return repr(v)
+            return self.const(v)            # the double itself: repr() and float() round on MicroPython
         return str(v)
 
     def e_Str(self, e):

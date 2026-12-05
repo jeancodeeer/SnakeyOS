@@ -65,6 +65,7 @@ class Scripts:
         _js.set_clock(time.time() * 1000, tz, per_ms)
         self.ctx = _js.Context(None)
         self.ctx.on_error = self._unhandled
+        self.ctx.on_enter = self._entered
         self.busy = True
         try:
             from browser import dom
@@ -82,6 +83,17 @@ class Scripts:
         finally:
             self.busy = False
         return self.changed()
+
+    def _entered(self):
+        # the DOM's code finds the running page here: one realm runs at a time, this one now
+        if self.win is not None:
+            from browser.dom.core import S
+            S.w = self.win
+
+    def _enter(self):
+        """Before using the DOM outside a ctx call: this page's realm (another tab may have run)."""
+        if self.ctx is not None:
+            self.ctx.enter()
 
     def run_script_node(self, node):
         a = node.attrs
@@ -106,6 +118,7 @@ class Scripts:
         if self.used > MAX_SCRIPT_BYTES:
             return
         try:
+            self._enter()
             self.win.before(self.nodes.get(id(node)))
             self.ctx.run(code, name, SCRIPT_TIME_MS, SCRIPT_MEMORY)   # the code itself: parsed once, no copies
         except Exception as e:
@@ -132,6 +145,7 @@ class Scripts:
     def sync(self):
         """Take the tree back from the DOM and lay the page out again."""
         from browser import html
+        self._enter()
         root, self.nodes = self.win.dump(html)
         if root is None:
             return
@@ -220,6 +234,7 @@ class Scripts:
 
     def close(self):
         if self.win is not None:
+            self._enter()
             self.win.close()
             self.win = None
         if self.ctx is not None:

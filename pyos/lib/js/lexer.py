@@ -254,7 +254,8 @@ class Lexer:
         if j < n and _id_start(s[j]):
             self.error("a name right after a number", j)
         if is_float:
-            v = float(text)
+            from js import numconv
+            v = numconv.parse(text)             # exact (MicroPython's float() is not)
             if -9007199254740992.0 < v < 9007199254740992.0 and v == int(v):
                 return int(v), j
             return v, j
