@@ -6,6 +6,7 @@
 #   Actions -> Release -> Run workflow       -> the same, by hand
 #
 # Release notes come from docs/releases/<tag>.md when that file exists.
+# Every step's work is Python: tools/build.py, tools/release.py.
 name: Release
 
 on:
@@ -29,10 +30,7 @@ jobs:
           submodules: true                       # MicroPython 1.25 (vendor/micropython)
 
       - name: Tools (GRUB and xorriso for the ISO, QEMU to try it)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools \
-            qemu-system-x86 qemu-system-arm qemu-efi-aarch64 gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+        run: python3 tools/release.py deps
 
       - name: Rust for a bare-metal x86_64 target
         uses: dtolnay/rust-toolchain@stable
@@ -47,44 +45,18 @@ jobs:
         run: python3 tools/build.py --arch aarch64
 
       - name: Make the ISOs
-        run: |
-          python3 tools/iso.py
-          python3 tools/iso.py --arch aarch64
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          cp build/snakeyos.iso SnakeyOSx86.iso
-          cp build/snakeyos-arm64.iso SnakeyOSARM64.iso
-          sha256sum SnakeyOSx86.iso > SnakeyOSx86.iso.sha256
-          sha256sum SnakeyOSARM64.iso > SnakeyOSARM64.iso.sha256
+        run: python3 tools/release.py isos "${{ github.event.inputs.tag || github.ref_name }}"
 
       - name: Boot the PC one in QEMU (it must reach SnakeyOS)
-        run: |
-          timeout 120 qemu-system-x86_64 -m 512 -cdrom SnakeyOSx86.iso -boot d -display none \
-            -serial stdio -no-reboot > boot.log 2>&1 || true
-          grep -a "SnakeyOS" boot.log
+        run: python3 tools/release.py boot-x86
 
       - name: Boot the ARM64 one in QEMU (UEFI, virt machine; it must reach SnakeyOS)
-        run: |
-          cp /usr/share/AAVMF/AAVMF_VARS.fd vars.fd
-          timeout 300 qemu-system-aarch64 -M virt,gic-version=3 -cpu max -m 1024 \
-            -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd \
-            -drive if=pflash,format=raw,file=vars.fd -device ramfb -device qemu-xhci -device usb-kbd \
-            -drive file=SnakeyOSARM64.iso,media=cdrom,if=none,id=cd,readonly=on \
-            -device virtio-scsi-pci -device scsi-cd,drive=cd -nic user,model=virtio-net-pci \
-            -display none -serial stdio -no-reboot > boot-arm64.log 2>&1 || true
-          tail -c 2000 boot-arm64.log
-          grep -a "sobre PyKernel" boot-arm64.log
+        run: python3 tools/release.py boot-arm64
 
       - name: The signed update (SnakeyOS Update), when the signing key is a repository secret
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          if [ -n "$UPDATE_SIGNING_KEY" ]; then
-            pip install -q cryptography
-            python3 tools/make_update.py build "${TAG#v}" --notes "docs/releases/${TAG}.md"
-          else
-            echo "no UPDATE_SIGNING_KEY secret: the release has the ISO only"
-          fi
+        run: python3 tools/release.py update "$TAG"
 
       - name: Publish the release
         uses: softprops/action-gh-release@v2
