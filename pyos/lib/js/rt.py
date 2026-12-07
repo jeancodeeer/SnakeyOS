@@ -46,8 +46,13 @@ def _probe_stack():
 
 
 def is_recursion(e):
-    """MicroPython has no RecursionError: its RuntimeError says so (others are other troubles)."""
-    return RecursionError is not RuntimeError or "recursion" in str(e)
+    """MicroPython has no RecursionError: its RuntimeError says so (others are other troubles).
+    The stack ran out before too_deep() said so: this thread's size is measured again (a new
+    thread with a smaller stack can have the number of an old one)."""
+    if RecursionError is not RuntimeError or "recursion" in str(e):
+        _STACK_ROOM.pop(_thread_id() if _thread_id is not None else 0, None)
+        return True
+    return False
 
 
 def stack_left():

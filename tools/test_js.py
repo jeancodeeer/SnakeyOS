@@ -198,10 +198,9 @@ def main():
             check("page: setTimeout()", "temporizador: OK" in out, out[-400:])
             check("page: localStorage and an external script", "visitas: 1" in out and "externo: OK" in out, out[-400:])
             m.cmd("q = load(%r)" % (base + "deep.html"), 600)
-            out = m.cmd("t = text(q); print(len(t), repr(t[:7]), repr(t[-30:]))", 60)
+            out = m.cmd("print(repr(text(q)))", 60)
             check("page: 5000 nested elements and scripts with deep nesting: no crash, the text is there",
-                  "'arriba'" in out and "fondo" in out and "final" in out and "SyntaxError true RangeError 3000" in out,
-                  out[-400:])
+                  "'arriba fondo SyntaxError true RangeError 3000 final'" in out, out[-400:])
             m.cmd("q.close()", 30)
             m.cmd("q = load(%r)" % (base + "iso.html"), 120)           # a second tab, while the first stays open
             out = m.cmd("print(repr(text(q)))", 60)
