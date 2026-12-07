@@ -267,6 +267,10 @@ def _run(st: ptr32, inb: ptr8, win: ptr8, probs: ptr16) -> int:
                     rep2 = rep1
                 rep1 = rep0
                 rep0 = dist
+            if state < 7:
+                state = 8
+            else:
+                state = 11
         # the length: choice, choice2, low[ps][8], mid[ps][8], high[256]
         p = lbase
         pr = int(probs[p])
@@ -442,6 +446,14 @@ def _run(st: ptr32, inb: ptr8, win: ptr8, probs: ptr16) -> int:
     return res
 
 
+def _ones(n):
+    """array('H') of n times 1024 (a probability of one half)."""
+    a = array("H", [1024] * 64)
+    while len(a) < n:
+        a = a + a
+    return a[:n]
+
+
 def parse_props(props):
     """5 property bytes -> (lc, lp, pb, dict_size)."""
     if len(props) < 5:
@@ -487,14 +499,14 @@ class _Core:
             raise DataError("propiedades LZMA no soportadas")
         n = LIT + (0x300 << (lc + lp))
         if self.probs is None or len(self.probs) < n:
-            self.probs = array("H", [1024]) * n
+            self.probs = _ones(n)
         self.lc = lc
         st = self.st
         st[12], st[13], st[14] = lc, (1 << lp) - 1, (1 << pb) - 1
 
     def reset_state(self):
         p = self.probs
-        p[0:len(p)] = array("H", [1024]) * len(p)
+        p[0:len(p)] = _ones(len(p))
         st = self.st
         for i in (7, 8, 9, 10, 11, 15):
             st[i] = 0
