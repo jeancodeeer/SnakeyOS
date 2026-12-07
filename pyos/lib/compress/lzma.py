@@ -33,11 +33,12 @@ MAX_WINDOW = 256 << 20
 # st[]: 0 range, 1 code, 2 in pos, 3 in limit, 4 out pos, 5 out limit,
 #       6 window size, 7 state, 8-11 rep0-3, 12 lc, 13 lp mask, 14 pb mask,
 #       15 bytes of a match still to copy, 16 bytes decoded (low 32 bits),
-#       17 window full (has wrapped), 18 result
+#       17 window full (has wrapped), 18 result, 19 input is final and the
+#       size unknown (stop where the input ends)
 # probs[]: 0 is_match[192] 192 is_rep[12] 204 rep_g0 216 rep_g1 228 rep_g2
 #       240 rep0_long[192] 432 pos_slot[4*64] 688 spec_pos[114] 802 align[16]
 #       818 len[514] 1332 rep_len[514] 1846 literals
-# Returns 0 (stopped at a limit), 1 (end marker) or 2 (damaged data).
+# Returns 0 (stopped at a limit), 1 (end marker), 2 (damaged data) or 3 (input over).
 @micropython.viper
 def _run(st: ptr32, inb: ptr8, win: ptr8, probs: ptr16) -> int:
     rng = int(st[0])
@@ -68,7 +69,11 @@ def _run(st: ptr32, inb: ptr8, win: ptr8, probs: ptr16) -> int:
         pos += 1
         total += 1
         rem -= 1
+    fin = int(st[19])
     while pos < olim and ip <= ilim:
+        if fin != 0 and ip == ilim and code == 0:
+            res = 3                         # all the input used up: the end (no marker)
+            break
         ps = total & pbm
         # is_match
         p = (state << 4) + ps
@@ -493,6 +498,7 @@ class _Core:
         self.src_done = False
         self.probs = None
         self.lc = -1
+        self.open_end = size is None
 
     def set_props(self, lc, lp, pb):
         if lc + lp > 12:
@@ -563,6 +569,7 @@ class _Core:
         start = st[4]
         st[5] = min(w, start + want)
         st[3] = self.ilen if final_input else max(0, self.ilen - MARGIN)
+        st[19] = 1 if final_input and self.open_end else 0
         r = _run(st, self.inb, self.win, self.probs)
         return start, st[4], r
 
@@ -600,7 +607,7 @@ class LzmaReader:
                 got += end - start
             if r == 2:
                 raise DataError("datos LZMA danados")
-            if r == 1:
+            if r == 1 or r == 3:
                 self.done = True
                 break
             if end == start and c.src_done and c.st[15] == 0 and c.st[2] >= c.ilen:
@@ -619,6 +626,7 @@ class LzmaReader:
 class Lzma2Reader:
     def __init__(self, src, dict_size, size=None):
         self.c = _Core(src, dict_size, size)
+        self.c.open_end = False
         self.src = src
         self.chunk_left = 0             # bytes still to come out of this chunk
         self.copy_left = 0              # ... of an uncompressed chunk
