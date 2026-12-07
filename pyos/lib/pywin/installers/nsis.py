@@ -98,10 +98,11 @@ class Installer:
         if csize == self.header_size:
             self.solid, self.method, self.flag = False, "copy", False
         else:
+            # the order 7-Zip tries them in
             m, flag = _method(first)
-            if m == "lzma" or (m == "bzip2" and not first[3] & 0x80):
+            if m == "lzma":
                 self.solid, self.method, self.flag = True, m, flag
-            elif first[3] & 0x80:
+            elif _method(first[4:])[0] == "lzma" or first[3] == 0x80:
                 self.solid = False
                 self.method, self.flag = _method(first[4:])
             else:

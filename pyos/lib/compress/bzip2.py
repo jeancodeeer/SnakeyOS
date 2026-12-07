@@ -24,13 +24,14 @@ NEED = 1100000           # input kept ahead of a block (a 900k block packs to le
 
 
 # st: 0 bit position (in), 1 number of selectors, 2 EOB symbol, 3 max block size,
-#     4 block size (out), 5 result (0 ok, 1 damaged)
+#     4 block size (out), 5 result (0 ok, 1 damaged), 6 input bytes that may be read
 @micropython.viper
 def _huff(st: ptr32, inb: ptr8, tabs: ptr32, sel: ptr8, unseq: ptr8, mtf: ptr8, tt: ptr32, counts: ptr32) -> int:
     bp = int(st[0])
     nsel = int(st[1])
     eob = int(st[2])
     maxn = int(st[3])
+    blim = int(st[6]) << 3                 # no symbol starts past here (input end)
     n = 0
     gno = -1
     gleft = 0
@@ -47,6 +48,9 @@ def _huff(st: ptr32, inb: ptr8, tabs: ptr32, sel: ptr8, unseq: ptr8, mtf: ptr8, 
             gleft = 50
             tb = int(sel[gno]) * 330
         gleft -= 1
+        if bp >= blim:
+            res = 1
+            break
         zn = int(tabs[tb])
         zv = 0
         k = 0
@@ -291,7 +295,7 @@ class Bzip2Reader:
         if self.tt is None:
             self.tt = _zeros(self.level * 100000)
         counts = array("I", [0] * 256)
-        st = array("I", [self.bp, nsel, nuse + 1, self.level * 100000, 0, 0])
+        st = array("I", [self.bp, nsel, nuse + 1, self.level * 100000, 0, 0, max(0, len(self.inb) - 8)])
         mtf = bytearray(range(256))
         if _huff(st, self.inb, tabs, sel, unseq, mtf, self.tt, counts):
             raise DataError("datos bzip2 danados")

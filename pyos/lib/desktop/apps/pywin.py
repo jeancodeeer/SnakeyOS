@@ -660,7 +660,7 @@ class PyWin(App):
 
     def ask_browse(self, *args):
         _sfx("click")
-        ui.ask("Abrir programa de Windows", "Ruta del archivo .exe o paquete .zip:",
+        ui.ask("Abrir programa de Windows", "Ruta del archivo .exe o paquete .zip / .7z:",
                "/disk/Descargas/", self._open_custom_path)
 
     def _open_custom_path(self, path):
@@ -675,7 +675,7 @@ class PyWin(App):
 
     def ask_install(self):
         _sfx("click")
-        ui.ask("Instalar un programa de Windows", "Instalador (.exe, .msi, .msix), programa portable (.zip) o .exe:",
+        ui.ask("Instalar un programa de Windows", "Instalador (.exe: NSIS, Inno Setup, 7-Zip...; .msi, .msix), programa portable (.zip, .7z) o .exe:",
                "/disk/Descargas/", self.install)
 
     def install_selected(self, *args):

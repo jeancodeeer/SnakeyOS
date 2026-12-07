@@ -9,9 +9,13 @@
 #   .msix / .appx / *bundle           zip + AppxManifest.xml
 #   .msi                              OLE file: tables + cabinets (MSZIP)
 #   .zip, zip self-extractors         the archive's files
+#   .7z, 7-Zip self-extractors        the archive's files (LZMA/LZMA2/BCJ/BCJ2/bzip2/deflate)
+#   NSIS (Nullsoft) installers        the script's File commands, to $INSTDIR (nsis.py)
+#   Inno Setup 5.5 / 6.x              the [Files] entries, to {app} (inno.py)
 #
-# Others are recognised and explained (NSIS, Inno Setup, 7-Zip, WiX Burn,
-# InstallShield): those go on running in PyWin when they are 64-bit.
+# Others are recognised and explained (WiX Burn, InstallShield): those go on
+# running in PyWin when they are 64-bit, as do NSIS and Inno Setup installers
+# that cannot be read (install.py falls back when unpack raises Unsupported).
 #
 #   info = detect(path)       {"kind", "label", "bits", "can_unpack", "note"}
 #   result = unpack(path, info, dest)
@@ -25,18 +29,18 @@ from pywin.installers import zipread
 from pywin.installers.pefile import PEFile
 
 PACKAGES = (".zip", ".msi", ".msix", ".appx", ".msixbundle", ".appxbundle", ".nupkg")
+SEVENZIP_SIG = b"7z\xBC\xAF\x27\x1C"
 LABELS = {"squirrel": "instalador Squirrel (Electron)", "nupkg": "paquete NuGet / Squirrel", "msix": "paquete MSIX",
           "msixbundle": "paquete MSIX (bundle)", "msi": "paquete de Windows Installer (.msi)", "zip": "archivo .zip",
           "zip-sfx": "autoextraible .zip", "nsis": "instalador NSIS (Nullsoft)", "inno": "instalador Inno Setup",
-          "7z": "autoextraible 7-Zip", "burn": "instalador WiX Burn", "installshield": "instalador InstallShield",
+          "7z": "autoextraible 7-Zip", "7zip": "archivo .7z", "burn": "instalador WiX Burn", "installshield": "instalador InstallShield",
           "exe": "programa .exe"}
-UNPACKABLE = ("squirrel", "nupkg", "msix", "msixbundle", "msi", "zip", "zip-sfx")
+UNPACKABLE = ("squirrel", "nupkg", "msix", "msixbundle", "msi", "zip", "zip-sfx", "7z", "7zip", "nsis", "inno")
+TRY_FIRST = ("nsis", "inno", "7z")      # if unpacking fails, the installer can still run in PyWin
 NOTES = {
-    "nsis": "Los instaladores NSIS guardan sus archivos comprimidos (normalmente con LZMA) y un guion propio: "
-            "PyWin aun no sabe extraerlos.",
-    "inno": "Los instaladores Inno Setup guardan sus archivos comprimidos con LZMA y un guion propio: "
-            "PyWin aun no sabe extraerlos.",
-    "7z": "Los autoextraibles 7-Zip usan compresion LZMA, que PyWin aun no sabe descomprimir.",
+    "nsis": "PyWin lee los instaladores NSIS (zlib, bzip2 y LZMA) y copia los archivos de su guion.",
+    "inno": "PyWin lee los instaladores Inno Setup 5.5 y 6.x y copia los archivos de su lista [Files].",
+    "7z": "PyWin descomprime los autoextraibles 7-Zip (LZMA, LZMA2, BCJ, BCJ2, bzip2 y deflate).",
     "burn": "Los instaladores WiX Burn contienen paquetes .msi dentro de un .cab: PyWin aun no sabe sacarlos.",
     "installshield": "Los instaladores InstallShield usan un formato propio que PyWin aun no sabe extraer.",
 }
@@ -83,6 +87,8 @@ def detect(path):
     try:
         if head[:8] == b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1":
             info["kind"] = "msi"
+        elif head[:6] == SEVENZIP_SIG or low.endswith(".7z"):
+            info["kind"] = "7zip"
         elif head[:4] == b"PK\x03\x04" or low.endswith(PACKAGES):
             z = zipread.try_open(region)
             if z is None:
@@ -125,8 +131,12 @@ def _exe_kind(region, pe):
         return "nsis"
     if b"Inno Setup Setup Data" in both or b"rDlPtS" in head or b"JR.Inno.Setup" in head:
         return "inno"
-    if b"7z\xBC\xAF\x27\x1C" in tail:
+    if SEVENZIP_SIG in tail:
         return "7z"
+    if pe.overlay:
+        from pywin.installers import sevenzip
+        if sevenzip.find(region, pe.overlay[0], 4 << 20) >= 0:
+            return "7z"
     if b"InstallShield" in head:
         return "installshield"
     return "exe"
@@ -142,6 +152,14 @@ def unpack(path, info, dest, progress=None):
         if kind == "msi":
             from pywin.installers import msi_install
             return msi_install.install(path, region, dest, progress)
+        if kind == "nsis":
+            from pywin.installers import nsis
+            return nsis.install(region, dest, _nice(path), progress)
+        if kind == "inno":
+            from pywin.installers import inno
+            return inno.install(region, PEFile(region), dest, _nice(path), progress)
+        if kind in ("7z", "7zip"):
+            return _sevenzip(path, region, dest, progress)
         if head_is_exe(region):
             z = _find_zip(region, PEFile(region))
         else:
@@ -357,6 +375,57 @@ def _plain_zip(path, z, dest, progress):
         strip = tops.pop() + "/"
     folder = dest.folder(name)
     n = _extract_all(z, [e for e in z.entries if e.name.replace("\\", "/").startswith(strip)], folder, strip, progress)
+    exe = _main_exe(folder, [name])
+    return _result(name, folder, exe, n)
+
+
+def _sevenzip(path, region, dest, progress):
+    """A .7z or a 7-Zip self-extractor: its files, like a .zip. If it only
+    wraps another installer (setup.exe, an .msi), that one is unpacked."""
+    from pywin.installers import sevenzip
+    at = 0
+    if head_is_exe(region):
+        pe = PEFile(region)
+        at = sevenzip.find(region, pe.overlay[0] if pe.overlay else 0)
+        if at < 0:
+            raise Unsupported("no se encontro el archivo 7z dentro del autoextraible")
+    a = sevenzip.Archive(region.sub(at, region.size - at))
+    files = [f for f in a.files if not f.is_dir]
+    names = [f.name.replace("\\", "/") for f in files]
+    programs = [n for n in names if n.lower().endswith(".exe")
+                and not any(w in n.rsplit("/", 1)[-1].lower() for w in HELPERS)]
+    if not programs:
+        inner = [f for f in files if f.name.lower().endswith(".msi")] or \
+                [f for f in files if f.name.lower().endswith(".exe")]
+        if inner:
+            inner.sort(key=lambda f: -f.size)
+            tmp = dest.temp() + "/" + safe_rel(inner[0].name).rsplit("/", 1)[-1]
+            a.extract(lambda f: open(tmp, "wb") if f is inner[0] else None)
+            try:
+                info = detect(tmp)
+                if info["can_unpack"]:
+                    return unpack(tmp, info, dest, progress)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+    name = _nice(path)
+    tops = set(n.split("/", 1)[0] for n in names)
+    strip = ""
+    if len(tops) == 1 and all("/" in n for n in names):
+        strip = tops.pop() + "/"
+    folder = dest.folder(name)
+
+    def sink(f):
+        rel = safe_rel(f.name.replace("\\", "/")[len(strip):] if f.name.replace("\\", "/").startswith(strip)
+                       else f.name)
+        if not rel:
+            return None
+        from pywin.installers.binfile import make_dirs
+        make_dirs((folder + "/" + rel).rsplit("/", 1)[0])
+        return open(folder + "/" + rel, "wb")
+    n = a.extract(sink, progress)
     exe = _main_exe(folder, [name])
     return _result(name, folder, exe, n)
 

@@ -7,9 +7,10 @@
 # installers leave in the Start menu.
 #
 #   install(path, done)     a package PyWin can read (Squirrel/Electron setup, .msi,
-#                           .msix, .nupkg, .zip; see installers/) is unpacked by
-#                           Python, a lone .exe is copied to C:\Program Files\<name>,
-#                           any other installer (.exe) runs in PyWin
+#                           .msix, .nupkg, .zip, .7z, NSIS, Inno Setup; see installers/)
+#                           is unpacked by Python, a lone .exe is copied to
+#                           C:\Program Files\<name>, any other installer (.exe) runs in
+#                           PyWin (also NSIS / Inno Setup / 7-Zip ones Python could not read)
 #   programs()              [{"key", "name", "publisher", "version", "icon", "uninstall", "location"}]
 #   shortcuts()             [{"name", "target" (SnakeyOS path), "arguments", "workdir", "icon"}]
 #   uninstall(program, done)
@@ -22,7 +23,7 @@ UNINSTALL = ("HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\
              "HKEY_LOCAL_MACHINE\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
 OWN = "snakeyos-uninstall "            # an UninstallString of SnakeyOS's own installs
 INSTALLER_WORDS = ("setup", "install", "instal", "installer", "_inst", "-inst")
-PACKAGES = (".zip", ".msi", ".msix", ".appx", ".msixbundle", ".appxbundle", ".nupkg")   # always installed
+PACKAGES = (".zip", ".msi", ".msix", ".appx", ".msixbundle", ".appxbundle", ".nupkg", ".7z")   # always installed
 INSTALLER_MARKS = (b"Nullsoft", b"NullsoftInst", b"Inno Setup", b"InstallShield", b"WiX", b"7zS.sfx",
                    b"Setup Factory")
 _listeners = []
@@ -191,8 +192,9 @@ def _nice_name(path):
 
 def install(path, done=None):
     """Install a Windows program. done(ok, message) is called at the end (perhaps later).
-    Packages PyWin can read (Squirrel/Electron setups, .msi, .msix, .nupkg, .zip and zip
-    self-extractors) are unpacked by Python; other installers run in PyWin."""
+    Packages PyWin can read (Squirrel/Electron setups, .msi, .msix, .nupkg, .zip, .7z,
+    zip and 7-Zip self-extractors, NSIS and Inno Setup) are unpacked by Python; other
+    installers run in PyWin, and so do NSIS / Inno Setup / 7-Zip ones it could not read."""
     done = done or (lambda ok, msg: None)
     try:
         from pywin import installers
@@ -201,7 +203,14 @@ def install(path, done=None):
         done(False, "No se pudo instalar: %s" % _why(e))
         return
     try:
-        if info["can_unpack"]:
+        if info["can_unpack"] and info["kind"] in installers.TRY_FIRST:
+            def work():
+                try:
+                    return _unpack(path, info)
+                except installers.Unsupported as e:
+                    raise _Fallback(str(e))
+            _background(work, done, lambda why: _not_unpacked(path, info, why, done))
+        elif info["can_unpack"]:
             _background(lambda: _unpack(path, info), done)
         elif info["kind"] == "exe" and not is_installer(path):
             msg = _install_copy(path)
@@ -218,6 +227,19 @@ def install(path, done=None):
         done(False, "No se pudo instalar: %s" % _why(e))
 
 
+class _Fallback(Exception):
+    """Python could not unpack the installer: it is run in PyWin instead (the message says why)."""
+
+
+def _not_unpacked(path, info, why, done):
+    note = "PyWin no pudo extraer sus archivos (%s)." % why
+    if info["bits"] == 32:
+        done(False, "%s es un %s de 32 bits. %s PyWin solo ejecuta programas de 64 bits (x64), asi que "
+                    "tampoco puede ejecutarlo." % (path.rsplit("/", 1)[-1], info["label"], note))
+    else:
+        _run_installer(path, done, note)
+
+
 def _why(e):
     from pywin.installers import Unsupported
     if isinstance(e, Unsupported):
@@ -229,9 +251,10 @@ def _why(e):
     return repr(e)
 
 
-def _background(work, done):
+def _background(work, done, fallback=None):
     """work() -> message, in a thread while the desktop runs (big packages take
-    a while); done(ok, message) is then called in the desktop's loop."""
+    a while); done(ok, message) is then called in the desktop's loop. If work
+    raises _Fallback, fallback(why) is called there instead."""
     try:
         from desktop import wm as W
         desk = W.wm if W.wm is not None and W.wm.running else None
@@ -241,12 +264,23 @@ def _background(work, done):
     def body():
         try:
             r = (True, work())
+        except _Fallback as e:
+            r = (None, str(e))
         except Exception as e:
             r = (False, "No se pudo instalar: %s" % _why(e))
+
+        def finish():
+            if r[0] is None:
+                if fallback is not None:
+                    fallback(r[1])
+                else:
+                    done(False, "No se pudo instalar: " + r[1])
+            else:
+                done(*r)
         if desk is None:
-            done(*r)
+            finish()
         else:
-            desk.later(lambda: done(*r))
+            desk.later(finish)
     if desk is None:
         body()
         return
@@ -283,7 +317,7 @@ def _unpack(path, info):
     res = installers.unpack(path, info, _Dest())
     if not res["exe"]:
         raise installers.Unsupported("el paquete no contiene ningun programa .exe")
-    _register(res["name"], res["folder"], res["exe"], res["publisher"], res["version"])
+    _register(res["name"], res["folder"], res["exe"], res["publisher"], res["version"], res.get("shortcuts"))
     msg = "%s instalado en %s" % (res["name"], winpaths.windows(res["folder"]))
     if res.get("missing"):
         msg += " (faltan %d archivos)" % res["missing"]
@@ -301,8 +335,9 @@ def _program_folder(name):
     return folder
 
 
-def _register(name, folder, exe, publisher="", version=""):
-    """The Uninstall key and the Start menu shortcut, as an installer leaves them."""
+def _register(name, folder, exe, publisher="", version="", links=None):
+    """The Uninstall key and the Start menu shortcuts, as an installer leaves them.
+    links: [(name, program)] the installer's own shortcuts (NSIS, Inno Setup), else one for exe."""
     from pywin import winpaths, shortcut
     win_exe = winpaths.windows(exe)
     key = UNINSTALL[0] + "\\" + name
@@ -313,9 +348,16 @@ def _register(name, folder, exe, publisher="", version=""):
         reg[key]["DisplayVersion"] = [1, version]
     _save(reg)
     menu = winpaths.folder(0x17)
-    link = "".join(c for c in name if c not in '\\/:*?"<>|').strip(" .") or "Programa"
-    with open(menu + "/" + link + ".lnk", "wb") as f:
-        f.write(shortcut.write(win_exe, workdir=winpaths.windows(folder), description=name, icon=win_exe))
+    made = set()
+    for title, target in (links or [(name, exe)]):
+        link = "".join(c for c in title if c not in '\\/:*?"<>|').strip(" .") or "Programa"
+        if link.lower() in made:
+            continue
+        made.add(link.lower())
+        win_target = winpaths.windows(target)
+        with open(menu + "/" + link + ".lnk", "wb") as f:
+            f.write(shortcut.write(win_target, workdir=winpaths.windows(target.rsplit("/", 1)[0]), description=title,
+                                   icon=win_target))
     changed()
 
 
