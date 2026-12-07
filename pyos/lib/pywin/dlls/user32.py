@@ -1,6 +1,7 @@
 # user32.dll: windows, messages, timers, the built-in controls (BUTTON,
 # STATIC, EDIT) and message boxes. Drawing is in gdi32.py; the shapes of
 # windows and DCs are in pywin/gui.py.
+import struct
 import time
 import _thread
 from pywin import mem, cformat
@@ -112,14 +113,22 @@ def _class_name(p, ptr, wide):
 def _register_from(p, wc, wide, ex):
     """WNDCLASS: style, proc, class extra, window extra, instance, icon, cursor,
     brush, menu name, class name. WNDCLASSEX starts with its size, so its style
-    is at 4 and its two extras move up by 4; the rest is at the same places."""
+    is at 4 and its two extras move up by 4; the rest is at the same places.
+    A 32-bit program's pointers take 4 bytes: everything after the style is
+    packed one after the other."""
     text = mem.wstr if wide else mem.cstr
-    style, extra = (mem.u32(wc + 4), mem.i32(wc + 20)) if ex else (mem.u32(wc), mem.i32(wc + 16))
-    atom = _register(p, text(mem.u64(wc + 64)), mem.u64(wc + 8), mem.u64(wc + 48), style, extra)
-    menu = mem.u64(wc + 56)                         # a menu every window of the class gets
-    if menu:
+    if p.psize == 4:
+        at = wc + (4 if ex else 0)
+        style, proc, extra = mem.u32(at), mem.u32(at + 4), mem.i32(at + 12)
+        inst, brush, menu, name = mem.u32(at + 16), mem.u32(at + 28), mem.u32(at + 32), mem.u32(at + 36)
+    else:
+        style, extra = (mem.u32(wc + 4), mem.i32(wc + 20)) if ex else (mem.u32(wc), mem.i32(wc + 16))
+        proc, inst, brush, menu, name = (mem.u64(wc + 8), mem.u64(wc + 24), mem.u64(wc + 48),
+                                         mem.u64(wc + 56), mem.u64(wc + 64))
+    atom = _register(p, text(name), proc, brush, style, extra)
+    if menu:                                        # a menu every window of the class gets
         cls = state(p).classes[state(p).atoms[atom].lower()]
-        cls.menu = (mem.u64(wc + 24), menu if menu < 0x10000 else text(menu), wide)
+        cls.menu = (inst, menu if menu < 0x10000 else text(menu), wide)
     return atom
 
 
@@ -192,10 +201,11 @@ def _create(p, ex_style, cls_name, title, style, x, y, w, h, parent, menu, inst,
     if child:
         parent_w.children.append(wnd)
     cs = p.heap.alloc(80)                               # CREATESTRUCT for WM_CREATE
-    for off, v in ((0, param), (8, inst), (16, menu), (24, parent)):
-        mem.put64(cs + off, v)
-    for off, v in ((32, h), (36, w), (40, y), (44, x), (48, style)):
-        mem.put32(cs + off, v)
+    ps = p.psize
+    for k, v in enumerate((param, inst, menu, parent)):
+        p.put_ptr(cs + ps * k, v)
+    for off, v in ((0, h), (4, w), (8, y), (12, x), (16, style)):
+        mem.put32(cs + 4 * ps + off, v)
     _send(p, wnd, WM_NCCREATE, 0, cs)
     r = _i32(_send(p, wnd, WM_CREATE, 0, cs))
     p.heap.free(cs)
@@ -708,8 +718,14 @@ def _next_message(p, hwnd, remove=True):
     return None
 
 
-def _write_msg(at, m):
+def _write_msg(at, m, p=None):
+    """MSG: hwnd, message, wParam, lParam, time (64-bit layout, or packed
+    in 28 bytes for a 32-bit program)."""
     hwnd, msg, wparam, lparam = m
+    if p is not None and p.psize == 4:
+        mem.write(at, struct.pack("<IIIII", hwnd & 0xFFFFFFFF, msg, wparam & 0xFFFFFFFF, lparam & 0xFFFFFFFF,
+                                  time.ticks_ms() & 0xFFFFFFFF))
+        return
     mem.put64(at, hwnd)
     mem.put32(at + 8, msg)
     mem.put64(at + 16, wparam)
@@ -717,15 +733,22 @@ def _write_msg(at, m):
     mem.put32(at + 32, time.ticks_ms() & 0xFFFFFFFF)
 
 
+def _read_msg(p, msg):
+    """hwnd, message, wParam, lParam of a MSG."""
+    if p.psize == 4:
+        return struct.unpack("<IIII", mem.read(msg, 16))
+    return mem.u64(msg), mem.u32(msg + 8), mem.u64(msg + 16), mem.u64(msg + 24)
+
+
 @dll(4)
 def GetMessageA(p, msg, hwnd, low, high):
     while True:
         m = _next_message(p, hwnd)
         if m is not None:
-            _write_msg(msg, m)
+            _write_msg(msg, m, p)
             return 0 if m[1] == WM_QUIT else 1
         if getattr(state(p), "quit_sent", False) and not state(p).windows:
-            _write_msg(msg, (0, WM_QUIT, 0, 0))
+            _write_msg(msg, (0, WM_QUIT, 0, 0), p)
             return 0
         p.ui.wait(15)                       # let the desktop run
 
@@ -739,7 +762,7 @@ def PeekMessageA(p, msg, hwnd, low, high, flags):
     if m is None:
         p.ui.wait(0)
         return 0
-    _write_msg(msg, m)
+    _write_msg(msg, m, p)
     return 1
 
 
@@ -760,7 +783,7 @@ def TranslateMessage(p, msg):
 
 @dll(1)
 def DispatchMessageA(p, msg):
-    hwnd, m, wparam, lparam = mem.u64(msg), mem.u32(msg + 8), mem.u64(msg + 16), mem.u64(msg + 24)
+    hwnd, m, wparam, lparam = _read_msg(p, msg)
     if m == WM_TIMER and lparam:
         return p.call(lparam, hwnd, WM_TIMER, wparam, time.ticks_ms() & 0xFFFFFFFF)
     w = _wnd(p, hwnd)

@@ -266,7 +266,7 @@ def _modal(p, inst, addr, owner, proc, param):
                 import _thread
                 state(p).quit[_thread.get_ident()] = m[2]
                 break
-            _write_msg(msg, m)
+            _write_msg(msg, m, p)
             if not IsDialogMessageW(p, hwnd, msg):
                 DispatchMessageA(p, msg)
     finally:

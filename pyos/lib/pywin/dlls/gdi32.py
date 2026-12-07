@@ -87,17 +87,18 @@ def BeginPaint(p, hwnd, ps):
             w.surface.fill(w.cls.background)
         w.erase = False
     w.invalid = False
-    mem.zero(ps, 72)
-    mem.put64(ps, h)                                   # PAINTSTRUCT: hdc, erase, rect...
-    mem.put32(ps + 8, 1)
+    w_ = p.psize
+    mem.zero(ps, 64 + w_)
+    p.put_ptr(ps, h)                                   # PAINTSTRUCT: hdc, erase, rect...
+    mem.put32(ps + w_, 1)
     for k, v in enumerate((0, 0, w.w, w.h)):
-        mem.put32(ps + 12 + 4 * k, v)
+        mem.put32(ps + w_ + 4 + 4 * k, v)
     return h
 
 
 @dll(2)
 def EndPaint(p, hwnd, ps):
-    h = mem.u64(ps)
+    h = p.ptr(ps)
     dc = _dc(p, h)
     if dc:
         dc.changed()

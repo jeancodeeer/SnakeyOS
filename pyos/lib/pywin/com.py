@@ -19,15 +19,16 @@ class ComClass:
         self.p = p
         self.refs = 1
         n = len(self.INTERFACES)
-        self.addr = p.heap.alloc(8 * n + 8)
+        w = p.psize                                 # 4 in a 32-bit program
+        self.addr = p.heap.alloc(w * n + 8)
         objects = p.state.setdefault("com", {})
         tables = p.state.setdefault("com_vtables", {})
         key = type(self).__name__
         if key not in tables:
             tables[key] = [self._make_vtable(k) for k in range(n)]
         for k in range(n):
-            mem.put64(self.addr + 8 * k, tables[key][k])
-            objects[self.addr + 8 * k] = (self, k)
+            p.put_ptr(self.addr + w * k, tables[key][k])
+            objects[self.addr + w * k] = (self, k)
 
     def _make_vtable(self, k):
         p = self.p
@@ -35,7 +36,7 @@ class ComClass:
         vt = p.heap.alloc(8 * len(methods))
         cls = type(self)
         for j, (name, nargs) in enumerate(methods):
-            mem.put64(vt + 8 * j, p._thunk(_handler(name), nargs, "%s::%s" % (cls.__name__, name))[1])
+            p.put_ptr(vt + p.psize * j, p._thunk(_handler(name), nargs, "%s::%s" % (cls.__name__, name))[1])
         return vt
 
     # ---- IUnknown, the same for every interface ----
@@ -46,10 +47,10 @@ class ComClass:
         want = winpaths.guid_text(riid)
         for k, (iids, _) in enumerate(self.INTERFACES):
             if want in iids or want == IID_IUNKNOWN and k == 0:
-                mem.put64(out, self.addr + 8 * k)
+                self.p.put_ptr(out, self.addr + self.p.psize * k)
                 self.refs += 1
                 return S_OK
-        mem.put64(out, 0)
+        self.p.put_ptr(out, 0)
         return E_NOINTERFACE
 
     def AddRef(self, iface):
@@ -61,7 +62,7 @@ class ComClass:
         if self.refs <= 0:
             objects = self.p.state.get("com", {})
             for k in range(len(self.INTERFACES)):
-                objects.pop(self.addr + 8 * k, None)
+                objects.pop(self.addr + self.p.psize * k, None)
             self.closed()
             return 0
         return self.refs

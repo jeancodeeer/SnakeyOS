@@ -73,21 +73,23 @@ def _one(conv, flags, width, prec, size, args):
     if conv == "%":
         return "%"
     if conv in "di":
-        v = _signed(args.int(), _bits(size))
+        bits = args.bits(size)
+        v = _signed(args.int(bits == 64), bits)
         body = str(abs(v))
         if prec is not None:
             body = "0" * (prec - len(body)) + body
         return _pad(body, "-" if v < 0 else "+" if "+" in flags else " " if " " in flags else "",
                     flags, width, prec is None)
     if conv in "uxXo":
-        v = args.int() & ((1 << _bits(size)) - 1)
+        bits = args.bits(size)
+        v = args.int(bits == 64) & ((1 << bits) - 1)
         body = {"u": "%d", "x": "%x", "X": "%X", "o": "%o"}[conv] % v
         if prec is not None:
             body = "0" * (prec - len(body)) + body
         prefix = ("0x" if conv == "x" else "0X" if conv == "X" else "0") if "#" in flags and v else ""
         return _pad(body, prefix, flags, width, prec is None)
     if conv == "p":
-        return _pad("%016X" % args.int(), "", flags, width, False)
+        return _pad(("%016X" if args.w == 8 else "%08X") % args.int(), "", flags, width, False)
     if conv in _FLOAT:
         v = args.double()
         p = 6 if prec is None else prec
@@ -135,8 +137,27 @@ class Args:
 
     def __init__(self, p, first=None, va_list=None):
         self.p, self.i, self.va = p, first, va_list
+        self.w = getattr(p, "psize", 8)            # 4 in a 32-bit program: each argument takes 4 bytes...
 
-    def int(self):
+    def bits(self, size):
+        b = _bits(size)
+        if self.w == 4 and size in ("z", "t", "I"):   # ...size_t is 32 bits there
+            return 32
+        return b
+
+    def int(self, wide=False):
+        """The next argument; wide: a 64-bit one (two slots in a 32-bit program)."""
+        if self.w == 4:
+            if self.va is not None:
+                v = mem.u64(self.va) if wide else mem.u32(self.va)
+                self.va += 8 if wide else 4
+                return v
+            v = self.p.arg(self.i) & 0xFFFFFFFF
+            if wide:
+                v |= (self.p.arg(self.i + 1) & 0xFFFFFFFF) << 32
+                self.i += 1
+            self.i += 1
+            return v
         if self.va is not None:
             v = mem.u64(self.va)
             self.va += 8
@@ -146,7 +167,7 @@ class Args:
         return v
 
     def double(self):
-        return struct.unpack("<d", struct.pack("<Q", self.int()))[0]
+        return struct.unpack("<d", struct.pack("<Q", self.int(True)))[0]
 
 
 # ---- scanf ----

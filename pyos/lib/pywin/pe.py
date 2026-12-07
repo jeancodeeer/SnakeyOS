@@ -1,4 +1,4 @@
-# The Windows .exe format (PE32+, 64-bit), read in Python.
+# The Windows .exe format (PE32+ for 64-bit, PE32 for 32-bit programs), read in Python.
 #
 #   img = pe.Image(open("hola.exe", "rb").read())
 #   img.entry, img.image_base, img.size, img.sections, img.console
@@ -58,19 +58,31 @@ class Image:
         machine, nsections = struct.unpack_from("<HH", data, pe + 4)
         opt_size, self.characteristics = struct.unpack_from("<HH", data, pe + 20)
         opt = pe + 24
-        if machine != 0x8664 or struct.unpack_from("<H", data, opt)[0] != 0x20B:
-            what = {0x14C: "de 32 bits (x86)", 0xAA64: "para procesadores ARM64", 0x1C4: "para procesadores ARM",
+        magic = struct.unpack_from("<H", data, opt)[0]
+        if machine == 0x8664 and magic == 0x20B:
+            self.bits = 64
+        elif machine == 0x14C and magic == 0x10B:
+            self.bits = 32                            # runs in PyWin's 32-bit mode (wow64.py)
+        else:
+            what = {0xAA64: "para procesadores ARM64", 0x1C4: "para procesadores ARM",
                     0x200: "para Itanium"}.get(machine, "de otro tipo de procesador")
-            raise BadExe("PyWin solo ejecuta programas de 64 bits (x64) y este es %s" % what)
+            raise BadExe("PyWin solo ejecuta programas x86 de 32 y 64 bits y este es %s" % what)
+        self.machine = machine
+        self.ptr = self.bits // 8                     # bytes of a pointer
         self.entry = struct.unpack_from("<I", data, opt + 16)[0]
-        self.image_base = struct.unpack_from("<Q", data, opt + 24)[0]
+        if self.bits == 64:
+            self.image_base = struct.unpack_from("<Q", data, opt + 24)[0]
+            dirs_at = opt + 108
+        else:
+            self.image_base = struct.unpack_from("<I", data, opt + 28)[0]
+            dirs_at = opt + 92
         self.size = struct.unpack_from("<I", data, opt + 56)[0]
         self.header_size = struct.unpack_from("<I", data, opt + 60)[0]
         self.subsystem = struct.unpack_from("<H", data, opt + 68)[0]
         self.console = self.subsystem == 3            # 2 = windows (GUI), 3 = console
         self.is_dll = bool(self.characteristics & 0x2000)
-        count = struct.unpack_from("<I", data, opt + 108)[0]
-        self.dirs = [struct.unpack_from("<II", data, opt + 112 + 8 * i) for i in range(min(count, 16))]
+        count = struct.unpack_from("<I", data, dirs_at)[0]
+        self.dirs = [struct.unpack_from("<II", data, dirs_at + 4 + 8 * i) for i in range(min(count, 16))]
         first = opt + opt_size
         if not 0 < self.size <= MAX_IMAGE or nsections > MAX_SECTIONS or first + 40 * nsections > len(data):
             raise BadExe("damaged header (sizes out of range)")
@@ -147,15 +159,16 @@ class Image:
             dll = self._text(base, mem.u32(base + d + 12)).lower()
             names = names or slots
             k = 0
-            while self.inside(names + 8 * k, 8) and self.inside(slots + 8 * k, 8) and len(out) < MAX_NAMES:
-                entry = mem.u64(base + names + 8 * k)
+            w = self.ptr
+            while self.inside(names + w * k, w) and self.inside(slots + w * k, w) and len(out) < MAX_NAMES:
+                entry = mem.u64(base + names + 8 * k) if w == 8 else mem.u32(base + names + 4 * k)
                 if not entry:
                     break
-                if entry >> 63:
+                if entry >> (8 * w - 1):
                     name = "#%d" % (entry & 0xFFFF)             # imported by number
                 else:
                     name = self._text(base, (entry & 0x7FFFFFFF) + 2)
-                out.append((dll, name, base + slots + 8 * k))
+                out.append((dll, name, base + slots + w * k))
                 k += 1
             d += 20
         return out
@@ -273,7 +286,9 @@ class Image:
     def tls(self, base):
         """(data start, data end, index address, callbacks address, zero fill) or None."""
         rva, size = self.directory(DIR_TLS)
-        if not size or not self.inside(rva, 40):
+        if not size or not self.inside(rva, 40 if self.ptr == 8 else 24):
             return None
         d = base + rva
+        if self.ptr == 4:
+            return mem.u32(d), mem.u32(d + 4), mem.u32(d + 8), mem.u32(d + 12), mem.u32(d + 16)
         return mem.u64(d), mem.u64(d + 8), mem.u64(d + 16), mem.u64(d + 24), mem.u32(d + 32)

@@ -1,7 +1,7 @@
 # glu32.dll: the OpenGL helpers (cameras, spheres...) for Windows programs,
 # passed on to OpenGL.GLU. Same signatures as in opengl32.py; "q" is a
 # quadric made by gluNewQuadric.
-from pywin.dlls import Dll
+from pywin.dlls import Dll, LAYOUT32
 from pywin.dlls.opengl32 import _read_args, bind
 
 dll = Dll("glu32")
@@ -29,6 +29,7 @@ def _wrap(name, sig):
 
 for _name, _sig in SIGNATURES.items():
     dll.functions[_name] = (_wrap(_name, _sig), 0)
+    LAYOUT32["glu32!" + _name] = _sig.replace("q", "u")      # q: a quadric handle here
 
 
 @dll(0)

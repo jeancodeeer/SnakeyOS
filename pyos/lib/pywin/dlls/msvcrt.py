@@ -157,7 +157,7 @@ def _open(p, name, mode):
 @dll(3)
 def fopen_s(p, out, name, mode):
     fp = fopen(p, name, mode)
-    mem.put64(out, fp)
+    p.put_ptr(out, fp)
     return 0 if fp else 2
 
 
@@ -1077,8 +1077,8 @@ def ctime(p, t):
 @dll(5)
 def __getmainargs(p, argc, argv, envp, wildcard, info):
     mem.put32(argc, len(p.argv))
-    mem.put64(argv, _argv(p))
-    mem.put64(envp, _env(p))
+    p.put_ptr(argv, _argv(p))
+    p.put_ptr(envp, _env(p))
     return 0
 
 
@@ -1091,7 +1091,7 @@ def _argv(p):
         for k, a in enumerate(p.argv):
             s = p.heap.alloc(len(a.encode()) + 1)
             mem.put_cstr(s, a)
-            mem.put64(table + 8 * k, s)
+            p.put_ptr(table + p.psize * k, s)
         p.state["argv"] = table
     return p.state["argv"]
 
@@ -1114,7 +1114,7 @@ def __p___argc(p):
 def __p___argv(p):
     if "argvp" not in p.state:
         p.state["argvp"] = p.heap.alloc(8)
-        mem.put64(p.state["argvp"], _argv(p))
+        p.put_ptr(p.state["argvp"], _argv(p))
     return p.state["argvp"]
 
 
@@ -1150,21 +1150,21 @@ dll.alias("_unlock_file", "_configure_narrow_argv")
 def _initterm(p, start, end):
     """Call each function in a table: the C and C++ initialisers."""
     while start < end:
-        fn = mem.u64(start)
+        fn = p.ptr(start)
         if fn:
             p.call(fn)
-        start += 8
+        start += p.psize
 
 
 @dll(2)
 def _initterm_e(p, start, end):
     while start < end:
-        fn = mem.u64(start)
+        fn = p.ptr(start)
         if fn:
             r = _i32(p.call(fn))
             if r:
                 return r
-        start += 8
+        start += p.psize
     return 0
 
 

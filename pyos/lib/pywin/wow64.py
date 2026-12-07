@@ -101,11 +101,9 @@ class Code:
 
 def _enter32(c, cur, gdtr, idtr):
     a = cpu.Asm()
+    a.code = c.b                                        # both write into the same bytes
     for r in HOST_SAVED:
         a.push(r)
-    c.b += a.code
-    a.code = bytearray()
-    a.code = c.b
     a.r11_from(cur)                                     # r11 = the context in use
     a.store(HOST_RSP, RSP)
     c.r11(b"\x0f\xae", 0, HOST_FX, 0x49)                 # fxsave64 [r11+HOST_FX]
@@ -329,7 +327,7 @@ def is_cdecl(label):
 
 def width(kind):
     """Stack slots (4 bytes) an argument of this kind takes: d (double) and q (64-bit) take two."""
-    return 2 if kind in "dlQ" else 1
+    return 2 if kind in "dq" else 1
 
 
 def layout_from_sig(sig):
