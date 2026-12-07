@@ -3,6 +3,7 @@ Windows programs and draw with OpenGL into a Surface.
 
     python tools/test_pywin.py
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -160,7 +161,12 @@ def dll_argument_counts():
 def main():
     wrong = dll_argument_counts()
     check("DLL functions take the number of arguments they declare", not wrong, wrong)
-    subprocess.run([sys.executable, str(ROOT / "tools" / "build.py"), "--fs"], check=True, capture_output=True)
+    # 32-bit test programs, written by tools/pe32.py, go into the image as /share/pywin/pruebas32
+    import pe32
+    extra = ROOT / "build" / "extra32"
+    pe32.write_all(extra / "share" / "pywin" / "pruebas32")
+    env = dict(os.environ, PYOS_EXTRA=os.pathsep.join(filter(None, [os.environ.get("PYOS_EXTRA"), str(extra)])))
+    subprocess.run([sys.executable, str(ROOT / "tools" / "build.py"), "--fs"], check=True, capture_output=True, env=env)
     m = T.Machine(make_disk(ROOT / "build" / "test-disk.img"))
     try:
         m.until(T.PROMPT, 90)
@@ -187,6 +193,24 @@ def main():
         out = m.cmd("pywin.run('/share/pywin/ejemplos/colores.exe')", 60)
         check("console colours, the registry and special folders", "registro: Numero = 7" in out
               and "Documentos: C:\\Documentos" in out and "\x1b[91m" in out, out)
+        out = m.cmd("pywin.process.Process('/share/pywin/pruebas32/hola32.exe').run()", 90)
+        check("32-bit: WriteConsoleA, printf with doubles and 64-bit numbers, sqrt in ST0, qsort callback",
+              "Hola desde un .exe de 32 bits!" in out and "printf: 42 texto 3.14 1234567890123" in out
+              and "sqrt(2) = 1.414" in out and "qsort: 10 20 30 40 50" in out, out)
+        check("32-bit: SEH through FS:[0] (continue, and RtlUnwind to an __except block), a thread, exit code",
+              "SEH: manejador llamado 1 vez" in out and "SEH: __except alcanzado" in out
+              and "hilo: codigo 42" in out and out.strip().endswith("7"), out)
+        out = m.cmd("pywin.run('/share/pywin/pruebas32/mensaje32.exe')", 60)
+        check("32-bit: MessageBoxA", "[PyWin32] Hola desde Win32 de 32 bits" in out, out)
+        m.cmd("class NoWindows(pywin.process.Console):\n    def open_window(self, w):\n        pass\n", 10)
+        out = m.cmd("pywin.process.Process('/share/pywin/pruebas32/ventana32.exe', ui=NoWindows()).run()", 90)
+        check("32-bit: a window: RegisterClassExA, WndProc callbacks, CREATESTRUCT, the message loop",
+              "WM_CREATE: ancho" in out and "WM_USER: cerrando la ventana" in out and "WM_DESTROY" in out
+              and "bucle de mensajes terminado: 5" in out, out)
+        out = m.cmd("pywin.process.Process('/share/pywin/pruebas32/fallo32.exe').run()", 60)
+        out2 = m.cmd("pywin.run('/share/pywin/ejemplos/mensaje.exe')", 60)
+        check("32-bit: a CPU fault stops only the program; 64-bit programs still run after it",
+              "antes del fallo" in out and "invalid opcode" in out and "[PyWin] Hola desde Win32" in out2, out + out2)
         out = m.cmd("from desktop.apps.pywin import check as c, find_programs as f; "
                     "[(p.rsplit('/', 1)[-1], c(p)['missing']) for p in f() if '/ejemplos/' in p]", 120)
         check("PyWin has every function the example programs use",

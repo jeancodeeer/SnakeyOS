@@ -40,7 +40,7 @@ Turn the machine on. GRUB loads PyKernel, the CPU goes to 64-bit mode, a Python 
 - a **desktop** with windows, a dock, a launcher, desktop icons, right-click menus, folders, a trash can, a login screen and wallpapers;
 - **34 apps**, every one a `.py` file drawing with pygame — a web browser with its own HTML/CSS engine, files, terminal, code editor, music, paint, games, and the everyday Windows apps rebuilt (Notepad, a word processor, a spreadsheet, slides, Solitaire…);
 - **OpenGL 1.x** drawn by software, with PyOpenGL's names, so PyOpenGL + pygame programs run unchanged;
-- **PyWin**, a small Wine: it loads Windows x64 programs and runs them, consoles and windows, threads, DLLs, C++ exceptions, OpenGL — and DOOM.
+- **PyWin**, a small Wine: it loads Windows x64 and 32-bit x86 programs and runs them, consoles and windows, threads, DLLs, C++ exceptions, OpenGL — and DOOM.
 
 <p align="center">
   <img src="docs/screenshots/pyos-launcher.png" alt="The SnakeyOS launcher: every app with its icon, a search box and power buttons, over the desktop" width="48%">
@@ -68,7 +68,7 @@ Operating systems written in high-level languages exist (Singularity in C#, Redo
 **Honest limits**
 - **Speed.** It is Python (MicroPython) all the way. Pixel loops use viper (MicroPython's native code), but QEMU without KVM runs the 3D demo at a few frames per second.
 - **Hardware.** Tested in QEMU. Drivers exist for real devices (AHCI, NVMe, xHCI USB, e1000, RTL8139, virtio, AC'97), but SnakeyOS has not been tried on many real PCs.
-- **PyWin** runs 64-bit programs only. Threads are real but take turns. There is no DirectX, no Windows networking (`ws2_32`) and no dialog boxes from resources. A program that computes without calling Windows holds the desktop until it does.
+- **PyWin** runs 32-bit programs in a WOW64-style mode whose Windows functions still read 64-bit structure layouts in places. Threads are real but take turns. There is no DirectX, no Windows networking (`ws2_32`) and no dialog boxes from resources. A program that computes without calling Windows holds the desktop until it does.
 - **No C of its own**: the kernel is Rust, everything above it is Python — the WebP, MP3, AAC and H.264 decoders too. Only MicroPython's VM and QuickJS (until the JavaScript engine in Python is done) are C.
 - **Python** is MicroPython 1.25, not CPython: C extensions (numpy…) do not load.
 - **The browser** draws HTML and CSS but does not run JavaScript.

@@ -6,7 +6,8 @@ PyWin's 32-bit mode (pyos/lib/pywin/wow64.py) without a C compiler.
 writes hola32.exe (console: WriteConsoleA, printf with doubles and 64-bit
 numbers, sqrt in ST0, qsort calling back, SEH continue and __except,
 a thread), mensaje32.exe (MessageBoxA) and ventana32.exe (a window with
-its WndProc, the message loop, PostMessage, DestroyWindow, PostQuitMessage).
+its WndProc, the message loop, PostMessage, DestroyWindow, PostQuitMessage)
+and fallo32.exe (a CPU fault in 32-bit code: only the program stops).
 
 Asm is a tiny i386 assembler: raw bytes plus labels; `abs` places a 32-bit
 address (with a relocation, so the loader may move the program) and `rel`
@@ -415,7 +416,20 @@ def ventana32():
     return pe(a, "start", gui=True)
 
 
-PROGRAMS = {"hola32.exe": hola32, "mensaje32.exe": mensaje32, "ventana32.exe": ventana32}
+def fallo32():
+    """A CPU fault (ud2) in 32-bit code: PyWin must stop the program, not the machine."""
+    a = Asm()
+    a.label("start")
+    a.push("text")
+    a.cdecl("msvcrt.dll", "printf", 1)
+    a.raw(0x0F, 0x0B)                               # ud2
+    a.push(0)
+    a.call("kernel32.dll", "ExitProcess")
+    a.string("text", "antes del fallo\n")
+    return pe(a, "start")
+
+
+PROGRAMS = {"hola32.exe": hola32, "mensaje32.exe": mensaje32, "ventana32.exe": ventana32, "fallo32.exe": fallo32}
 
 
 def write_all(folder):

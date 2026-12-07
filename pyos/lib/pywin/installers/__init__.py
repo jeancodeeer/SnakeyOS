@@ -11,7 +11,7 @@
 #   .zip, zip self-extractors         the archive's files
 #
 # Others are recognised and explained (NSIS, Inno Setup, 7-Zip, WiX Burn,
-# InstallShield): those go on running in PyWin when they are 64-bit.
+# InstallShield): those go on running in PyWin (64-bit, or 32-bit in its WOW64 mode).
 #
 #   info = detect(path)       {"kind", "label", "bits", "can_unpack", "note"}
 #   result = unpack(path, info, dest)
