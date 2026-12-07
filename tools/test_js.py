@@ -62,6 +62,13 @@ ISO = """<!doctype html><html><head><title>Otra</title></head><body><p id="r">si
 <script>document.getElementById("r").textContent = "iso:" + typeof [].marca + "," + typeof n + "," + typeof visitas;</script>
 </body></html>"""
 
+# 5000 nested <div>, and scripts that nest too deeply or chain thousands of terms
+DEEP = ("<!doctype html><html><head><title>Hondo</title></head><body><p>arriba</p>" + "<div>" * 5000 + "fondo"
+        + "</div>" * 5000 + "<p id=r>-</p><script>let r = []; try { eval('['.repeat(5000)) } catch (e) "
+        "{ r.push(e.name, /anidaci/.test(e.message)) } try { JSON.stringify(JSON.parse('['.repeat(5000) + "
+        "']'.repeat(5000))) } catch (e) { r.push(e.name) } r.push(eval(Array(3001).join('1+') + '0'));"
+        "document.getElementById('r').textContent = r.join(' ');</script><p>final</p></body></html>")
+
 VUE = """<!doctype html><html><head><title>Vue</title></head><body>
 <div id="app"><h1>{{ t }}</h1><p>total {{ items.length }}</p><button id="add" type="button" @click="items.push('x')">Agregar</button>
 <ul><li v-for="x in items">{{ x }}</li></ul></div>
@@ -141,6 +148,7 @@ def main():
         (d / "datos.json").write_text('{"frutas": ["manzana", "pera", "uva"]}')
         (d / "externo.js").write_text('document.getElementById("ext").textContent = "externo: OK";')
         (d / "iso.html").write_text(ISO)
+        (d / "deep.html").write_text(DEEP)
         have_react = npm(d, "react", "18.3.1", "umd/react.production.min.js", "react.js") and \
             npm(d, "react-dom", "18.3.1", "umd/react-dom.production.min.js", "react-dom.js")
         have_vue = npm(d, "vue", "3.5.13", "dist/vue.global.prod.js", "vue.js")
@@ -189,6 +197,12 @@ def main():
             check("page: fetch() and JSON", "manzana, pera, uva" in out, out[-400:])
             check("page: setTimeout()", "temporizador: OK" in out, out[-400:])
             check("page: localStorage and an external script", "visitas: 1" in out and "externo: OK" in out, out[-400:])
+            m.cmd("q = load(%r)" % (base + "deep.html"), 600)
+            out = m.cmd("t = text(q); print(len(t), repr(t[:7]), repr(t[-30:]))", 60)
+            check("page: 5000 nested elements and scripts with deep nesting: no crash, the text is there",
+                  "'arriba'" in out and "fondo" in out and "final" in out and "SyntaxError true RangeError 3000" in out,
+                  out[-400:])
+            m.cmd("q.close()", 30)
             m.cmd("q = load(%r)" % (base + "iso.html"), 120)           # a second tab, while the first stays open
             out = m.cmd("print(repr(text(q)))", 60)
             check("tabs: a second page does not see the first one's globals or Array.prototype",

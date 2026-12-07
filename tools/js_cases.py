@@ -215,6 +215,48 @@ true true true true
 5 5 NaN NaN NaN 31 NaN 0 -Infinity
 -Infinity -Infinity -Infinity Infinity -Infinity -Infinity -3.141592653589793 -Infinity -Infinity
 '''),
+    ("deep", r'''// long and deeply nested code and data: long chains work, too much nesting is an error, never a crash
+const terms = n => Array.from({ length: n }, (_, i) => String(i + 1));
+print(eval(terms(3000).join("+")), eval("'a'" + "+'b'".repeat(2000)).length, eval(terms(2000).join("-")));
+print(eval(terms(500).join("&&")), eval("0" + "||0".repeat(500) + "||7"), eval("null" + "??null".repeat(500) + "??8"));
+print(eval("1" + "&&1".repeat(300) + "&&0&&x.y"), eval("[1].concat([2])" + ".concat([3])".repeat(400) + ".length"));
+var o = { n: 0, f() { this.n++; return this; } };
+print(eval("o" + ".f()".repeat(800) + ".n"), eval("(" + "[[".repeat(5) + "7" + "]]".repeat(5) + ")" + "[0]".repeat(10)));
+var X, r; function pick(x) { X = x; return eval(Array.from({ length: 300 }, (_, i) => "if (X === " + i + ") r = " + (i * 2) + ";").join(" else ") + " else r = -1; r"); }
+print(pick(0), pick(64), pick(65), pick(200), pick(299), pick(300));
+let ifs = 0; for (const x of [1, 100, 250]) { if (x < 0) ifs = -1; else if (x < 50) ifs += 1; else if (x < 200) ifs += 10; else ifs += 100; } print(ifs);
+for (const src of ["(".repeat(5000) + "1" + ")".repeat(5000), "[".repeat(5000) + "]".repeat(5000), "-".repeat(5000) + "1",
+                   "{".repeat(5000) + "}".repeat(5000), "x = ".repeat(3000) + "1", "1" + "**1".repeat(3000), "f(".repeat(3000) + ")".repeat(3000),
+                   "(function(){ return ".repeat(500) + "1" + "})()".repeat(500), "0?0:".repeat(3000) + "1"]) {
+  try { eval(src); print("no error"); } catch (e) { print(e.name, /anidaci/.test(e.message)); }
+}
+const deep = JSON.parse("[".repeat(3000) + "]".repeat(3000));
+let d = 0; for (let a = deep; a.length; a = a[0]) d++; print("JSON.parse", d);
+try { JSON.stringify(deep); print("no error"); } catch (e) { print(e.name); }
+const mid = JSON.parse("[".repeat(40) + "1" + "]".repeat(40)); print(JSON.stringify(mid).length, JSON.stringify(JSON.parse(JSON.stringify({ a: { b: { c: [1, { d: 2 }] } } }))));
+function down(n) { return n ? down(n - 1) + 1 : 0; }
+try { down(1e6); } catch (e) { print(e.name, e.message); } print(down(50));
+''', r'''4501500 2001 -2000998
+500 7 8
+0 402
+800 7
+0 128 130 400 598 -1
+111
+SyntaxError true
+SyntaxError true
+SyntaxError true
+SyntaxError true
+SyntaxError true
+SyntaxError true
+SyntaxError true
+SyntaxError true
+SyntaxError true
+JSON.parse 2999
+RangeError
+81 {"a":{"b":{"c":[1,{"d":2}]}}}
+RangeError Maximum call stack size exceeded
+50
+'''),
 ]
 
 # Realms: each js.Context has its own global object and built-ins. Python source (the guest runs it too):
@@ -312,6 +354,17 @@ attempt("selectors", () => {
   check("getElementsByTagName", document.getElementsByTagName("LI").length, 4);
   check("body children", document.body.children[0].id, "a");
   let bad = "no"; try { document.querySelector("a[["); } catch (e) { bad = e.name; } check("bad selector", bad, "SyntaxError");
+});
+attempt("deep DOM", () => {
+  // 3000 nested elements made by a script: no crash; text, HTML and queries still work
+  const top = document.createElement("div"); let cur = top;
+  for (let i = 0; i < 3000; i++) { const c = document.createElement("div"); cur.appendChild(c); cur = c; }
+  cur.textContent = "fondo";
+  check("deep: textContent", top.textContent, "fondo");
+  check("deep: innerHTML", top.innerHTML.length, 3000 * 11 + 5);
+  check("deep: querySelectorAll", top.querySelectorAll("div").length, 3000);
+  let r = "ok"; try { top.cloneNode(true); } catch (e) { r = e.name; } check("deep: cloneNode copies or says RangeError", r === "ok" || r === "RangeError", true);
+  document.body.appendChild(top); document.body.removeChild(top);
 });
 attempt("classList", () => {
   a.classList.add("z"); a.classList.remove("x"); a.classList.toggle("y");

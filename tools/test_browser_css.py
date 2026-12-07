@@ -93,6 +93,13 @@ def main():
     check("flex: a fixed item and one that takes the rest, side by side", words.get("dos", 0) >= 200, words)
     d = styled('<details id=d><summary>Mas</summary><p id=p>oculto</p></details>', '')
     check("<details> closed until clicked", by_id(d, "p").style["display"] == "none")
+    # 5000 nested elements: parsed (nesting stops at html.MAX_DEPTH), styled and laid out, nothing lost
+    deep = "<p>arriba</p>" + "<div class=d><span>x</span>" * 5000 + "fondo" + "</div>" * 5000 + "<p>final</p>"
+    d = styled(deep, ".d { padding-left: 1px } .d span { color: red }", 800)
+    lay = layout.Layout(FakePage(), 800).run(d)
+    words = [it.data for it in lay.items if it.kind == "text"]
+    check("5000 nested <div>: no crash, all the text laid out", words[:1] == ["arriba"] and words[-1] == "final"
+          and any("fondo" in w for w in words) and sum(w.count("x") for w in words) == 5000, (len(words), words[-3:]))
     surf = svg.render_text(b'<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2">'
                            b'<circle cx="12" cy="12" r="9"/></svg>', 48, 48)
     ring = surf.get_at((24, 6))[3] > 100 and surf.get_at((24, 24))[3] == 0

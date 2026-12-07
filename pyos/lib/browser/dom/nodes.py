@@ -172,27 +172,32 @@ def _esc_attr(t):
 
 
 def serialize(n, out):
-    nt = n.nt
-    if nt == 3:
-        p = n.parent
-        out.append(n.data if p is not None and p.tag in RAW else _esc_text(n.data))
-        return
-    if nt == 8:
-        out.append("<!--" + n.data + "-->")
-        return
-    if nt != 1:
-        for k in n.kids:
-            serialize(k, out)
-        return
-    out.append("<" + n.tag)
-    for k, v in n.attrs.items():
-        out.append(' %s="%s"' % (k, _esc_attr(v)))
-    out.append(">")
-    if n.tag in VOID:
-        return
-    for k in (n.content.kids if n.content is not None else n.kids):
-        serialize(k, out)
-    out.append("</" + n.tag + ">")
+    """n as HTML text, into the list out (a loop with its own stack: a script can nest any depth)."""
+    work = [n]
+    while work:
+        n = work.pop()
+        if type(n) is str:                     # a closing tag waiting for its children
+            out.append(n)
+            continue
+        nt = n.nt
+        if nt == 3:
+            p = n.parent
+            out.append(n.data if p is not None and p.tag in RAW else _esc_text(n.data))
+            continue
+        if nt == 8:
+            out.append("<!--" + n.data + "-->")
+            continue
+        if nt != 1:
+            work.extend(reversed(n.kids))
+            continue
+        out.append("<" + n.tag)
+        for k, v in n.attrs.items():
+            out.append(' %s="%s"' % (k, _esc_attr(v)))
+        out.append(">")
+        if n.tag in VOID:
+            continue
+        work.append("</" + n.tag + ">")
+        work.extend(reversed(n.content.kids if n.content is not None else n.kids))
 
 
 def html_of(n, outer=False):
@@ -298,11 +303,13 @@ def text_of(n):
 
 
 def _text_into(n, out):
-    for c in n.kids:
+    work = list(reversed(n.kids))
+    while work:                                # a loop: a script can nest any depth
+        c = work.pop()
         if c.nt == 3:
             out.append(c.data)
         elif c.nt == 1 or c.nt == 11:
-            _text_into(c, out)
+            work.extend(reversed(c.kids))
 
 
 def set_text(n, v):
@@ -337,6 +344,8 @@ def to_nodes(args):
 def clone(n, deep):
     w = S.w
     nt = n.nt
+    if deep and rt.too_deep():
+        rt.throw_range("cloneNode: demasiada anidación")
     if nt == 3:
         c = text_node(n.data)
     elif nt == 8:
@@ -365,9 +374,11 @@ def clone(n, deep):
 
 
 def all_nodes(root, out):
-    out.append(root)
-    for c in root.kids:
-        all_nodes(c, out)
+    work = [root]
+    while work:                                # a loop: a script can nest any depth
+        n = work.pop()
+        out.append(n)
+        work.extend(reversed(n.kids))
     return out
 
 

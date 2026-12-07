@@ -6,6 +6,7 @@
 # out side by side. Everything is measured with the 8x16 VGA font (scaled
 # x2 for big headings).
 from browser import css
+from js.rt import too_deep
 
 CHAR_W, CHAR_H = 8, 18          # rough sizes, only where nothing better is known
 LINK_COLOR = (6, 69, 173)
@@ -141,6 +142,10 @@ class Layout:
         disp = st.get("display", "block")
         if disp == "none":
             return 0
+        if too_deep():
+            # nested too deeply for Python's stack (a script can build any depth): the text of
+            # what is left, in lines, without its boxes
+            return self.inline(_texts(node, href), x, y, max(8, avail), st, None)
         if hidden(st):
             return 0
         if st.get("visibility") == "hidden" and disp != "block":
@@ -777,6 +782,19 @@ class Layout:
                     self.items.append(Item("border", cx, cy, cw, row_h, color=(160, 160, 160), extra=(1, 1, 1, 1)))
             cy += row_h + spacing
         return cy - y
+
+
+def _texts(node, href):
+    """The text nodes under node, in order, as an inline run (in a loop: the tree is deep)."""
+    out = []
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.tag is None:
+            out.append((n, href))
+        elif not hidden(n.style or {}) and (n.style or {}).get("display") != "none" and n.tag not in ("script", "style"):
+            stack.extend(reversed(n.children))
+    return out
 
 
 def _styled_button(st):
