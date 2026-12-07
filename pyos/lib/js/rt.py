@@ -11,6 +11,70 @@ try:
 except NameError:                   # MicroPython
     RecursionError = RuntimeError
 
+# ---- how deep the engine may go in Python's stack ----
+# Deeply nested code or data (a + b + ... with thousands of terms, [[[[...]]]], 5000
+# nested elements) would make the recursive parts of the engine recurse that deep.
+# MicroPython stops a Python recursion with RuntimeError only at the very end of the
+# stack, and some C code (the compiler of the generated Python, for one) does not
+# check at all: past that point the machine crashes ("FATAL: uncaught NLR"). So the
+# recursive parts ask too_deep() first and give up cleanly while there is room left.
+try:
+    from micropython import stack_use as _stack_use
+except ImportError:
+    _stack_use = None
+try:
+    from _thread import get_ident as _thread_id
+except ImportError:
+    _thread_id = None
+_STACK_ROOM = {}            # thread -> bytes of stack Python can use in it (each thread has its own size)
+
+
+def _probe_stack():
+    """How much stack Python can use in this thread (it recurses until MicroPython stops it)."""
+    deepest = [0]
+
+    def down():
+        u = _stack_use()
+        if u > deepest[0]:
+            deepest[0] = u
+        down()
+    try:
+        down()
+    except RecursionError:
+        pass
+    return deepest[0]
+
+
+def is_recursion(e):
+    """MicroPython has no RecursionError: its RuntimeError says so (others are other troubles)."""
+    return RecursionError is not RuntimeError or "recursion" in str(e)
+
+
+def stack_left():
+    """Bytes of native stack Python may still use in this thread (an estimate on CPython)."""
+    if _stack_use is None:
+        return 0 if _too_deep_cpython() else 1 << 30
+    k = _thread_id() if _thread_id is not None else 0
+    most = _STACK_ROOM.get(k)
+    if most is None:
+        most = _STACK_ROOM[k] = _probe_stack()
+    return most - _stack_use()
+
+
+def too_deep():
+    """True when less than 12 KB of stack is left: time to stop nesting (parsing, JSON, the DOM)."""
+    return stack_left() < 12288
+
+
+def _too_deep_cpython():
+    import sys
+    try:
+        sys._getframe(min(3000, sys.getrecursionlimit() // 2))
+        return True
+    except ValueError:
+        return False
+
+
 INF = float("inf")
 NAN = float("nan")
 MAX_SAFE = 9007199254740991
@@ -493,7 +557,7 @@ def catch(e):
     if isinstance(e, Control) or isinstance(e, KeyboardInterrupt) or isinstance(e, GeneratorExit) or \
             isinstance(e, SystemExit):
         raise e
-    if isinstance(e, RecursionError):
+    if isinstance(e, RecursionError) and is_recursion(e):
         return make_error("RangeError", "Maximum call stack size exceeded")
     if isinstance(e, MemoryError):
         return make_error("RangeError", "out of memory")

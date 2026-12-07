@@ -222,7 +222,9 @@ class Context:
             raise Error("script stopped: it ran too long\n" + str(e.why))
         except rt.JSThrow as e:
             raise Error(_error_text(e))
-        except RecursionError:
+        except RecursionError as e:
+            if not rt.is_recursion(e):
+                raise Error("InternalError: %s" % e)
             raise Error("RangeError: Maximum call stack size exceeded")
         except (rt.BreakTo, rt.ContinueTo, rt.GenReturn):
             raise Error("SyntaxError: illegal break or continue")

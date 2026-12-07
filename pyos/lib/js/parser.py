@@ -3,6 +3,15 @@
 #
 #   tree = parse(source)          a Node("Program"); raises JSSyntaxError
 from js.lexer import Lexer, JSSyntaxError
+from js.rt import too_deep
+
+# How deeply expressions and statements may nest. Each level costs the parser several
+# Python calls and the generated Python a few levels of nesting, which MicroPython's
+# compiler handles recursively in C without checking the stack; past this the script
+# is refused with a SyntaxError instead of crashing the machine. (Long chains of the
+# same operator, a + b + c..., a.b().c().d()..., if / else if... do not nest.)
+MAX_DEPTH = 100
+NESTING = "demasiada anidación"
 
 
 class Node:
@@ -40,6 +49,7 @@ class Parser:
         self.in_async = False
         self.strict = False
         self.labels = []
+        self.depth = 0
         self._advance(True)
 
     # ---- tokens ----
@@ -126,10 +136,16 @@ class Parser:
             self.tok = self.lx.token(False)
 
     def save(self):
-        return (self.lx.i, self.tok, self.prev)
+        return (self.lx.i, self.tok, self.prev, self.depth)
 
     def restore(self, st):
-        self.lx.i, self.tok, self.prev = st
+        self.lx.i, self.tok, self.prev, self.depth = st
+
+    def deeper(self):
+        """One more level of nesting (the caller takes it back with self.depth -= 1)."""
+        d = self.depth = self.depth + 1
+        if d > MAX_DEPTH or (d & 3 == 0 and too_deep()):
+            self.error(NESTING)
 
     def ident(self):
         t = self.tok
@@ -168,140 +184,159 @@ class Parser:
 
     # ---- statements ----
     def statement(self):
-        t = self.tok
-        pos = t[2]
-        k, v = t[0], t[1]
-        if k == "p":
-            if v == "{":
-                return self.block()
-            if v == ";":
-                self.next()
-                return Node("Empty", pos)
-        elif k == "name":
-            if v == "var" or v == "const":
-                return self.var_statement()
-            if v == "let":
-                st = self.save()
-                self.next()
-                if self.tok[0] == "name" and self.tok[1] not in ("in", "instanceof", "of") or \
-                        self.is_p("[") or self.is_p("{"):
-                    self.restore(st)
-                    return self.var_statement()
-                self.restore(st)
-            if v == "function":
-                return self.function(True, False, pos)
-            if v == "async":
-                st = self.save()
-                self.next()
-                if self.is_name("function") and not self.tok[4]:
-                    self.restore(st)
-                    return self.function(True, True, pos)
-                self.restore(st)
-            if v == "class":
-                return self.class_(True)
-            if v == "if":
-                self.next()
-                self.expect("(")
-                test = self.expression()
-                self.expect(")")
-                cons = self.statement()
-                alt = self.statement() if self.eat_name("else") else None
-                return Node("If", pos, test=test, cons=cons, alt=alt)
-            if v == "for":
-                return self.for_statement()
-            if v == "while":
-                self.next()
-                self.expect("(")
-                test = self.expression()
-                self.expect(")")
-                body = self.loop_body()
-                return Node("While", pos, test=test, body=body)
-            if v == "do":
-                self.next()
-                body = self.loop_body()
-                if not self.eat_name("while"):
-                    self.error("expected while")
-                self.expect("(")
-                test = self.expression()
-                self.expect(")")
-                self.eat(";")
-                return Node("DoWhile", pos, test=test, body=body)
-            if v == "return":
-                if not self.in_function:
-                    self.error("return outside a function")
-                self.next()
-                arg = None
-                if not (self.is_p(";") or self.is_p("}") or self.tok[4] or self.tok[0] == "eof"):
-                    arg = self.expression()
-                self.semicolon()
-                return Node("Return", pos, arg=arg)
-            if v == "break" or v == "continue":
-                self.next()
-                label = None
-                if self.tok[0] == "name" and not self.tok[4] and self.tok[1] not in RESERVED:
-                    label = self.next()[1]
-                self.semicolon()
-                return Node("Break" if v == "break" else "Continue", pos, label=label)
-            if v == "throw":
-                self.next()
-                if self.tok[4]:
-                    self.error("a line break after throw")
-                arg = self.expression()
-                self.semicolon()
-                return Node("Throw", pos, arg=arg)
-            if v == "try":
-                return self.try_statement()
-            if v == "switch":
-                return self.switch_statement()
-            if v == "with":
-                if self.strict:
-                    self.error("Strict mode code may not include a with statement")
-                self.next()
-                self.expect("(")
-                obj = self.expression()
-                self.expect(")")
-                body = self.statement()
-                return Node("With", pos, obj=obj, body=body)
-            if v == "debugger":
-                self.next()
-                self.semicolon()
-                return Node("Empty", pos)
-            if v == "import":
-                st = self.save()
-                self.next()
-                if not (self.is_p("(") or self.is_p(".")):
-                    self.error("import declarations need a module loader (not supported)")
-                self.restore(st)
-            if v == "export":
-                self.next()
-                if self.eat_name("default"):
-                    if self.is_name("function") or self.is_name("class") or self.is_name("async"):
-                        return self.statement()
-                    e = self.assign()
-                    self.semicolon()
-                    return Node("Expr", pos, e=e)
-                if self.is_p("{") or self.is_p("*"):
-                    self.error("export lists need a module loader (not supported)")
-                return self.statement()
-            # a label?
-            if v not in RESERVED:
-                st = self.save()
-                self.next()
-                if self.is_p(":"):
+        self.deeper()
+        try:
+            t = self.tok
+            pos = t[2]
+            k, v = t[0], t[1]
+            if k == "p":
+                if v == "{":
+                    return self.block()
+                if v == ";":
                     self.next()
-                    self.labels.append(v)
-                    try:
-                        if self.is_name("function"):
-                            body = self.function(True, False, self.tok[2])
+                    return Node("Empty", pos)
+            elif k == "name":
+                if v == "var" or v == "const":
+                    return self.var_statement()
+                if v == "let":
+                    st = self.save()
+                    self.next()
+                    if self.tok[0] == "name" and self.tok[1] not in ("in", "instanceof", "of") or \
+                            self.is_p("[") or self.is_p("{"):
+                        self.restore(st)
+                        return self.var_statement()
+                    self.restore(st)
+                if v == "function":
+                    return self.function(True, False, pos)
+                if v == "async":
+                    st = self.save()
+                    self.next()
+                    if self.is_name("function") and not self.tok[4]:
+                        self.restore(st)
+                        return self.function(True, True, pos)
+                    self.restore(st)
+                if v == "class":
+                    return self.class_(True)
+                if v == "if":
+                    # if ... else if ... else if ...: a loop, so long chains do not nest
+                    first = last = None
+                    while True:
+                        self.next()
+                        self.expect("(")
+                        test = self.expression()
+                        self.expect(")")
+                        cons = self.statement()
+                        node = Node("If", pos, test=test, cons=cons, alt=None)
+                        if last is None:
+                            first = node
                         else:
-                            body = self.statement()
-                    finally:
-                        self.labels.pop()
-                    return Node("Labeled", pos, label=v, body=body)
-                self.restore(st)
-        e = self.expression()
-        self.semicolon()
-        return Node("Expr", pos, e=e)
+                            last.alt = node
+                        last = node
+                        if not self.eat_name("else"):
+                            break
+                        if self.is_name("if"):
+                            pos = self.tok[2]
+                            continue
+                        last.alt = self.statement()
+                        break
+                    return first
+                if v == "for":
+                    return self.for_statement()
+                if v == "while":
+                    self.next()
+                    self.expect("(")
+                    test = self.expression()
+                    self.expect(")")
+                    body = self.loop_body()
+                    return Node("While", pos, test=test, body=body)
+                if v == "do":
+                    self.next()
+                    body = self.loop_body()
+                    if not self.eat_name("while"):
+                        self.error("expected while")
+                    self.expect("(")
+                    test = self.expression()
+                    self.expect(")")
+                    self.eat(";")
+                    return Node("DoWhile", pos, test=test, body=body)
+                if v == "return":
+                    if not self.in_function:
+                        self.error("return outside a function")
+                    self.next()
+                    arg = None
+                    if not (self.is_p(";") or self.is_p("}") or self.tok[4] or self.tok[0] == "eof"):
+                        arg = self.expression()
+                    self.semicolon()
+                    return Node("Return", pos, arg=arg)
+                if v == "break" or v == "continue":
+                    self.next()
+                    label = None
+                    if self.tok[0] == "name" and not self.tok[4] and self.tok[1] not in RESERVED:
+                        label = self.next()[1]
+                    self.semicolon()
+                    return Node("Break" if v == "break" else "Continue", pos, label=label)
+                if v == "throw":
+                    self.next()
+                    if self.tok[4]:
+                        self.error("a line break after throw")
+                    arg = self.expression()
+                    self.semicolon()
+                    return Node("Throw", pos, arg=arg)
+                if v == "try":
+                    return self.try_statement()
+                if v == "switch":
+                    return self.switch_statement()
+                if v == "with":
+                    if self.strict:
+                        self.error("Strict mode code may not include a with statement")
+                    self.next()
+                    self.expect("(")
+                    obj = self.expression()
+                    self.expect(")")
+                    body = self.statement()
+                    return Node("With", pos, obj=obj, body=body)
+                if v == "debugger":
+                    self.next()
+                    self.semicolon()
+                    return Node("Empty", pos)
+                if v == "import":
+                    st = self.save()
+                    self.next()
+                    if not (self.is_p("(") or self.is_p(".")):
+                        self.error("import declarations need a module loader (not supported)")
+                    self.restore(st)
+                if v == "export":
+                    self.next()
+                    if self.eat_name("default"):
+                        if self.is_name("function") or self.is_name("class") or self.is_name("async"):
+                            return self.statement()
+                        e = self.assign()
+                        self.semicolon()
+                        return Node("Expr", pos, e=e)
+                    if self.is_p("{") or self.is_p("*"):
+                        self.error("export lists need a module loader (not supported)")
+                    return self.statement()
+                # a label?
+                if v not in RESERVED:
+                    st = self.save()
+                    self.next()
+                    if self.is_p(":"):
+                        self.next()
+                        self.labels.append(v)
+                        try:
+                            if self.is_name("function"):
+                                body = self.function(True, False, self.tok[2])
+                            else:
+                                body = self.statement()
+                        finally:
+                            self.labels.pop()
+                        return Node("Labeled", pos, label=v, body=body)
+                    self.restore(st)
+            e = self.expression()
+            self.semicolon()
+            return Node("Expr", pos, e=e)
+        finally:
+            self.depth -= 1
 
     def loop_body(self):
         return self.statement()
@@ -620,76 +655,80 @@ class Parser:
         return e
 
     def assign(self, no_in=False):
-        self.as_operand()
-        t = self.tok
-        pos = t[2]
-        if t[0] == "name":
-            v = t[1]
-            if v == "yield" and self.in_gen:
-                self.next()
-                delegate = False
-                arg = None
-                if not self.tok[4]:
-                    delegate = self.eat("*")
-                    if delegate or not (self.tok[0] == "p" and self.tok[1] in (")", "]", "}", ",", ";", ":")
-                                        or self.tok[0] == "eof"):
-                        arg = self.assign(no_in)
-                return Node("Yield", pos, arg=arg, delegate=delegate)
-            if v == "async":
-                st = self.save()
-                self.next()
-                if not self.tok[4]:
-                    if self.tok[0] == "name" and self.tok[1] != "function":
-                        name = self.tok[1]
-                        st2 = self.save()
-                        self.next()
-                        if self.is_p("=>") and not self.tok[4]:
+        self.deeper()
+        try:
+            self.as_operand()
+            t = self.tok
+            pos = t[2]
+            if t[0] == "name":
+                v = t[1]
+                if v == "yield" and self.in_gen:
+                    self.next()
+                    delegate = False
+                    arg = None
+                    if not self.tok[4]:
+                        delegate = self.eat("*")
+                        if delegate or not (self.tok[0] == "p" and self.tok[1] in (")", "]", "}", ",", ";", ":")
+                                            or self.tok[0] == "eof"):
+                            arg = self.assign(no_in)
+                    return Node("Yield", pos, arg=arg, delegate=delegate)
+                if v == "async":
+                    st = self.save()
+                    self.next()
+                    if not self.tok[4]:
+                        if self.tok[0] == "name" and self.tok[1] != "function":
+                            name = self.tok[1]
+                            st2 = self.save()
                             self.next()
-                            return self.arrow_body(pos, [Node("Ident", pos, name=name)], True)
-                        self.restore(st2)
-                    elif self.is_p("("):
-                        # async (a, b) => ... or a call to a function named async
-                        st2 = self.save()
-                        try:
-                            saved_async = self.in_async
-                            self.in_async = True
-                            try:
-                                params = self.params()
-                            finally:
-                                self.in_async = saved_async
                             if self.is_p("=>") and not self.tok[4]:
                                 self.next()
-                                return self.arrow_body(pos, params, True)
-                        except JSSyntaxError:
-                            pass
-                        self.restore(st2)
-                self.restore(st)
-            elif v not in RESERVED:
-                st = self.save()
-                self.next()
-                if self.is_p("=>") and not self.tok[4]:
+                                return self.arrow_body(pos, [Node("Ident", pos, name=name)], True)
+                            self.restore(st2)
+                        elif self.is_p("("):
+                            # async (a, b) => ... or a call to a function named async
+                            st2 = self.save()
+                            try:
+                                saved_async = self.in_async
+                                self.in_async = True
+                                try:
+                                    params = self.params()
+                                finally:
+                                    self.in_async = saved_async
+                                if self.is_p("=>") and not self.tok[4]:
+                                    self.next()
+                                    return self.arrow_body(pos, params, True)
+                            except JSSyntaxError:
+                                pass
+                            self.restore(st2)
+                    self.restore(st)
+                elif v not in RESERVED:
+                    st = self.save()
                     self.next()
-                    return self.arrow_body(pos, [Node("Ident", pos, name=v)], False)
-                self.restore(st)
-        left = self.conditional(no_in)
-        if left.t == "ArrowParams":
-            if not self.is_p("=>"):
-                self.unexpected()
-            self.next()
-            return self.arrow_body(pos, left.params, False)
-        t = self.tok
-        if t[0] == "p" and t[1] in ASSIGN_OPS:
-            op = t[1]
-            if op == "=":
-                target = self.to_pattern(left) if left.t in ("Array", "Object") else left
-            else:
-                target = left
-            if target.t not in ("Ident", "Member", "ArrayPattern", "ObjectPattern"):
-                self.error("invalid assignment target", left.pos)
-            self.next()
-            value = self.assign(no_in)
-            return Node("Assign", pos, op=op, target=target, value=value)
-        return left
+                    if self.is_p("=>") and not self.tok[4]:
+                        self.next()
+                        return self.arrow_body(pos, [Node("Ident", pos, name=v)], False)
+                    self.restore(st)
+            left = self.conditional(no_in)
+            if left.t == "ArrowParams":
+                if not self.is_p("=>"):
+                    self.unexpected()
+                self.next()
+                return self.arrow_body(pos, left.params, False)
+            t = self.tok
+            if t[0] == "p" and t[1] in ASSIGN_OPS:
+                op = t[1]
+                if op == "=":
+                    target = self.to_pattern(left) if left.t in ("Array", "Object") else left
+                else:
+                    target = left
+                if target.t not in ("Ident", "Member", "ArrayPattern", "ObjectPattern"):
+                    self.error("invalid assignment target", left.pos)
+                self.next()
+                value = self.assign(no_in)
+                return Node("Assign", pos, op=op, target=target, value=value)
+            return left
+        finally:
+            self.depth -= 1
 
     def conditional(self, no_in):
         test = self.binary(0, no_in)
@@ -724,7 +763,9 @@ class Parser:
                     break
             self.next()
             if op == "**":
+                self.deeper()
                 right = self.binary(prec - 1, no_in)         # right to left
+                self.depth -= 1
             else:
                 right = self.binary(prec, no_in)
             if op in ("&&", "||", "??"):
@@ -741,11 +782,15 @@ class Parser:
             v = t[1]
             if v in ("!", "~", "+", "-"):
                 self.next()
+                self.deeper()
                 arg = self.unary()
+                self.depth -= 1
                 return Node("Unary", pos, op=v, arg=arg)
             if v in ("++", "--"):
                 self.next()
+                self.deeper()
                 arg = self.unary()
+                self.depth -= 1
                 if arg.t not in ("Ident", "Member"):
                     self.error("invalid increment target", pos)
                 return Node("Update", pos, op=v, prefix=True, arg=arg)
@@ -753,13 +798,17 @@ class Parser:
             v = t[1]
             if v in ("typeof", "void", "delete"):
                 self.next()
+                self.deeper()
                 arg = self.unary()
+                self.depth -= 1
                 return Node("Unary", pos, op=v, arg=arg)
             if v == "await" and (self.in_async or not self.in_function):
                 st = self.save()
                 self.next()
                 if self.in_async or not (self.tok[0] == "p" and self.tok[1] in (")", ";", ",", "=", "]", "}", ".")):
+                    self.deeper()
                     arg = self.unary()
+                    self.depth -= 1
                     return Node("Await", pos, arg=arg)
                 self.restore(st)
         e = self.postfix()
