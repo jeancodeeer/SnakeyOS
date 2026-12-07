@@ -629,7 +629,7 @@ def WaitForSingleObjectEx(p, h, ms, alertable):
 
 @dll(4)
 def WaitForMultipleObjects(p, n, handles, all_of, ms):
-    objs = [p.handles.get(mem.u64(handles + 8 * k)) for k in range(n)]
+    objs = [p.handles.get(p.ptr(handles + p.psize * k)) for k in range(n)]
     if None in objs:
         return WAIT_FAILED
     return _wait(p, objs, bool(all_of), ms & 0xFFFFFFFF)

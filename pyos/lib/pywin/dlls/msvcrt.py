@@ -6,6 +6,11 @@ from pywin.dlls import Dll
 
 dll = Dll("msvcrt")
 FILE_SIZE = 48
+
+
+def _fsize(p):
+    """sizeof(FILE): 48 bytes, 32 in a 32-bit program (_iob[n] is at n * that)."""
+    return 32 if p.psize == 4 else FILE_SIZE
 EOF = 0xFFFFFFFF
 
 
@@ -110,8 +115,8 @@ def _files(p):
     if "files" not in p.state:
         iob = p.bound.get(("msvcrt", "_iob")) or p.heap.alloc(FILE_SIZE * 3)
         p.state["iob"] = iob
-        p.state["files"] = {iob: Stream(p, "in"), iob + FILE_SIZE: Stream(p, "out"),
-                            iob + 2 * FILE_SIZE: Stream(p, "out")}
+        p.state["files"] = {iob: Stream(p, "in"), iob + _fsize(p): Stream(p, "out"),
+                            iob + 2 * _fsize(p): Stream(p, "out")}
     return p.state["files"]
 
 
@@ -128,7 +133,7 @@ def __iob_func(p):
 @dll(1)
 def __acrt_iob_func(p, n):
     _files(p)
-    return p.state["iob"] + FILE_SIZE * n
+    return p.state["iob"] + _fsize(p) * n
 
 
 @dll(2)
@@ -230,7 +235,7 @@ def putchar(p, c):
 
 
 def _out(p, data):
-    _files(p)[p.state["iob"] + FILE_SIZE].write(data)
+    _files(p)[p.state["iob"] + _fsize(p)].write(data)
 
 
 @dll(1)
@@ -346,7 +351,7 @@ def setbuf(p, fp, buf):
 
 @dll(1)
 def _fileno(p, fp):
-    return (fp - p.state.get("iob", 0)) // FILE_SIZE if fp in _files(p) else 3
+    return (fp - p.state.get("iob", 0)) // _fsize(p) if fp in _files(p) else 3
 
 
 @dll(2)
@@ -1368,7 +1373,7 @@ def _read(p, fd, buf, n):
 @dll(2)
 def _fdopen(p, fd, mode):
     _files(p)
-    return p.state["iob"] + FILE_SIZE * fd if fd < 3 else 0
+    return p.state["iob"] + _fsize(p) * fd if fd < 3 else 0
 
 
 @dll(3)

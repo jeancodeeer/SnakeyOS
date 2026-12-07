@@ -157,7 +157,7 @@ def _fault_stub(cs_at, target):
     """cmp word [rsp+cs_at], 0x18 ; jne go ; mov word [rsp+cs_at], 0x08 ; go: jmp [kernel's handler]"""
     return (bytes([0x66, 0x83, 0x7C, 0x24, cs_at, CODE32, 0x75, 0x07,
                    0x66, 0xC7, 0x44, 0x24, cs_at, CODE64, 0x00,
-                   0xFF, 0x25, 0, 0, 0, 0]) + struct.pack("<Q", target)).ljust(32, b"\xcc")
+                   0xFF, 0x25, 0, 0, 0, 0]) + struct.pack("<Q", target)) + b"\xcc\xcc\xcc"
 
 
 # layout of the block (offsets)
@@ -192,7 +192,8 @@ class Switch32:
         ilimit, ibase = struct.unpack("<HQ", mem.read(b + KERNEL_IDTR, 10))
         # our GDT: the kernel's entries, flat data at 0x10, 32-bit code at 0x18
         n = max(4, min(32, (glimit + 1) // 8))
-        gdt = bytearray(mem.read(gbase, min(glimit + 1, 8 * n)).ljust(8 * n, b"\0"))
+        gdt = bytearray(8 * n)                              # (MicroPython bytes have no ljust)
+        gdt[:min(glimit + 1, 8 * n)] = mem.read(gbase, min(glimit + 1, 8 * n))
         if glimit + 1 > 8 * 3 and gdt[24:32] != bytes(8):
             raise RuntimeError("PyWin: la GDT del kernel ya usa la entrada 0x18")
         gdt[16:24] = struct.pack("<Q", FLAT_DATA)
