@@ -10,6 +10,7 @@ from desktop import theme as T, ui, icons, glass
 wm = None
 START = []          # [(app name, arg...)] opened when the desktop starts
 SCRIPT = []         # [(ms after start, fn)]: scripted actions (demos, tests)
+TICKERS = []        # f(now_ms) -> True if something changed: called every frame (running Electron apps)
 HEADLESS_IDLE = 10000   # ms: with no screen, the desktop ends after this long with nothing to do
 
 
@@ -1309,6 +1310,12 @@ class WindowManager:
             if headless and not script and time.ticks_diff(now, busy_at) > HEADLESS_IDLE:
                 self.running = False
                 break
+            for f in TICKERS:
+                try:
+                    if f(now):
+                        busy_at = now
+                except Exception as e:
+                    self.error(e)
             for win in list(self.windows):
                 try:
                     if win.app and win.app.tick(now):

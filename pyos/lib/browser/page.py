@@ -59,8 +59,16 @@ class Response:
         self.url, self.status, self.ctype, self.body, self.error = url, status, ctype, body, error
 
 
+URL_HOOKS = []      # f(url, data, method, headers) -> Response or None: addresses something else serves
+#                     (Electron apps: files inside their app.asar, their own app:// protocols)
+
+
 def fetch(url, data=None, method="GET", extra_headers=None):
     """Bytes of a URL: http, https, file, about, data."""
+    for hook in URL_HOOKS:
+        r = hook(url, data, method, extra_headers)
+        if r is not None:
+            return r
     if url.startswith("about:"):
         if url in ABOUT:
             return Response(url, 200, "text/html", ABOUT[url].encode())
@@ -80,6 +88,9 @@ def fetch(url, data=None, method="GET", extra_headers=None):
     u = urlsplit(url)
     if u.scheme == "file":
         path = u.path
+        if "%" in path:
+            from urllib.parse import unquote
+            path = unquote(path)
         try:
             import os
             if os.stat(path)[0] & 0x4000:
@@ -326,7 +337,8 @@ class Page:
         except Exception:
             pass
         from browser import script
-        if not script.available() or not any(True for _ in self.doc.iter("script")):
+        if not script.available() or not (any(True for _ in self.doc.iter("script")) or
+                                          getattr(self, "on_scripts", None)):
             return
         self.status = "ejecutando JavaScript..."
         self._changed()
