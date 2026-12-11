@@ -481,3 +481,18 @@ def inno_installer(app, files, icons, version="6.2.2", calls=()):
     table = b"rDlPtS\xcd\xe6\xd7\x7b\x0b\x2a" + struct.pack("<IIIIIII", 1, d_at + len(setup1), 0, 0, 0, h_at, d_at)
     table += struct.pack("<I", zlib.crc32(table))
     return build_pe(32, [(3, 1, b"icon"), (10, 11111, table)], overlay=setup0 + setup1)
+
+
+def small_nsis():
+    """A small NSIS 3 setup (solid LZMA) for the QEMU test: MiApp.exe and datos\\leeme.txt."""
+    from test_installers import fake_exe_body
+    blocks = [fake_exe_body(b"nsis"), b"Hola desde NSIS\r\n" * 20]
+    pos = positions(blocks, True)
+    s = NsisScript(True, 3)
+    s.set_out_path("$INSTDIR")
+    s.file("MiApp.exe", pos[0])
+    s.set_out_path("$INSTDIR\\datos")
+    s.file("leeme.txt", pos[1])
+    s.write_reg("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MiApp", "DisplayName", "Mi App NSIS")
+    s.shortcut("$SMPROGRAMS\\Mi App NSIS\\Mi App.lnk", "$INSTDIR\\MiApp.exe")
+    return nsis_installer(s, blocks, "lzma", True)
