@@ -1200,7 +1200,8 @@ def make_fs(env):
 
     def check_write(path, syscall):
         root = N.ROOT.rstrip("/") + "/"
-        inside_app = path == install_dir or path.startswith(install_dir.rstrip("/") + "/")
+        inside_app = (install_dir.rstrip("/") + "/" != root and      # an app lying loose in /disk: only its archive
+                      (path == install_dir or path.startswith(install_dir.rstrip("/") + "/")))
         if not path.startswith(root) or inside_app or asar.split(path) is not None:
             raise J.fs_error("EACCES" if not inside_app else "EPERM", syscall, path)
 

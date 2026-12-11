@@ -214,7 +214,7 @@ class Renderer:
                 if ok:
                     J.resolve(p, J.json_value(data) if data is not None else UNDEF)
                 else:
-                    J.reject(p, J.error("Error", "Error invoking remote method: %s" % data))
+                    J.reject(p, J.error("Error", "Error invoking remote method %s" % data))
         elif kind == "exec":
             _, code, rid = item
             api = self.runtime.api

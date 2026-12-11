@@ -67,11 +67,11 @@ def start(path, args=(), on_exit=None):
     return launcher.start(path, args, on_exit)
 
 
-def run(path, ms=5000, args=()):
+def run(path, ms=5000, args=(), until=None):
     """Run an app without the desktop for `ms` milliseconds; the Runtime (its log, windows, pages)."""
     from electron.runtime import Runtime
     app = find_app(path) or path
     r = Runtime(app, args=args)
     r.start()
-    r.run_for(ms)
+    r.run_for(ms, None if until is None else (lambda: until(r)))
     return r

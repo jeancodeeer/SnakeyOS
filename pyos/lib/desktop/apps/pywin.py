@@ -180,8 +180,12 @@ def _package(path, size):
     from pywin import install, installers
     from pywin.installers import electron
     what = electron.kind_of_exe(path)
+    if what == "Electron":                  # runs on SnakeyOS's own web engine (pyos/lib/electron)
+        return {"console": False, "size": size, "imports": 0, "supported": 0, "missing": [], "dlls": [],
+                "own": [], "dll_breakdown": [], "installer": False,
+                "package": "Electron (motor web de SnakeyOS, compatibilidad parcial)", "status": "warn"}
     if what:
-        raise ValueError("es una aplicacion %s: PyWin aun no puede ejecutar aplicaciones Chromium/Electron" % what)
+        raise ValueError("es una aplicacion %s: PyWin aun no puede ejecutar aplicaciones Chromium" % what)
     if size <= BIG_EXE and not install.is_installer(path):
         return None
     try:

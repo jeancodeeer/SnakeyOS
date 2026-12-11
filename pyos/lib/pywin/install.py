@@ -287,8 +287,10 @@ def _unpack(path, info):
     msg = "%s instalado en %s" % (res["name"], winpaths.windows(res["folder"]))
     if res.get("missing"):
         msg += " (faltan %d archivos)" % res["missing"]
-    if res["chromium"]:
-        msg += (". Aviso: es una aplicacion %s y PyWin todavia no puede abrir aplicaciones Chromium/Electron"
+    if res["chromium"] == "Electron":
+        msg += ". Es una aplicacion Electron: se abrira con el motor web de SnakeyOS (compatibilidad parcial)"
+    elif res["chromium"]:
+        msg += (". Aviso: es una aplicacion %s y PyWin todavia no puede abrir aplicaciones Chromium"
                 % res["chromium"])
     return msg
 

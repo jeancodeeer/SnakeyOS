@@ -295,7 +295,7 @@ def parse_url(text, base=None):
     t = text.strip().replace("\t", "").replace("\n", "")
     i = t.find(":")
     scheme = None
-    if i > 0 and t[0].isalpha() and all(c.isalnum() or c in "+-." for c in t[:i]):
+    if i > 0 and t[0].isalpha() and all(c.isalpha() or c.isdigit() or c in "+-." for c in t[:i]):
         scheme = t[:i].lower() + ":"
         rest = t[i + 1:]
     if scheme is None or (base is not None and scheme == base["protocol"] and scheme in SPECIAL and

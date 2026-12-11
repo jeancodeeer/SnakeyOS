@@ -449,7 +449,7 @@ class ElectronMain:
                     if h is not None and h.js is not None:
                         ev = _event()
                         ee_emit(h.js, "page-title-updated", ev, wc.title, True)
-                        if not _prevented(ev) and not h.opts.get("title"):
+                        if not _prevented(ev):          # <title> wins over the window option, as in Electron
                             h.set_title(wc.title)
                 ee_emit(o, "did-finish-load", _event())
             else:
