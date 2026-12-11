@@ -31,6 +31,8 @@ def check(name, ok, detail=""):
 
 def load_installers():
     """pywin.installers without pywin/__init__.py (that one needs the kernel)."""
+    if str(LIB) not in sys.path:
+        sys.path.append(str(LIB))                       # compress/ (the decompressors)
     if "pywin" not in sys.modules:
         pkg = types.ModuleType("pywin")
         pkg.__path__ = [str(LIB / "pywin")]
@@ -507,8 +509,264 @@ def run_one(I, tmp, name, data):
     return info, res, base
 
 
+# ---- compress/, 7z, NSIS, Inno Setup ----
+
+def samples():
+    """Inputs for the decoders: edge cases, random bytes, text, x86-looking code, real files."""
+    import random
+    rnd = random.Random(7)
+    out = [b"", b"a", b"hola " * 3000, os.urandom(3000), bytes(rnd.choice(b"abc") for _ in range(70000))]
+    code = bytearray()
+    for _ in range(6000):
+        code += bytes([rnd.choice((0xE8, 0xE9, 0x0F, 0x8B, 0x90))]) + rnd.choice((b"\x10\0\0\0", b"\xf0\xff\xff\xff",
+                                                                                 os.urandom(4), b"\x85"))
+    out.append(bytes(code))
+    real = b"".join(p.read_bytes() for p in sorted((LIB / "pywin" / "installers").glob("*.py")))
+    out.append(real)
+    kernel = ROOT / "build" / "kernel.bin"
+    out.append(kernel.read_bytes()[:400000] if kernel.exists() else real[::-1])
+    return out
+
+
+def compress_checks():
+    import bz2
+    import lzma as L
+    import random
+    from compress import BytesSource, read_all, lzma, bzip2, bcj, bcj2, inflate, DataError
+    import installer_fixtures as F
+    rnd = random.Random(3)
+    bad = []
+    n = 0
+    for i, d in enumerate(samples()):
+        lc, lp, pb = rnd.choice([(3, 0, 2), (0, 2, 0), (4, 0, 2), (1, 1, 1), (2, 2, 4)])
+        dsz = rnd.choice([1 << 16, 1 << 20, 1 << 22])
+        f1 = [{"id": L.FILTER_LZMA1, "dict_size": dsz, "lc": lc, "lp": lp, "pb": pb}]
+        alone = L.compress(d, format=L.FORMAT_ALONE, filters=f1)
+        f2 = [{"id": L.FILTER_LZMA2, "dict_size": dsz, "lc": min(lc, 4 - lp), "lp": lp, "pb": pb}]
+        raw2 = L.compress(d, format=L.FORMAT_RAW, filters=f2)
+        rawx = L.compress(d, format=L.FORMAT_RAW, filters=[{"id": L.FILTER_X86}] + f2)
+        raw1 = L.compress(d, format=L.FORMAT_RAW, filters=f1)
+
+        def small_reads(r):
+            parts = []
+            while True:
+                piece = r.read(rnd.randint(1, 5000))
+                if not piece:
+                    return b"".join(parts)
+                parts.append(piece)
+        cases = [
+            ("lzma alone", lambda: lzma.decompress_alone(alone)),
+            ("lzma raw, size known, small reads", lambda: small_reads(lzma.LzmaReader(BytesSource(raw1), alone[:5],
+                                                                                       len(d)))),
+            ("lzma2", lambda: read_all(lzma.Lzma2Reader(BytesSource(raw2), dsz))),
+            ("lzma2, small reads", lambda: small_reads(lzma.Lzma2Reader(BytesSource(raw2), dsz))),
+            ("bcj x86 + lzma2", lambda: read_all(bcj.X86Reader(lzma.Lzma2Reader(BytesSource(rawx), dsz)))),
+            ("bzip2", lambda: bzip2.decompress(bz2.compress(d, rnd.choice((1, 9))))),
+            ("bzip2, two streams", lambda: bzip2.decompress(bz2.compress(d[:500], 1) + bz2.compress(d, 1))[len(d[:500]):]),
+            ("deflate", lambda: read_all(inflate.InflateReader(BytesSource(zlib.compress(d)[2:-4])))),
+            ("zlib", lambda: read_all(inflate.InflateReader(BytesSource(zlib.compress(d)), zlib=True))),
+        ]
+        if 0 < len(d) < 800000:
+            cases.append(("bzip2 (NSIS variant)", lambda: bzip2.decompress(F.bz2_to_nsis(d), nsis=True)))
+        m, c, j, r = F.bcj2_encode(d)
+        cases.append(("bcj2", lambda: read_all(bcj2.Bcj2Reader(BytesSource(m), BytesSource(c), BytesSource(j),
+                                                                BytesSource(r), len(d)))))
+        enc = b"".join(F.inno_calls_encode(d[k:k + 65536], k) for k in range(0, len(d), 65536))
+
+        def inno():
+            out = b""
+            for k in range(0, len(enc), 65536):
+                blk = bytearray(enc[k:k + 65536])
+                bcj.inno_calls(blk, k)
+                out += blk
+            return out
+        cases.append(("inno call filter", inno))
+        for label, fn in cases:
+            n += 1
+            try:
+                got = fn()
+            except Exception as e:
+                got = e
+            if got != d:
+                bad.append((i, label, repr(got)[:100] if not isinstance(got, bytes) else len(got)))
+    check("LZMA / LZMA2 / BCJ / BCJ2 / bzip2 / deflate decoders: byte-exact against CPython (%d cases)" % n,
+          not bad, bad[:6])
+    # a stream with no end marker and no size stops where its input ends (Inno Setup's headers)
+    d = samples()[4]
+    c = L.compress(d, format=L.FORMAT_RAW, filters=[{"id": L.FILTER_LZMA2, "dict_size": 1 << 20}])
+    usize = ((c[0] & 0x1F) << 16) + (c[1] << 8) + c[2] + 1
+    psize = (c[3] << 8) + c[4] + 1
+    got = read_all(lzma.LzmaReader(BytesSource(c[6:6 + psize]), bytes([c[5]]) + (1 << 20).to_bytes(4, "little")))
+    check("LZMA without an end marker: ends exactly where the input does", got == d[:usize], (len(got), usize))
+    t = b"x" * 9000 + os.urandom(9000)
+    raw = L.compress(t, format=L.FORMAT_RAW, filters=[{"id": L.FILTER_LZMA1}])
+    for label, fn in (("lzma", lambda: read_all(lzma.LzmaReader(BytesSource(raw[:3000]), F.lzma1_props(dict_size=1 << 23),
+                                                                 len(t)))),
+                      ("bzip2", lambda: bzip2.decompress(bz2.compress(os.urandom(5000))[:2000]))):
+        try:
+            fn()
+            ok = False
+        except DataError:
+            ok = True
+        check("truncated %s data: DataError (not a crash or a hang)" % label, ok)
+
+
+SEVENZ_FILES = {"App/app.exe": fake_exe_body(b"app") + b"\xE8\x10\x00\x00\x00" * 300, "App/datos/a.txt": b"hola " * 500,
+                "App/datos/b.bin": os.urandom(20000), "App/lib.dll": b"MZ dll" * 50}
+
+
+def sevenzip_checks(I, tmp):
+    import installer_fixtures as F
+    from pywin.installers import sevenzip, binfile
+    bad = []
+    for method in ("copy", "lzma", "lzma2", "bcj-lzma2", "bcj2", "bzip2", "deflate"):
+        for solid, enc in ((True, True), (False, False)):
+            data = F.sevenz_bytes(SEVENZ_FILES, method, solid, enc, dirs=["App/vacia"], empty=["App/cero.txt"])
+            a = sevenzip.Archive(binfile.Region(io.BytesIO(data)))
+            got = {}
+
+            class Sink(io.BytesIO):
+                def __init__(self, name):
+                    super().__init__()
+                    self.name_ = name
+
+                def close(self):
+                    got[self.name_] = self.getvalue()
+            try:
+                a.extract(lambda f: Sink(f.name))
+            except Exception as e:
+                got = repr(e)
+            want = dict(SEVENZ_FILES)
+            want["App/cero.txt"] = b""
+            dirs = [f.name for f in a.files if f.is_dir]
+            if got != want or dirs != ["App/vacia"]:
+                bad.append((method, solid, got if isinstance(got, str) else sorted(got), dirs))
+    check("7z: copy, LZMA, LZMA2, BCJ+LZMA2, BCJ2, bzip2, deflate; solid or not; packed header; "
+          "empty files and folders", not bad, bad)
+    info, res, base = run_one(I, tmp, "juego.7z", F.sevenz_bytes(SEVENZ_FILES, "lzma2"))
+    files = rel_files(res["folder"]) if res else {}
+    check(".7z: installed like a .zip (top folder stripped)", info["kind"] == "7zip" and res
+          and res["exe"].endswith("/app.exe") and files.get("datos/a.txt") == SEVENZ_FILES["App/datos/a.txt"],
+          (info, res, sorted(files)))
+    sfx = build_pe(32, [(3, 1, b"icon")], overlay=b";!@Install@!UTF-8!\nTitle=\"x\"\n;!@InstallEnd@!" +
+                   F.sevenz_bytes(SEVENZ_FILES, "bcj2"))
+    info, res, base = run_one(I, tmp, "juego-sfx7.exe", sfx)
+    check("7-Zip self-extractor (.exe): the archive after the stub is found and unpacked",
+          info["kind"] == "7z" and info["can_unpack"] and res and res["exe"].endswith("/app.exe")
+          and rel_files(res["folder"]).get("datos/b.bin") == SEVENZ_FILES["App/datos/b.bin"], (info, res))
+    wrap = build_pe(32, [(3, 1, b"icon")], overlay=F.sevenz_bytes({"setup.msi": fake_msi()}, "lzma"))
+    info, res, base = run_one(I, tmp, "envoltorio.exe", wrap)
+    check("7-Zip self-extractor that only carries an .msi: the .msi is installed",
+          res and res["name"] == "Claude MSI" and res["exe"].endswith("/Claude.exe"), res)
+
+
+NSIS_FILES = [fake_exe_body(b"nsis") + b"\xE8\x00\x01\x00\x00" * 200, b"datos " * 4000, b"MZ plugin",
+              os.urandom(3000)]
+
+
+def _nsis_script(F, pos, unicode=True, version=3):
+    s = F.NsisScript(unicode, version)
+    s.set_out_path("$PLUGINSDIR")
+    s.file("System.dll", pos[2])                           # a plugin: not installed
+    s.set_out_path("$INSTDIR")
+    s.file("MiApp.exe", pos[0])
+    s.set_out_path("$INSTDIR\\datos")
+    s.file("datos.txt", pos[1])
+    s.file("$INSTDIR\\datos\\azar.bin", pos[3])
+    s.strcpy("$0", "$PROGRAMFILES\\Comun")
+    s.set_out_path("$0")
+    s.file("compartido.bin", pos[3])
+    key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MiApp"
+    s.write_reg(key, "DisplayName", "Mi App NSIS")
+    s.write_reg(key, "Publisher", "Nadie, S.A.")
+    s.write_reg(key, "DisplayVersion", "2.5")
+    s.shortcut("$SMPROGRAMS\\Mi App\\Mi App.lnk", "$INSTDIR\\MiApp.exe")
+    s.shortcut("$SMPROGRAMS\\Mi App\\Desinstalar.lnk", "$INSTDIR\\uninst.exe")
+    return s
+
+
+def nsis_checks(I, tmp):
+    import installer_fixtures as F
+    for label, unicode, version, method, solid, x86 in (
+            ("NSIS 3 Unicode, solid LZMA", True, 3, "lzma", True, False),
+            ("NSIS 3 Unicode, solid LZMA + x86 filter", True, 3, "lzma", True, True),
+            ("NSIS 3 ANSI, non-solid zlib", False, 3, "zlib", False, False),
+            ("NSIS 2 ANSI, non-solid bzip2", False, 2, "bzip2", False, False),
+            ("NSIS 2 ANSI, solid bzip2", False, 2, "bzip2", True, False),
+            ("NSIS 3 Unicode, non-solid LZMA", True, 3, "lzma", False, False)):
+        pos = F.positions(NSIS_FILES, solid, method, x86)
+        exe = F.nsis_installer(_nsis_script(F, pos, unicode, version), NSIS_FILES, method, solid, x86)
+        info, res, base = run_one(I, tmp, "miapp-setup-%d.exe" % len(CHECKS), exe)
+        files = rel_files(res["folder"]) if res else {}
+        pf = rel_files(os.path.join(base, "Program Files")) if res else {}
+        check(label + ": files at $INSTDIR, $OUTDIR and $0 followed, plugins left out",
+              info["kind"] == "nsis" and info["can_unpack"] and res
+              and files == {"MiApp.exe": NSIS_FILES[0], "datos/datos.txt": NSIS_FILES[1],
+                            "datos/azar.bin": NSIS_FILES[3]}
+              and pf.get("Comun/compartido.bin") == NSIS_FILES[3], (info, res, sorted(pf)))
+        check("... name, publisher, version from the Uninstall key; program and shortcut from the Start menu",
+              res and res["name"] == "Mi App NSIS" and res["publisher"] == "Nadie, S.A." and res["version"] == "2.5"
+              and res["exe"].endswith("/Mi App NSIS/MiApp.exe")
+              and [s[0] for s in res["shortcuts"]] == ["Mi App"], res)
+    # electron-builder: the program is a .7z in $PLUGINSDIR, unpacked by a plugin
+    app64 = F.sevenz_bytes({"Electro.exe": fake_exe_body(b"x64"), "resources/app.asar": b"asar" * 100}, "lzma2")
+    app32 = F.sevenz_bytes({"Electro.exe": fake_exe_body(b"x86")}, "lzma2")
+    blocks = [app32, app64, fake_exe_body(b"uninst")]
+    pos = F.positions(blocks, True)
+    s = F.NsisScript(True, 3)
+    s.set_out_path("$PLUGINSDIR")
+    s.file("app-32.7z", pos[0])
+    s.file("app-64.7z", pos[1])
+    s.set_out_path("$INSTDIR")
+    s.file("Uninstall Electro.exe", pos[2])
+    s.write_reg("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{abc}", "DisplayName", "Electro")
+    s.shortcut("$SMPROGRAMS\\Electro.lnk", "$INSTDIR\\Electro.exe")
+    info, res, base = run_one(I, tmp, "Electro Setup 1.0.exe", F.nsis_installer(s, blocks, "lzma", True))
+    files = rel_files(res["folder"]) if res else {}
+    check("NSIS by electron-builder: app-64.7z unpacked into $INSTDIR",
+          res and res["name"] == "Electro" and files.get("Electro.exe") == fake_exe_body(b"x64")
+          and "resources/app.asar" in files and res["exe"].endswith("/Electro.exe")
+          and not os.listdir(os.path.join(base, "Temp")), (res, sorted(files)))
+
+
+INNO_FILES = [("{app}\\Editor.exe", fake_exe_body(b"inno") + (b"\xE8\x10\x20\x00\x00\x90" * 30000)),
+              ("{app}\\core.dll", b"MZ core" * 300), ("{app}\\docs\\leeme.txt", b"Leeme " * 100),
+              ("{commonpf}\\Comun\\x.dat", b"x" * 1000), ("{tmp}\\isxdl.dll", b"tmp"),
+              ("{app}\\unins000.dat", b"")]
+
+
+def inno_checks(I, tmp):
+    import installer_fixtures as F
+    app = {"name": "Editor Inno", "version": "3.1", "publisher": "Inno, S.L."}
+    exe = F.inno_installer(app, INNO_FILES, [("{group}\\Editor Inno", "{app}\\Editor.exe"),
+                                             ("{group}\\Desinstalar", "{uninstallexe}")], calls=(0,))
+    info, res, base = run_one(I, tmp, "editor-setup.exe", exe)
+    files = rel_files(res["folder"]) if res else {}
+    pf = rel_files(os.path.join(base, "Program Files")) if res else {}
+    check("Inno Setup 6: setup-0 header and file list, setup-1 LZMA chunk (call filter) and a stored one",
+          info["kind"] == "inno" and info["can_unpack"] and res
+          and files == {"Editor.exe": INNO_FILES[0][1], "core.dll": INNO_FILES[1][1],
+                        "docs/leeme.txt": INNO_FILES[2][1], "unins000.dat": b""}
+          and pf.get("Comun/x.dat") == INNO_FILES[3][1], (info, res, sorted(files), sorted(pf)))
+    check("... name, publisher, version; program and shortcut from [Icons]",
+          res and res["name"] == "Editor Inno" and res["publisher"] == "Inno, S.L." and res["version"] == "3.1"
+          and res["exe"].endswith("/Editor.exe") and res["shortcuts"] == [("Editor Inno", res["exe"])], res)
+    old = F.inno_installer(app, INNO_FILES[:2], [], version="5.1.0")
+    path = os.path.join(tmp, "viejo-setup.exe")
+    with open(path, "wb") as f:
+        f.write(old)
+    try:
+        I.unpack(path, I.detect(path), Dest(os.path.join(tmp, "out-viejo")))
+        err = ""
+    except Exception as e:
+        err = str(e)
+    check("Inno Setup 5.1: a clear message (then it runs in PyWin)", "5.1.0" in err and "no esta soportado" in err,
+          err)
+
+
 def main():
     I = load_installers()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pywin.installers import binfile, cab, cfb, msi, electron
     tmp = tempfile.mkdtemp(prefix="pywin-inst-")
 
@@ -608,12 +866,24 @@ def main():
     except binfile.Unsupported as e:
         check(".msi with LZX: clear message", "LZX" in str(e), str(e))
 
-    # recognised, not unpacked
-    for name, data, kind in (("nsis-setup.exe", nsis_setup(), "nsis"), ("inno-setup.exe", inno_setup(), "inno"),
-                             ("7z-sfx.exe", sevenzip_sfx(), "7z")):
-        info, res, _ = run_one(I, tmp, name, data)
-        check("%s is recognised and explained" % kind, info["kind"] == kind and not info["can_unpack"]
-              and info["note"], info)
+    compress_checks()
+    sevenzip_checks(I, tmp)
+    nsis_checks(I, tmp)
+    inno_checks(I, tmp)
+
+    # recognised, but not readable: unpack says why (install.py then runs them in PyWin)
+    for name, data, kind in (("nsis-setup.exe", nsis_setup(), "nsis"), ("inno-setup.exe", inno_setup(), "inno")):
+        path = os.path.join(tmp, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        info = I.detect(path)
+        try:
+            I.unpack(path, info, Dest(os.path.join(tmp, "out-" + name)))
+            err = None
+        except binfile.Unsupported as e:
+            err = str(e)
+        check("%s that cannot be read: recognised, Unsupported with a reason (falls back to PyWin)" % kind,
+              info["kind"] == kind and kind in I.TRY_FIRST and err, (info, err))
     info, res, _ = run_one(I, tmp, "juego-sfx.exe", zip_sfx())
     check("zip self-extractor: the top folder is stripped", info["kind"] == "zip-sfx" and res
           and res["exe"].endswith("/juego.exe") and "datos.bin" in rel_files(res["folder"]), (info, res))

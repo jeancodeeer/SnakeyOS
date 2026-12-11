@@ -232,6 +232,21 @@ def main():
                     "lambda ok, msg: R2.append((ok, msg))); R2", 120)
         check("installer: a Squirrel (Electron) Setup.exe is unpacked and registered",
               "(True, 'Claude instalado en C:\\\\Program Files\\\\Claude" in out and "Electron" in out, out)
+        # an NSIS setup (solid LZMA, decoded by compress/lzma.py's viper loop)
+        TI.load_installers()
+        sys.path.insert(0, str(ROOT / "tools"))
+        import installer_fixtures as TF
+        setup = binascii.hexlify(TF.small_nsis()).decode()
+        m.cmd("f = open('/disk/miapp-setup.exe', 'wb')", 20)
+        for k in range(0, len(setup), 300):
+            m.cmd("f.write(binascii.unhexlify(%r))" % setup[k:k + 300], 20)
+        m.cmd("f.close()", 20)
+        out = m.cmd("R3 = []; install.install('/disk/miapp-setup.exe', lambda ok, msg: R3.append((ok, msg))); "
+                    "R3, [s['name'] for s in install.shortcuts()], "
+                    "open('/disk/Program Files/Mi App NSIS/datos/leeme.txt').read(17)", 120)
+        check("installer: an NSIS setup is unpacked by Python, with its own Start menu shortcut",
+              "(True, 'Mi App NSIS instalado en C:\\\\Program Files\\\\Mi App NSIS')" in out and "'Mi App'" in out
+              and "Hola desde NSIS" in out, out)
         out = m.cmd("try:\n    pywin.Process('/disk/Program Files/Claude/Claude.exe')\nexcept Exception as e:\n"
                     "    print(type(e).__name__, e)\n", 60)
         check("... and opening it says honestly that Electron apps cannot run yet",
