@@ -6,6 +6,11 @@ from pywin.dlls import Dll
 
 dll = Dll("msvcrt")
 FILE_SIZE = 48
+
+
+def _fsize(p):
+    """sizeof(FILE): 48 bytes, 32 in a 32-bit program (_iob[n] is at n * that)."""
+    return 32 if p.psize == 4 else FILE_SIZE
 EOF = 0xFFFFFFFF
 
 
@@ -110,8 +115,8 @@ def _files(p):
     if "files" not in p.state:
         iob = p.bound.get(("msvcrt", "_iob")) or p.heap.alloc(FILE_SIZE * 3)
         p.state["iob"] = iob
-        p.state["files"] = {iob: Stream(p, "in"), iob + FILE_SIZE: Stream(p, "out"),
-                            iob + 2 * FILE_SIZE: Stream(p, "out")}
+        p.state["files"] = {iob: Stream(p, "in"), iob + _fsize(p): Stream(p, "out"),
+                            iob + 2 * _fsize(p): Stream(p, "out")}
     return p.state["files"]
 
 
@@ -128,7 +133,7 @@ def __iob_func(p):
 @dll(1)
 def __acrt_iob_func(p, n):
     _files(p)
-    return p.state["iob"] + FILE_SIZE * n
+    return p.state["iob"] + _fsize(p) * n
 
 
 @dll(2)
@@ -157,7 +162,7 @@ def _open(p, name, mode):
 @dll(3)
 def fopen_s(p, out, name, mode):
     fp = fopen(p, name, mode)
-    mem.put64(out, fp)
+    p.put_ptr(out, fp)
     return 0 if fp else 2
 
 
@@ -230,7 +235,7 @@ def putchar(p, c):
 
 
 def _out(p, data):
-    _files(p)[p.state["iob"] + FILE_SIZE].write(data)
+    _files(p)[p.state["iob"] + _fsize(p)].write(data)
 
 
 @dll(1)
@@ -346,7 +351,7 @@ def setbuf(p, fp, buf):
 
 @dll(1)
 def _fileno(p, fp):
-    return (fp - p.state.get("iob", 0)) // FILE_SIZE if fp in _files(p) else 3
+    return (fp - p.state.get("iob", 0)) // _fsize(p) if fp in _files(p) else 3
 
 
 @dll(2)
@@ -1077,8 +1082,8 @@ def ctime(p, t):
 @dll(5)
 def __getmainargs(p, argc, argv, envp, wildcard, info):
     mem.put32(argc, len(p.argv))
-    mem.put64(argv, _argv(p))
-    mem.put64(envp, _env(p))
+    p.put_ptr(argv, _argv(p))
+    p.put_ptr(envp, _env(p))
     return 0
 
 
@@ -1091,7 +1096,7 @@ def _argv(p):
         for k, a in enumerate(p.argv):
             s = p.heap.alloc(len(a.encode()) + 1)
             mem.put_cstr(s, a)
-            mem.put64(table + 8 * k, s)
+            p.put_ptr(table + p.psize * k, s)
         p.state["argv"] = table
     return p.state["argv"]
 
@@ -1114,7 +1119,7 @@ def __p___argc(p):
 def __p___argv(p):
     if "argvp" not in p.state:
         p.state["argvp"] = p.heap.alloc(8)
-        mem.put64(p.state["argvp"], _argv(p))
+        p.put_ptr(p.state["argvp"], _argv(p))
     return p.state["argvp"]
 
 
@@ -1150,21 +1155,21 @@ dll.alias("_unlock_file", "_configure_narrow_argv")
 def _initterm(p, start, end):
     """Call each function in a table: the C and C++ initialisers."""
     while start < end:
-        fn = mem.u64(start)
+        fn = p.ptr(start)
         if fn:
             p.call(fn)
-        start += 8
+        start += p.psize
 
 
 @dll(2)
 def _initterm_e(p, start, end):
     while start < end:
-        fn = mem.u64(start)
+        fn = p.ptr(start)
         if fn:
             r = _i32(p.call(fn))
             if r:
                 return r
-        start += 8
+        start += p.psize
     return 0
 
 
@@ -1368,7 +1373,7 @@ def _read(p, fd, buf, n):
 @dll(2)
 def _fdopen(p, fd, mode):
     _files(p)
-    return p.state["iob"] + FILE_SIZE * fd if fd < 3 else 0
+    return p.state["iob"] + _fsize(p) * fd if fd < 3 else 0
 
 
 @dll(3)

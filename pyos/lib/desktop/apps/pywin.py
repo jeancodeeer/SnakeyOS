@@ -154,6 +154,7 @@ def check(path):
 
     res = {
         "console": img.console,
+        "bits": img.bits,                  # 32-bit programs run in PyWin's 32-bit mode
         "size": len(img.data),
         "imports": total,
         "supported": supported,
@@ -547,7 +548,7 @@ class PyWin(App):
                 self._scans[a] = d
                 st = d.get("status", "bad")
                 if "error" in d:
-                    pill = "No x64" if "x64" in d["error"] else "Error"
+                    pill = "Otra CPU" if "x86 de 32 y 64" in d["error"] else "Error"
                 elif st == "ok":
                     pill = "Compatible"
                 elif st == "warn":
@@ -739,7 +740,7 @@ class PyWin(App):
         if self.search.text.strip():
             sub = "%d de %d programas" % (n_shown, n_all)
         else:
-            sub = "%d programas x64" % n_all
+            sub = "%d programas" % n_all
         ui.text(surf, sub, 58, 35, T.MUTED, ui.font(11), title_max)
 
     def _draw_pill(self, surf, x, y, text, status, f=None, pad_x=10, h=22):

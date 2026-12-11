@@ -40,7 +40,7 @@ Enciendes la máquina. GRUB carga PyKernel, el procesador pasa a 64 bits, arranc
 - un **escritorio** con ventanas, dock, lanzador, iconos, menús de clic derecho, carpetas, papelera, inicio de sesión y fondos;
 - **34 apps**, cada una un archivo `.py` que dibuja con pygame: un navegador web con su propio motor HTML/CSS, archivos, terminal, editor de código, música, dibujo, juegos, y las apps de Windows de todos los días hechas de nuevo (Bloc de notas, procesador de textos, hoja de cálculo, presentaciones, Solitario…);
 - **OpenGL 1.x** dibujado por software, con los nombres de PyOpenGL: los programas PyOpenGL + pygame funcionan sin cambios;
-- **PyWin**, un pequeño Wine: carga programas de Windows x64 y los ejecuta, de consola y con ventanas, con hilos, DLL, excepciones de C++, OpenGL… y DOOM.
+- **PyWin**, un pequeño Wine: carga programas de Windows x64 y x86 de 32 bits y los ejecuta, de consola y con ventanas, con hilos, DLL, excepciones de C++, OpenGL… y DOOM.
 
 <p align="center">
   <img src="docs/screenshots/pyos-launcher.png" alt="El lanzador de SnakeyOS: todas las apps con su icono, un buscador y los botones de apagado, sobre el escritorio" width="48%">
@@ -68,7 +68,7 @@ Hay sistemas operativos escritos en lenguajes de alto nivel (Singularity en C#, 
 **Límites, con honestidad**
 - **Velocidad.** Es Python (MicroPython) de arriba abajo. Los bucles de píxeles usan viper (el código nativo de MicroPython), pero QEMU sin KVM mueve la demo 3D a pocos fotogramas por segundo.
 - **Hardware.** Probado en QEMU. Hay drivers para dispositivos reales (AHCI, NVMe, USB xHCI, e1000, RTL8139, virtio, AC'97), pero SnakeyOS no se ha probado en muchos PCs reales.
-- **PyWin** solo ejecuta programas de 64 bits. Los hilos son reales pero se turnan. No hay DirectX, ni red de Windows (`ws2_32`), ni cuadros de diálogo desde recursos. Un programa que calcula sin llamar a Windows retiene el escritorio hasta que lo hace.
+- **PyWin** ejecuta programas de 32 bits en un modo tipo WOW64 en el que algunas funciones de Windows aun leen estructuras con la disposicion de 64 bits. Los hilos son reales pero se turnan. No hay DirectX, ni red de Windows (`ws2_32`), ni cuadros de diálogo desde recursos. Un programa que calcula sin llamar a Windows retiene el escritorio hasta que lo hace.
 - **Sin C propio**: el kernel es Rust y todo lo demás es Python, también los decodificadores WebP, MP3, AAC y H.264. Solo la VM de MicroPython y QuickJS (hasta que el motor de JavaScript en Python esté listo) son C.
 - **Python** es MicroPython 1.25, no CPython: las extensiones en C (numpy…) no se cargan.
 - **El navegador** dibuja HTML y CSS, pero no ejecuta JavaScript.

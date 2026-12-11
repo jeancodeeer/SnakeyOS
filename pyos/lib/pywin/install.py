@@ -215,14 +215,15 @@ def install(path, done=None):
         elif info["kind"] == "exe" and not is_installer(path):
             msg = _install_copy(path)
             if info["bits"] == 32:
-                msg += ". Aviso: es un programa de 32 bits y PyWin solo ejecuta programas de 64 bits (x64)"
+                msg += " (programa de 32 bits: PyWin lo ejecuta en su modo de 32 bits)"
             done(True, msg)
-        elif info["bits"] == 32:
-            done(False, "%s es un %s de 32 bits. %s PyWin solo ejecuta programas de 64 bits (x64), asi que "
-                        "tampoco puede ejecutarlo. Busca una version .msi, .msix, .zip o portable de 64 bits."
-                 % (path.rsplit("/", 1)[-1], info["label"], info["note"] or "PyWin no sabe extraer sus archivos."))
         else:
-            _run_installer(path, done, info["note"])
+            # an installer PyWin cannot unpack: it runs in PyWin, 64-bit or 32-bit
+            note = info["note"]
+            if info["bits"] == 32:
+                note = ((note + " ") if note else "") + ("Es un %s de 32 bits: se ha ejecutado en el modo de "
+                                                         "32 bits de PyWin." % info["label"])
+            _run_installer(path, done, note)
     except Exception as e:
         done(False, "No se pudo instalar: %s" % _why(e))
 
@@ -232,12 +233,11 @@ class _Fallback(Exception):
 
 
 def _not_unpacked(path, info, why, done):
+    """Python could not read the installer: it runs in PyWin (64-bit, or 32-bit mode)."""
     note = "PyWin no pudo extraer sus archivos (%s)." % why
     if info["bits"] == 32:
-        done(False, "%s es un %s de 32 bits. %s PyWin solo ejecuta programas de 64 bits (x64), asi que "
-                    "tampoco puede ejecutarlo." % (path.rsplit("/", 1)[-1], info["label"], note))
-    else:
-        _run_installer(path, done, note)
+        note += " Es un %s de 32 bits: se ha ejecutado en el modo de 32 bits de PyWin." % info["label"]
+    _run_installer(path, done, note)
 
 
 def _why(e):

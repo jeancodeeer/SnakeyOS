@@ -629,7 +629,7 @@ def WaitForSingleObjectEx(p, h, ms, alertable):
 
 @dll(4)
 def WaitForMultipleObjects(p, n, handles, all_of, ms):
-    objs = [p.handles.get(mem.u64(handles + 8 * k)) for k in range(n)]
+    objs = [p.handles.get(p.ptr(handles + p.psize * k)) for k in range(n)]
     if None in objs:
         return WAIT_FAILED
     return _wait(p, objs, bool(all_of), ms & 0xFFFFFFFF)
@@ -1429,6 +1429,9 @@ def RtlCaptureContext(p, ctx):
 
 @dll(4)
 def RaiseException(p, code, flags, nargs, args):
+    if p.wow64:                                         # 32-bit: the FS:[0] chain
+        from pywin import wow64
+        return wow64.raise_exception(p, code & 0xFFFFFFFF, flags, nargs, args)
     seh.raise_exception(p, code & 0xFFFFFFFF, flags, nargs, args)
 
 
@@ -1439,6 +1442,10 @@ def RtlUnwindEx(p, frame, ip, record, value, ctx, history):
 
 @dll(4)
 def RtlUnwind(p, frame, ip, record, value):
+    if p.wow64:
+        from pywin import wow64
+        wow64.unwind(p, frame, record)
+        return value
     seh.unwind(p, frame, ip, record, value, 0)
 
 
@@ -1476,7 +1483,7 @@ def FormatMessageA(p, flags, source, msg_id, lang, buf, size, args):
     if flags & 0x100:                                  # FORMAT_MESSAGE_ALLOCATE_BUFFER
         block = p.heap.alloc(len(text) + 1)
         mem.put_cstr(block, text)
-        mem.put64(buf, block)
+        p.put_ptr(buf, block)
     elif size:
         mem.put_cstr(buf, text[:size - 1])
     return len(text)

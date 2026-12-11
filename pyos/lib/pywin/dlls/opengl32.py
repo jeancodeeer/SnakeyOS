@@ -15,7 +15,8 @@
 import struct
 import pygame
 from pywin import mem
-from pywin.dlls import Dll
+from pywin.dlls import Dll, LAYOUT32
+from pywin.wow64 import layout_from_sig
 
 dll = Dll("opengl32")
 
@@ -100,6 +101,8 @@ for _line in SIGNATURES.split("\n"):
     for _k in range(0, len(_words), 2):
         _name, _sig = _words[_k], _words[_k + 1]
         dll.functions[_name] = (_wrap(_name, "" if _sig == "-" else _sig), 0)
+        if _sig != "-":                                # for 32-bit programs: which arguments are doubles
+            LAYOUT32["opengl32!" + _name] = layout_from_sig(_sig)
 
 
 # ---- the ones that read or write memory, or return something ----

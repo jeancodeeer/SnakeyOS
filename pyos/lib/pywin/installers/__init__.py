@@ -14,8 +14,9 @@
 #   Inno Setup 5.5 / 6.x              the [Files] entries, to {app} (inno.py)
 #
 # Others are recognised and explained (WiX Burn, InstallShield): those go on
-# running in PyWin when they are 64-bit, as do NSIS and Inno Setup installers
-# that cannot be read (install.py falls back when unpack raises Unsupported).
+# running in PyWin (64-bit, or 32-bit in its WOW64 mode), as do NSIS, Inno
+# Setup and 7-Zip installers that cannot be read (install.py falls back when
+# unpack raises Unsupported).
 #
 #   info = detect(path)       {"kind", "label", "bits", "can_unpack", "note"}
 #   result = unpack(path, info, dest)

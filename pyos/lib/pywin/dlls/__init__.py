@@ -37,7 +37,7 @@ class Dll:
 SAME_AS = {"kernelbase": "kernel32", "ucrtbase": "msvcrt", "msvcr100": "msvcrt", "msvcr110": "msvcrt",
            "msvcr120": "msvcrt", "vcruntime140": "msvcrt", "msvcp_win": "msvcrt", "crtdll": "msvcrt",
            "wsock32": "ws2_32", "xinput1_4": "xinput1_3", "xinput9_1_0": "xinput1_3", "xinput1_2": "xinput1_3",
-           "xinput1_1": "xinput1_3"}
+           "xinput1_1": "xinput1_3", "ntdll": "kernel32"}
 MODULES = ("kernel32", "msvcrt", "user32", "gdi32", "opengl32", "glu32", "advapi32", "shell32", "comdlg32",
            "shlwapi", "comctl32", "uxtheme", "dwmapi", "ole32", "oleaut32", "crypt32", "wintrust", "bcrypt",
            "version", "dbghelp", "imm32", "sensapi", "wininet", "msimg32", "ws2_32", "winhttp", "urlmon", "ddraw", "d3d9", "dinput8", "dsound",
@@ -48,6 +48,10 @@ IN_FILE = {"dwmapi": "uxtheme", "oleaut32": "ole32", "wintrust": "crypt32", "bcr
            "ddraw": "directx", "d3d9": "directx", "dinput8": "directx", "dsound": "directx", "xinput1_3": "directx", "version": "misc",
            "msimg32": "gdi32"}
 _loaded = {}
+# 32-bit programs: the kinds of the arguments of functions that take doubles
+# ("d") or 64-bit numbers ("q"), which use two 4-byte stack slots there.
+# "dll!name" -> one letter per argument; the others take one slot each.
+LAYOUT32 = {"kernel32!SetFilePointerEx": "pqpi"}
 
 
 def base_name(dll):

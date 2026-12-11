@@ -12,6 +12,10 @@
 #   4. each time the program calls Windows, Python runs the function and
 #      the program continues, until it calls ExitProcess or returns.
 #
+# 32-bit programs (i386 .exe) run too, in the processor's compatibility
+# mode: see wow64.py. The same Python DLLs serve both; p.psize says how big
+# a pointer is in the program's structures (p.ptr / p.put_ptr read them).
+#
 # Threads (CreateThread) are real: each one is a Python thread with its own
 # registers, stack and TEB. Only one of them runs program code at a time
 # (the GS register belongs to the processor), but they take turns at every
@@ -21,11 +25,12 @@ import _thread
 import _kernel
 import time
 from kernel import mm
-from pywin import cpu, mem, pe, dlls, seh
+from pywin import cpu, mem, pe, dlls, seh, wow64
 from pywin.heap import Heap
 from pywin.cpu import RAX, RCX, RDX, R8, R9, RSP
 
 GS_BASE = 0xC0000101
+FS_BASE = 0xC0000100
 STACK = 1 << 20
 _native = _thread.allocate_lock()     # one program on the CPU at a time (GS is per CPU)
 
@@ -56,13 +61,17 @@ class Thread:
 
     def __init__(self, p, tid, stack_size=STACK):
         self.id = tid
-        self.regs = cpu.Registers(p.heap)
+        self.layout = None                                   # 32-bit: the argument kinds of the call being handled
         self.pages = max(16, (stack_size + 4095) // 4096)
+        self.code = Thread.STILL_ACTIVE
+        self.done = False
+        if p.wow64:
+            self._init32(p, tid)
+            return
+        self.regs = cpu.Registers(p.heap)
         self.stack = mm.alloc_contiguous(self.pages)
         top = self.stack + self.pages * 4096
         self.regs.set(RSP, top - 64)
-        self.code = Thread.STILL_ACTIVE
-        self.done = False
         teb = self.teb = p.heap.alloc(0x2000)
         mem.put64(teb + 0x08, top)                           # stack top
         mem.put64(teb + 0x10, self.stack)                    # stack bottom
@@ -77,6 +86,29 @@ class Thread:
             slots = p.heap.alloc(64 * 8)
             mem.put64(slots, block)
             mem.put64(teb + 0x58, slots)
+
+    def _init32(self, p, tid):
+        """A thread of a 32-bit program: its TEB (the 32-bit layout) is found through FS."""
+        self.regs = wow64.Registers32(p.heap)
+        self.stack = wow64.alloc_low(self.pages)
+        top = self.stack + self.pages * 4096
+        self.regs.set(RSP, top - 64)
+        teb = self.teb = p.heap.alloc(0x1000)
+        mem.put32(teb, wow64.END_OF_CHAIN)                   # SEH chain: empty
+        mem.put32(teb + 0x04, top)                           # stack top
+        mem.put32(teb + 0x08, self.stack)                    # stack bottom
+        mem.put32(teb + 0x18, teb)                           # pointer to itself
+        mem.put32(teb + 0x20, 4)                             # process id
+        mem.put32(teb + 0x24, tid)                           # thread id
+        mem.put32(teb + 0x30, p.peb)
+        self.regs.set_teb(teb)
+        if p.tls_template:
+            start, size, fill = p.tls_template
+            block = p.heap.alloc(size + fill + 16)
+            mem.write(block, mem.read(start, size))
+            slots = p.heap.alloc(64 * 4)
+            mem.put32(slots, block)
+            mem.put32(teb + 0x2C, slots)
 
     def wait(self, ms=None):
         """Wait until the thread ends (or ms pass). True if it ended."""
@@ -165,12 +197,14 @@ class Process:
         if what:                                        # say so before loading 100+ MB for nothing
             raise NotSupported(electron.message(path, what))
         self.image = pe.Image(pe.read_file(path))
+        self.wow64 = self.image.bits == 32          # a 32-bit program (wow64.py)
+        self.psize = self.image.ptr                 # bytes of a pointer in the program's structures
         self.path = path
         self.cwd = cwd or (path.rsplit("/", 1)[0] or "/")
         self.argv = [to_windows(path)] + [str(a) for a in args]
         self.ui = ui or Console()
-        self.heap = Heap()
-        self.code = cpu.Switch()
+        self.heap = Heap(low=self.wow64)
+        self.code = wow64.Switch32() if self.wow64 else cpu.Switch()
         self.threads = {}           # Python thread id -> Thread
         self.all_threads = []
         self.next_tid = 8
@@ -193,6 +227,7 @@ class Process:
         self.modules = {}           # fake module handles -> DLL name (DLLs written in Python)
         self.libraries = {}         # lower-case name -> Module (DLLs loaded from files)
         self.load_order = []
+        self._conv = {}             # 32-bit: thunk number -> (argument kinds, bytes to pop)
         self._ret = self._thunk(None, 0, "return")[0]
         self._load()
 
@@ -201,6 +236,8 @@ class Process:
     def _place(img):
         """Memory for an image: (address it runs at, physical address, pages)."""
         pages = (img.size + 4095) // 4096
+        if img.bits == 32:
+            return Process._place32(img, pages)
         phys = mm.alloc_contiguous(pages)
         if img.can_move():
             base = phys
@@ -213,12 +250,35 @@ class Process:
         more_heap(16 << 20 if img.size > (4 << 20) else 4 << 20)   # a big program has a big window tree
         return base, phys, pages
 
+    @staticmethod
+    def _place32(img, pages):
+        """A 32-bit image lives below 4 GiB: moved anywhere there if it has
+        relocations, else at its own ImageBase if that memory is free."""
+        if img.can_move():
+            base = wow64.alloc_low(pages)
+        else:
+            base = wow64.alloc_at(img.image_base, pages)
+            if base is None:
+                raise pe.BadExe("este programa de 32 bits debe cargarse en %#x y esa memoria esta ocupada "
+                                "(no tiene tabla de reubicaciones)" % img.image_base)
+        img.load(base)
+        img.data = b""
+        more_heap(16 << 20 if img.size > (4 << 20) else 4 << 20)
+        return base, base, pages
+
     def _load(self):
         img = self.image
         self.base, self.phys, self.image_pages = self._place(img)
         self.peb = self.heap.alloc(0x400)
-        mem.put64(self.peb + 0x10, self.base)                # the program's address
-        mem.put64(self.peb + 0x30, 0x11110000)               # "process heap" handle
+        if self.wow64:                                       # the 32-bit PEB
+            mem.put32(self.peb + 0x08, self.base)
+            mem.put32(self.peb + 0x18, 0x11110000)
+            mem.put32(self.peb + 0x64, 1)                    # processors
+            mem.put32(self.peb + 0xA4, 10)                   # Windows 10
+            mem.put16(self.peb + 0xAC, 19045)
+        else:
+            mem.put64(self.peb + 0x10, self.base)            # the program's address
+            mem.put64(self.peb + 0x30, 0x11110000)           # "process heap" handle
         tls = self.image.tls(self.base)
         self.tls_template, self.tls_callbacks = None, 0
         if tls:
@@ -228,7 +288,7 @@ class Process:
                 mem.put32(index_at, 0)
         self.main = self.new_thread()
         for dll, name, slot in img.imports(self.base):
-            mem.put64(slot, self.resolve(dll, name))
+            self.put_ptr(slot, self.resolve(dll, name))
 
     def new_thread(self, stack_size=STACK):
         t = Thread(self, self.next_tid, stack_size or STACK)
@@ -279,9 +339,9 @@ class Process:
 
     def _tls_callbacks(self, reason):
         at = self.tls_callbacks
-        while at and mem.u64(at):
-            self.call(mem.u64(at), self.base, reason, 0)
-            at += 8
+        while at and self.ptr(at):
+            self.call(self.ptr(at), self.base, reason, 0)
+            at += self.psize
 
     def _thunk(self, fn, nargs, label):
         n, addr = self.code.new_thunk()
@@ -308,7 +368,7 @@ class Process:
             addr = self._thunk(None, 0, "%s!%s" % key)[1]
         elif found[0] == "data":                          # a variable, not a function
             addr = self.heap.alloc(max(16, found[1]))
-            mem.put64(addr, found[2])
+            self.put_ptr(addr, found[2])
         else:
             addr = self._thunk(found[0], found[1], "%s!%s" % key)[1]
         self.bound[key] = addr
@@ -350,12 +410,15 @@ class Process:
         if path is None:
             return None
         img = pe.Image(pe.read_file(path))
+        if img.bits != self.image.bits:
+            self.warn("%s es de %d bits y el programa de %d: no se puede cargar" % (key, img.bits, self.image.bits))
+            return None
         base, phys, pages = self._place(img)
         lib = Module(key, path, img, base, phys, pages)
         self.libraries[key] = lib                        # before its imports: DLLs may need each other
         lib.exports = img.exports(base)
         for dll, fname, slot in img.imports(base):
-            mem.put64(slot, self.resolve(dll, fname))
+            self.put_ptr(slot, self.resolve(dll, fname))
         self.load_order.append(lib)                      # after the DLLs it needs
         if init_now:
             self.init_libraries()
@@ -427,6 +490,8 @@ class Process:
         args = getattr(e, "args", ())
         if len(args) >= 3 and isinstance(args[2], int):
             rip = args[2]
+            if self.wow64 and rip < (1 << 32) and self.base <= rip < self.base + self.image.size:
+                return "%s en %s+%#x (programa de 32 bits)" % (e, self.path.rsplit("/", 1)[-1], rip - self.base)
             where = ("en %s+%#x" % (self.path.rsplit("/", 1)[-1], rip - self.base)
                      if self.base <= rip < self.base + self.image.size else "en %#x" % rip)
             return "%s %s" % (e, where)
@@ -436,6 +501,8 @@ class Process:
         """Run the program until it calls a thunk; returns that thunk's number."""
         t = self.thread()
         t0 = time.ticks_us()
+        if self.wow64:
+            return self._native32(t, t0)
         with _native:
             t1 = time.ticks_us()
             self.code.use(t.regs)
@@ -449,6 +516,61 @@ class Process:
                 self.timing[0] += time.ticks_diff(t1, t0)          # waiting for another thread
                 self.timing[1] += time.ticks_diff(t2, t1)          # running the program's own code
 
+    def _native32(self, t, t0):
+        with _native:
+            t1 = time.ticks_us()
+            self.code.use(t.regs)
+            old = _kernel.rdmsr(FS_BASE)                 # enter32 sets FS to this thread's TEB
+            try:
+                return _kernel.call(self.code.base)
+            except Exception:
+                _kernel.call(self.code.restore, t.regs.ctx)   # a CPU fault: the kernel's GDT/IDT back
+                raise
+            finally:
+                _kernel.wrmsr(FS_BASE, old)
+                t2 = time.ticks_us()
+                self.timing[0] += time.ticks_diff(t1, t0)
+                self.timing[1] += time.ticks_diff(t2, t1)
+
+    def _call32(self, addr, args):
+        """call() for a 32-bit program: arguments on the stack, return address
+        the "return" thunk. If the program leaves the callback without returning
+        (SEH jumping to an __except block further up), wow64.Escape takes the
+        registers to the call() that owns that part of the stack."""
+        s = self.regs
+        saved = s.save()
+        esp = (s.get(RSP) - 256) & ~15                       # below whatever is on the stack
+        frame = (esp - 4 * len(args)) & ~15                  # 16-byte aligned, as gcc expects
+        for k, v in enumerate(args):
+            mem.put32(frame + 4 * k, v)
+        mem.put32(frame - 4, self.code.thunk_base + self._ret * cpu.THUNK_SIZE)
+        s.set(RSP, frame - 4)
+        s.set_eip(addr)
+        limit = frame + 4 * len(args)
+        pending = None
+        try:
+            while True:
+                try:
+                    if pending is None:
+                        n = self._native()
+                    else:
+                        n, pending = pending, None
+                    esp = s.get(RSP)
+                    if n == self._ret and frame <= esp <= limit:      # returned (cdecl or stdcall)
+                        return s.get(RAX)
+                    if esp >= frame:
+                        raise wow64.Escape(n, s.save(), esp)
+                    t0 = time.ticks_us()
+                    self._dispatch(n)
+                    self.timing[3] += time.ticks_diff(time.ticks_us(), t0)
+                except wow64.Escape as e:
+                    if e.esp >= frame:
+                        raise
+                    s.restore(e.regs)
+                    pending = e.n
+        finally:
+            s.restore(saved)
+
     def call(self, addr, *args):
         """Call a function inside the program and return what it returns.
         Python can do this at any moment, even while handling a Windows call
@@ -457,6 +579,8 @@ class Process:
         and code run from another thread (the desktop's) would overwrite them."""
         if _thread.get_ident() not in self.threads:
             raise RuntimeError("PyWin: program code called from a thread that is not the program's")
+        if self.wow64:
+            return self._call32(addr, args)
         s = self.regs
         saved = s.save()
         rsp = (s.get(RSP) - 256) & ~15                       # below whatever is on the stack
@@ -498,6 +622,8 @@ class Process:
         s = self.regs
         if _trace_on():
             _debug("%s(%s)" % (label, ", ".join(_show(self.arg(i)) for i in range(min(nargs, 6)))))
+        if self.wow64:
+            return self._dispatch32(n, fn, nargs, label, s)
         t0 = time.ticks_us()
         if fn is None:
             # a function PyWin does not have: the call fails the way Windows
@@ -513,6 +639,41 @@ class Process:
             result = 0
         s.set(RAX, int(result or 0))     # `enter` then returns to the program's call
 
+    def _dispatch32(self, n, fn, nargs, label, s):
+        """The Windows function, for a 32-bit program: arguments from the
+        stack, result in EAX (EDX:EAX, or ST0), then back to the return
+        address, popping the arguments if the function is stdcall."""
+        how = self._conv.get(n)
+        if how is None:
+            layout = dlls.LAYOUT32.get(label)
+            slots = sum(wow64.width(k) for k in layout) if layout else nargs
+            how = self._conv[n] = (layout, 0 if wow64.is_cdecl(label) else 4 * slots)
+        layout, pop = how
+        t = self.thread()
+        outer, t.layout = t.layout, layout
+        t0 = time.ticks_us()
+        try:
+            if fn is None:
+                self.warn("falta %s (devuelve 0)" % label)
+                self.last_error = 120
+                result = 0
+            else:
+                result = fn(self, *[self.arg(i) for i in range(nargs)])
+        except wow64.Jump:                    # the function set the registers itself
+            return
+        finally:
+            t.layout = outer
+            self.spent[label] = self.spent.get(label, 0) + time.ticks_diff(time.ticks_us(), t0)
+        if isinstance(result, float):
+            s.push_st0(result)
+            result = 0
+        result = int(result or 0)
+        s.set(RAX, result)
+        s.set(RDX, result >> 32)
+        esp = s.get(RSP)
+        s.set_eip(mem.u32(esp))
+        s.set(RSP, esp + 4 + pop)
+
     def _share_cpu(self):
         """Program code keeps Python's turn while it runs. Every 25 ms of it,
         sleep a moment at a Windows call so the desktop (and the mouse and
@@ -526,20 +687,49 @@ class Process:
             self.timing[2] += time.ticks_diff(time.ticks_us(), t0)
 
     # ---- helpers for the DLLs ----
+    def _slot32(self, i, double=False):
+        """Where argument i of a 32-bit call is: 4-byte slots after the return address."""
+        layout = self.thread().layout
+        if layout:
+            k = sum(wow64.width(c) for c in layout[:i])
+        else:
+            k = 2 * i if double else i                       # math functions: all doubles
+        return self.regs.get(RSP) + 4 + 4 * k
+
+    def ptr(self, addr):
+        """A pointer stored in the program's memory (4 or 8 bytes)."""
+        return mem.u32(addr) if self.psize == 4 else mem.u64(addr)
+
+    def put_ptr(self, addr, v):
+        if self.psize == 4:
+            mem.put32(addr, v)
+        else:
+            mem.put64(addr, v)
+
     def arg(self, i):
-        """Argument i of the Windows call being handled (Windows x64 rules)."""
+        """Argument i of the Windows call being handled (Windows x64 rules,
+        or the stack of a 32-bit program)."""
+        if self.wow64:
+            layout = self.thread().layout
+            if layout and i < len(layout) and layout[i] == "q":   # a 64-bit number: two slots
+                return mem.u64(self._slot32(i))
+            return mem.u32(self._slot32(i))
         if i < 4:
             return self.regs.get((RCX, RDX, R8, R9)[i])
         return mem.u64(self.regs.get(RSP) + 8 + 8 * i)
 
     def arg_double(self, i):
         """Argument i when it is a double: in XMM i, or on the stack after the 4th."""
+        if self.wow64:
+            return struct.unpack("<d", mem.read(self._slot32(i, True), 8))[0]
         if i < 4:
             return self.regs.get_double(i)
         return struct.unpack("<d", mem.read(self.regs.get(RSP) + 8 + 8 * i, 8))[0]
 
     def arg_float(self, i):
         """Argument i when it is a float (32 bits)."""
+        if self.wow64:
+            return struct.unpack("<f", mem.read(self._slot32(i), 4))[0]
         if i < 4:
             return self.regs.get_float(i)
         return struct.unpack("<f", mem.read(self.regs.get(RSP) + 8 + 8 * i, 4))[0]

@@ -17,7 +17,8 @@ class Heap:
     exact size: no searching. Bigger blocks come from the free list, sorted
     by address, where neighbours are joined again."""
 
-    def __init__(self):
+    def __init__(self, low=False):
+        self.low = low             # a 32-bit program: memory below 4 GiB only
         self.free_list = []         # [(address, size)], sorted by address
         self.bins = {}              # size -> [addresses of free blocks of that size]
         self.used = {}              # address -> size
@@ -25,7 +26,11 @@ class Heap:
 
     def _grow(self, need):
         pages = (max(ARENA, need) + 4095) // 4096
-        base = mm.alloc_contiguous(pages)
+        if self.low:
+            from pywin import wow64
+            base = wow64.alloc_low(pages)
+        else:
+            base = mm.alloc_contiguous(pages)
         if base is None:
             raise MemoryError("PyWin: out of memory")
         self.arenas.append((base, pages))
