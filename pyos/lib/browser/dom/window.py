@@ -7,6 +7,7 @@ from browser.dom.core import (S, DNode, cls, build_classes, new_this, guarded, o
                               rejected, pending, report, microtask, dom_error, to_js, to_py)
 from browser.dom import events, nodes, web, select
 from browser.dom.events import make_event, dispatch
+from browser.html import MAX_DEPTH as _MAX_DEPTH
 
 _IDENT_FIRST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
@@ -465,7 +466,14 @@ def _id_slot(g, doc, i):
     return Slot(acc=True, get=fn(getter, i), set=fn(setter, i, 1), e=False)
 
 
-def _dump(n, parent, Node, record):
+def _dump(n, parent, Node, record, depth=0):
+    if depth >= _MAX_DEPTH:
+        # nested deeper than the browser's tree goes (see html.MAX_DEPTH): just the text
+        t = []
+        nodes._text_into(n, t)
+        if t:
+            parent.children.append(Node(None, None, parent, "".join(t)))
+        return
     a = dict(n.attrs)
     if n.val is not None:
         a["value"] = n.val
@@ -486,7 +494,7 @@ def _dump(n, parent, Node, record):
             if c.data:
                 h.children.append(Node(None, None, h, c.data))
         elif c.nt == 1:
-            _dump(c, h, Node, record)
+            _dump(c, h, Node, record, depth + 1)
 
 
 # ---- small pieces of the window ----

@@ -7,7 +7,20 @@
 #   dec.decode(annexb)            # NAL units after 00 00 01 (SPS, PPS, slices) -> pictures ready
 #   dec.size(), dec.crop()        # (w, h) in macroblocks * 16; (x, y, w, h) of the real picture
 #   dec.draw(buf, stride, height, x, y, w, h)    # the last picture, scaled into a 32-bit BGRA buffer
+from array import array
 from media import h264_tables as T
+try:
+    import micropython
+except ImportError:                     # CPython (tools/test_h264.py): the viper functions run as plain Python
+    import builtins
+
+    class micropython:
+        @staticmethod
+        def viper(f):
+            return f
+    for _name in ("ptr8", "ptr16", "ptr32"):
+        if not hasattr(builtins, _name):
+            setattr(builtins, _name, object)
 
 P_SLICE, B_SLICE, I_SLICE, SP_SLICE, SI_SLICE = 0, 1, 2, 3, 4
 
@@ -27,6 +40,7 @@ TC0 = ((0, 0, 0),) * 17 + ((0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 1, 1)
                            (1, 2, 3), (2, 2, 3), (2, 2, 4), (2, 3, 4), (2, 3, 4), (3, 3, 5), (3, 4, 6), (3, 4, 6),
                            (4, 5, 7), (4, 5, 8), (4, 6, 9), (5, 7, 10), (6, 8, 11), (6, 8, 13), (7, 10, 14),
                            (8, 11, 16), (9, 12, 18), (10, 13, 20), (11, 15, 23), (13, 17, 25))
+TC0 = tuple(bytes(t) for t in TC0)      # bytes: the viper loop filter reads them through a pointer
 
 
 def _dq_tables():
@@ -618,57 +632,109 @@ def _fetch(plane, W, H, x, y, w, h):
 def _half_h(p, PW, w, h, r0):
     """Horizontal half samples (b), clipped, for rows r0.. of the block (patch with 2 samples of margin)."""
     out = bytearray(w * h)
-    k = 0
-    for r in range(h):
-        i = (r + r0 + 2) * PW
-        for c in range(w):
-            j = i + c
-            v = (p[j] + p[j + 5] - 5 * (p[j + 1] + p[j + 4]) + 20 * (p[j + 2] + p[j + 3]) + 16) >> 5
-            out[k] = 0 if v < 0 else 255 if v > 255 else v
-            k += 1
+    _half_h_v(p, PW, w, h, r0, out)
     return out
+
+
+@micropython.viper
+def _half_h_v(p: ptr8, PW: int, w: int, h: int, r0: int, out: ptr8):
+    k = 0
+    r = 0
+    while r < h:
+        j = (r + r0 + 2) * PW
+        e = j + w
+        while j < e:
+            v = (int(p[j]) + int(p[j + 5]) - 5 * (int(p[j + 1]) + int(p[j + 4])) +
+                 20 * (int(p[j + 2]) + int(p[j + 3])) + 16) >> 5
+            if v < 0:
+                v = 0
+            elif v > 255:
+                v = 255
+            out[k] = v
+            k += 1
+            j += 1
+        r += 1
 
 
 def _half_v(p, PW, w, h, c0):
     out = bytearray(w * h)
+    _half_v_v(p, PW, w, h, c0, out)
+    return out
+
+
+@micropython.viper
+def _half_v_v(p: ptr8, PW: int, w: int, h: int, c0: int, out: ptr8):
     k = 0
     P2 = PW * 2
     P3 = PW * 3
     P4 = PW * 4
     P5 = PW * 5
-    for r in range(h):
-        i = r * PW + c0 + 2
-        for c in range(w):
-            j = i + c
-            v = (p[j] + p[j + P5] - 5 * (p[j + PW] + p[j + P4]) + 20 * (p[j + P2] + p[j + P3]) + 16) >> 5
-            out[k] = 0 if v < 0 else 255 if v > 255 else v
+    r = 0
+    while r < h:
+        j = r * PW + c0 + 2
+        e = j + w
+        while j < e:
+            v = (int(p[j]) + int(p[j + P5]) - 5 * (int(p[j + PW]) + int(p[j + P4])) +
+                 20 * (int(p[j + P2]) + int(p[j + P3])) + 16) >> 5
+            if v < 0:
+                v = 0
+            elif v > 255:
+                v = 255
+            out[k] = v
             k += 1
-    return out
+            j += 1
+        r += 1
 
 
 def _center(p, PW, w, h):
-    b1 = [0] * (w * (h + 5))
-    k = 0
-    for r in range(h + 5):
-        i = r * PW
-        for c in range(w):
-            j = i + c
-            b1[k] = p[j] + p[j + 5] - 5 * (p[j + 1] + p[j + 4]) + 20 * (p[j + 2] + p[j + 3])
-            k += 1
+    b1 = array("i", bytes(4 * w * (h + 5)))
     out = bytearray(w * h)
-    k = 0
-    w2, w3, w4, w5 = 2 * w, 3 * w, 4 * w, 5 * w
-    for r in range(h):
-        for c in range(w):
-            j = r * w + c
-            v = (b1[j] + b1[j + w5] - 5 * (b1[j + w] + b1[j + w4]) + 20 * (b1[j + w2] + b1[j + w3]) + 512) >> 10
-            out[k] = 0 if v < 0 else 255 if v > 255 else v
-            k += 1
+    _center_v(p, PW, w, h, b1, out)
     return out
 
 
+@micropython.viper
+def _center_v(p: ptr8, PW: int, w: int, h: int, b1: ptr32, out: ptr8):
+    k = 0
+    r = 0
+    while r < h + 5:
+        j = r * PW
+        e = j + w
+        while j < e:
+            b1[k] = (int(p[j]) + int(p[j + 5]) - 5 * (int(p[j + 1]) + int(p[j + 4])) +
+                     20 * (int(p[j + 2]) + int(p[j + 3])))
+            k += 1
+            j += 1
+        r += 1
+    w2 = 2 * w
+    w3 = 3 * w
+    w4 = 4 * w
+    w5 = 5 * w
+    n = w * h
+    j = 0
+    while j < n:
+        v = (int(b1[j]) + int(b1[j + w5]) - 5 * (int(b1[j + w]) + int(b1[j + w4])) +
+             20 * (int(b1[j + w2]) + int(b1[j + w3])) + 512) >> 10
+        if v < 0:
+            v = 0
+        elif v > 255:
+            v = 255
+        out[j] = v
+        j += 1
+
+
 def _avg(a, b):
-    return bytearray((a[i] + b[i] + 1) >> 1 for i in range(len(a)))
+    out = bytearray(len(a))
+    _avg_v(a, b, out, len(a))
+    return out
+
+
+@micropython.viper
+def _avg_v(a: ptr8, b: ptr8, out: ptr8, n: int):
+    i = 0
+    while i < n:
+        out[i] = (int(a[i]) + int(b[i]) + 1) >> 1
+        i += 1
 
 
 def _full(p, PW, w, h, dx, dy):
@@ -714,19 +780,35 @@ def _mc_chroma(ref, W, H, x, y, w, h, mx, my):
         return _fetch(ref, W, H, x, y, w, h)
     PW = w + 1
     p = _fetch(ref, W, H, x, y, PW, h + 1)
+    out = bytearray(w * h)
+    _chroma_v(p, PW, w, h, xf, yf, out)
+    return out
+
+
+@micropython.viper
+def _chroma_v(p: ptr8, PW: int, w: int, h: int, xf: int, yf: int, out: ptr8):
     a = (8 - xf) * (8 - yf)
     b = xf * (8 - yf)
     c = (8 - xf) * yf
     d = xf * yf
-    out = bytearray(w * h)
     k = 0
-    for r in range(h):
-        i = r * PW
-        for col in range(w):
-            j = i + col
-            out[k] = (a * p[j] + b * p[j + 1] + c * p[j + PW] + d * p[j + PW + 1] + 32) >> 6
+    r = 0
+    while r < h:
+        j = r * PW
+        e = j + w
+        while j < e:
+            out[k] = (a * int(p[j]) + b * int(p[j + 1]) + c * int(p[j + PW]) + d * int(p[j + PW + 1]) + 32) >> 6
             k += 1
-    return out
+            j += 1
+        r += 1
+
+
+def _copy(src, so, dst, do, W, w, h):
+    """Copy a w*h block between two planes of width W."""
+    for r in range(h):
+        dst[do:do + w] = src[so:so + w]
+        so += W
+        do += W
 
 
 def _put(plane, W, o, w, h, src, wt):
@@ -1583,6 +1665,17 @@ class H264:
             wt = sh.weights[ref] if sh.weights else None
             lx = px + x * 4
             ly = py + y * 4
+            if wt is None and not (mx & 7 or my & 7):
+                # whole samples in luma and chroma (still pictures, skipped blocks): copy the rows
+                bw, bh = w * 4, h * 4
+                sx, sy = lx + (mx >> 2), ly + (my >> 2)
+                if sx >= 0 and sy >= 0 and sx + bw <= W and sy + bh <= H:
+                    _copy(pic.y, sy * W + sx, cur.y, ly * W + lx, W, bw, bh)
+                    o = (ly >> 1) * Wc + (lx >> 1)
+                    so = (sy >> 1) * Wc + (sx >> 1)
+                    _copy(pic.u, so, cur.u, o, Wc, bw >> 1, bh >> 1)
+                    _copy(pic.v, so, cur.v, o, Wc, bw >> 1, bh >> 1)
+                    continue
             blk = _mc_luma(pic.y, W, H, lx, ly, w * 4, h * 4, mx, my)
             _put(cur.y, W, ly * W + lx, w * 4, h * 4, blk, wt[0] if wt else None)
             cx = lx >> 1
@@ -1967,6 +2060,7 @@ class H264:
         qps = self.mb_qp
         qpcs = self.mb_qpc
         slices = self.slices
+        bsb = bytearray(4)
         for mb in range(mbw * mbh):
             sn = ms[mb]
             if sn < 0:
@@ -1988,7 +2082,7 @@ class H264:
                         continue
                     pmb = nmb if e == 0 else mb
                     # boundary strengths of the 4 segments
-                    bs = [0, 0, 0, 0]
+                    bs = bsb
                     any_bs = False
                     for k in range(4):
                         if vert:
@@ -2018,10 +2112,10 @@ class H264:
                     if alpha and beta:
                         if vert:
                             base = my * 16 * W + mx * 16 + e * 4
-                            _filter(Y, base, 1, W, 16, bs, alpha, beta, TC0[ia], False)
+                            _filter(Y, base, 1, W, 16, bs, alpha, beta, TC0[ia], 0)
                         else:
                             base = (my * 16 + e * 4) * W + mx * 16
-                            _filter(Y, base, W, 1, 16, bs, alpha, beta, TC0[ia], False)
+                            _filter(Y, base, W, 1, 16, bs, alpha, beta, TC0[ia], 0)
                     # chroma: the edges 0 and 2 of luma
                     if e & 1:
                         continue
@@ -2033,12 +2127,12 @@ class H264:
                         continue
                     if vert:
                         base = my * 8 * Wc + mx * 8 + e * 2
-                        _filter(U, base, 1, Wc, 8, bs, alpha, beta, TC0[ia], True)
-                        _filter(V, base, 1, Wc, 8, bs, alpha, beta, TC0[ia], True)
+                        _filter(U, base, 1, Wc, 8, bs, alpha, beta, TC0[ia], 1)
+                        _filter(V, base, 1, Wc, 8, bs, alpha, beta, TC0[ia], 1)
                     else:
                         base = (my * 8 + e * 2) * Wc + mx * 8
-                        _filter(U, base, Wc, 1, 8, bs, alpha, beta, TC0[ia], True)
-                        _filter(V, base, Wc, 1, 8, bs, alpha, beta, TC0[ia], True)
+                        _filter(U, base, Wc, 1, 8, bs, alpha, beta, TC0[ia], 1)
+                        _filter(V, base, Wc, 1, 8, bs, alpha, beta, TC0[ia], 1)
 
     # ---- drawing ----
     def draw(self, buf, stride, bh, x, y, w, h):
@@ -2082,61 +2176,117 @@ _VG = [-208 * (i - 128) for i in range(256)]
 _VR = [409 * (i - 128) for i in range(256)]
 
 
-def _filter(P, base, across, along, n, bs, alpha, beta, tc0s, chroma):
-    """Filter one edge: n lines of samples starting at P[base] (q0), p0 at base - across."""
+@micropython.viper
+def _filter(P: ptr8, base: int, across: int, along: int, n: int, bs: ptr8, alpha: int, beta: int, tc0s: ptr8,
+            chroma: int):
+    """Filter one edge: n lines of samples starting at P[base] (q0), p0 at base - across.
+    bs: the 4 boundary strengths; tc0s: the 3 clipping values of the edge's index A."""
     seg = n >> 2
-    for i in range(n):
-        s = bs[i // seg]
-        if not s:
-            continue
+    i = 0
+    while i < n:
+        s = int(bs[i // seg])
         q = base + i * along
-        p0 = P[q - across]
-        q0 = P[q]
-        if abs(p0 - q0) >= alpha:
+        i += 1
+        if s == 0:
             continue
-        p1 = P[q - 2 * across]
-        q1 = P[q + across]
-        if abs(p1 - p0) >= beta or abs(q1 - q0) >= beta:
+        p0 = int(P[q - across])
+        q0 = int(P[q])
+        d0 = p0 - q0
+        if d0 < 0:
+            d0 = -d0
+        if d0 >= alpha:
+            continue
+        p1 = int(P[q - 2 * across])
+        q1 = int(P[q + across])
+        dp = p1 - p0
+        if dp < 0:
+            dp = -dp
+        dq = q1 - q0
+        if dq < 0:
+            dq = -dq
+        if dp >= beta or dq >= beta:
             continue
         if chroma:
             if s < 4:
-                tc = tc0s[s - 1] + 1
-                d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3)
-                d = -tc if d < -tc else tc if d > tc else d
-                P[q - across] = CLIP[p0 + d + 512]
-                P[q] = CLIP[q0 - d + 512]
+                tc = int(tc0s[s - 1]) + 1
+                d = (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3
+                if d < -tc:
+                    d = -tc
+                elif d > tc:
+                    d = tc
+                v = p0 + d
+                if v < 0:
+                    v = 0
+                elif v > 255:
+                    v = 255
+                P[q - across] = v
+                v = q0 - d
+                if v < 0:
+                    v = 0
+                elif v > 255:
+                    v = 255
+                P[q] = v
             else:
                 P[q - across] = (2 * p1 + p0 + q1 + 2) >> 2
                 P[q] = (2 * q1 + q0 + p1 + 2) >> 2
             continue
-        p2 = P[q - 3 * across]
-        q2 = P[q + 2 * across]
-        ap = abs(p2 - p0)
-        aq = abs(q2 - q0)
+        p2 = int(P[q - 3 * across])
+        q2 = int(P[q + 2 * across])
+        ap = p2 - p0
+        if ap < 0:
+            ap = -ap
+        aq = q2 - q0
+        if aq < 0:
+            aq = -aq
         if s < 4:
-            t0 = tc0s[s - 1]
-            tc = t0 + (ap < beta) + (aq < beta)
-            d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3)
-            d = -tc if d < -tc else tc if d > tc else d
-            P[q - across] = CLIP[p0 + d + 512]
-            P[q] = CLIP[q0 - d + 512]
+            t0 = int(tc0s[s - 1])
+            tc = t0
+            if ap < beta:
+                tc += 1
+            if aq < beta:
+                tc += 1
+            d = (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3
+            if d < -tc:
+                d = -tc
+            elif d > tc:
+                d = tc
+            v = p0 + d
+            if v < 0:
+                v = 0
+            elif v > 255:
+                v = 255
+            P[q - across] = v
+            v = q0 - d
+            if v < 0:
+                v = 0
+            elif v > 255:
+                v = 255
+            P[q] = v
             if ap < beta:
                 v = (p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1
-                P[q - 2 * across] = p1 + (-t0 if v < -t0 else t0 if v > t0 else v)
+                if v < -t0:
+                    v = -t0
+                elif v > t0:
+                    v = t0
+                P[q - 2 * across] = p1 + v
             if aq < beta:
                 v = (q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1
-                P[q + across] = q1 + (-t0 if v < -t0 else t0 if v > t0 else v)
+                if v < -t0:
+                    v = -t0
+                elif v > t0:
+                    v = t0
+                P[q + across] = q1 + v
         else:
-            strong = abs(p0 - q0) < ((alpha >> 2) + 2)
+            strong = d0 < ((alpha >> 2) + 2)
             if ap < beta and strong:
-                p3 = P[q - 4 * across]
+                p3 = int(P[q - 4 * across])
                 P[q - across] = (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3
                 P[q - 2 * across] = (p2 + p1 + p0 + q0 + 2) >> 2
                 P[q - 3 * across] = (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3
             else:
                 P[q - across] = (2 * p1 + p0 + q1 + 2) >> 2
             if aq < beta and strong:
-                q3 = P[q + 3 * across]
+                q3 = int(P[q + 3 * across])
                 P[q] = (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3
                 P[q + across] = (p0 + q0 + q1 + q2 + 2) >> 2
                 P[q + 2 * across] = (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3

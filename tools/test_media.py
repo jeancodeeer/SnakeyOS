@@ -69,13 +69,20 @@ def main():
             m.cmd("mp = mp3.MP3(); out = mp.decode(open('/disk/tono.mp3', 'rb').read(16384))", 300)
             check("MP3: sound comes out, 44.1 kHz", value(m, "(len(out[0]) > 1000, out[1] > 0, mp.format()[0])")
                   == (True, True, 44100))
-            # real time: play for two seconds with the sound card's clock
+            # real time: play for two seconds. The clock must follow the time that went by, and the
+            # pictures the clock. One update() can take most of a second here (QEMU without KVM
+            # decodes a key frame in ~0.5 s and cannot decode 25 pictures a second, so the player
+            # drops late ones): compare with the time measured when the loop ended, not with 2 s.
             code = ("from kernel import sound, timer\nimport time\nsound.init()\np = player.Player('/disk/prueba.mp4')\n"
-                    "p.play()\nt0 = timer.ms()\nwhile timer.ms() - t0 < 2000:\n    p.update()\n    time.sleep_ms(10)\n")
+                    "p.play()\nt0 = timer.ms()\nwhile timer.ms() - t0 < 2000:\n    p.update()\n    time.sleep_ms(10)\n"
+                    "got = (round(p.clock(), 2), round((timer.ms() - t0) / 1000.0, 2), p.vi, p.playing, p.dropped)\n")
             m.cmd("exec(%r)" % code, 60)
-            got = value(m, "(round(p.clock(), 1), p.vi, p.playing)")
-            check("player: about two seconds played, pictures in step", isinstance(got, tuple)
-                  and 1.4 <= got[0] <= 2.6 and abs(got[1] - got[0] * 25) <= 15 and got[2])
+            got = value(m, "got")
+            print("      clock %s s after %s s, next picture %s, playing %s, dropped %s" % got
+                  if isinstance(got, tuple) else got)
+            check("player: the clock follows the time played, pictures in step", isinstance(got, tuple)
+                  and got[1] >= 2.0 and abs(got[0] - got[1]) <= 0.4 and abs(got[2] - got[0] * 25) <= 15 and got[3],
+                  got)
             m.cmd("p.pause(); p.seek(2.5)", 60)
             got = value(m, "(round(p.clock(), 1), p.vi)")
             check("player: jumping to 2.5 s", got == (2.5, 62), got)

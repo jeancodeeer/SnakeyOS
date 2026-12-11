@@ -4,6 +4,10 @@
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
         "track", "wbr"}
 RAW = {"script", "style", "textarea", "title", "xmp"}
+# Elements nest at most this deep (as in Chromium, which stops at 512): deeper ones are put
+# next to each other at the last level. Much of the browser walks the tree by recursion,
+# and 5000 nested <div> would run Python out of stack.
+MAX_DEPTH = 256
 # opening one of these closes an open element of the listed kinds
 AUTO_CLOSE = {
     "p": {"p"}, "li": {"li"}, "dt": {"dt", "dd"}, "dd": {"dt", "dd"}, "tr": {"tr", "td", "th"},
@@ -64,7 +68,15 @@ class Node:
     def text_content(self):
         if self.tag is None:
             return self.text
-        return "".join(c.text_content() for c in self.children)
+        out = []
+        stack = [self]
+        while stack:                   # a loop, not recursion: the tree can be deep (made by a script)
+            n = stack.pop()
+            if n.tag is None:
+                out.append(n.text or "")
+            else:
+                stack.extend(reversed(n.children))
+        return "".join(out)
 
     def __repr__(self):
         return "<%s>" % self.tag if self.tag else "<text %r>" % (self.text or "")[:20]
@@ -276,6 +288,6 @@ def parse(text):
             k = text.find(b">", j)
             i = n if k < 0 else k + 1
             continue
-        if tag not in VOID and not inside.endswith(b"/"):
+        if tag not in VOID and not inside.endswith(b"/") and len(stack) < MAX_DEPTH:
             stack.append(node)
     return root

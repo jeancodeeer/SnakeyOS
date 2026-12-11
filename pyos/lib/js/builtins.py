@@ -2211,6 +2211,8 @@ class _JSONParser:
         if self.i >= self.n:
             self.error()
         c = self.s[self.i]
+        if (c == "{" or c == "[") and rt.too_deep():
+            rt.throw_range("JSON: demasiada anidación")
         if c == "{":
             self.i += 1
             o = JSObject(OBJECT_PROTO)
@@ -2361,6 +2363,8 @@ class _JSONParser:
 def _revive(holder, key, reviver):
     v = rt.getv(holder, key)
     if isinstance(v, JSObject):
+        if rt.too_deep():
+            rt.throw_range("JSON.parse: demasiada anidación")
         if type(v) is JSArray:
             for i in range(len(v.a)):
                 nv = _revive(v, str(i), reviver)
@@ -2379,18 +2383,39 @@ def _revive(holder, key, reviver):
 
 
 def _from_py(v):
-    """What Python's json module made -> JavaScript values."""
+    """What Python's json module made -> JavaScript values (in a loop: the data can nest deeply)."""
     t = type(v)
-    if t is dict:
-        o = JSObject(OBJECT_PROTO)
-        p, ks = o.p, o.ks
-        for k, x in v.items():
-            if k not in p:
-                ks.append(k)
-            p[k] = _from_py(x)
-        return o
-    if t is list:
-        return JSArray([_from_py(x) for x in v])
+    if t is not dict and t is not list:
+        return _from_py_value(v)
+    root = None
+    work = [(v, None, None)]                # (Python value, where its JavaScript value goes, key or index)
+    while work:
+        x, into, k = work.pop()
+        t = type(x)
+        if t is dict:
+            o = JSObject(OBJECT_PROTO)
+            p, ks = o.p, o.ks
+            for key, y in x.items():
+                if key not in p:
+                    ks.append(key)
+                p[key] = None
+                work.append((y, p, key))
+        elif t is list:
+            items = [None] * len(x)
+            o = JSArray(items)
+            for i in range(len(x)):
+                work.append((x[i], items, i))
+        else:
+            o = _from_py_value(x)
+        if into is None:
+            root = o
+        else:
+            into[k] = o
+    return root
+
+
+def _from_py_value(v):
+    t = type(v)
     if t is int:
         return v if -rt.MAX_SAFE <= v <= rt.MAX_SAFE else float(v)
     if t is float:
@@ -2497,6 +2522,8 @@ def json_str(holder, key, v, rep, allow, gap, ind, stack):
         return None
     if id(v) in stack:
         throw_type("Converting circular structure to JSON")
+    if rt.too_deep():
+        rt.throw_range("JSON.stringify: demasiada anidación")
     stack.add(id(v))
     new_ind = ind + gap
     try:

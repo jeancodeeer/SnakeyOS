@@ -290,9 +290,14 @@ class Analyzer:
             if s.arg is not None:
                 self.expr(s.arg)
         elif t == "If":
-            self.expr(s.test)
-            self.sub(s.cons)
-            self.sub(s.alt)
+            while True:                                 # else if chains: a loop
+                self.expr(s.test)
+                self.sub(s.cons)
+                a = s.alt
+                if a is None or a.t != "If":
+                    self.sub(a)
+                    break
+                s = a
         elif t == "Block":
             self.block_body(s.body, s)
         elif t == "For":
@@ -412,6 +417,29 @@ class Analyzer:
         else:
             self.expr(p)
 
+    def links(self, e):
+        """What a link of a chain has besides its left side (which expr() did already)."""
+        t = e.t
+        if t in ("Binary", "Logical"):
+            if _left(e) is None:
+                self.expr(e.l)
+            self.expr(e.r)
+        elif t == "Member":
+            if _left(e) is None:
+                self.expr(e.obj)
+            if e.computed:
+                self.expr(e.prop)
+        elif t == "Call":
+            c = e.callee
+            if _left(e) is None:
+                self.expr(c)
+            elif c.t == "Member" and c.computed:
+                self.expr(c.prop)
+            for a in e.args:
+                self.expr(a)
+            if c.t == "Super":
+                self.this_fn().uses_nt = True
+
     def this_fn(self):
         """The function whose `this` is meant here (arrows see through)."""
         fn = self.fn
@@ -423,6 +451,21 @@ class Analyzer:
         if e is None:
             return
         t = e.t
+        if t in _SPINE or t == "Logical":
+            # a chain (a + b + c..., a.b().c()...): down its left side in a loop, not by recursion
+            spine = []
+            while t in _SPINE or t == "Logical":
+                spine.append(e)
+                nxt = _left(e)
+                if nxt is None:
+                    break
+                e = nxt
+                t = e.t
+            if not spine or spine[-1] is not e:
+                self.expr(e)
+            for x in reversed(spine):
+                self.links(x)
+            return
         if t == "Ident":
             name = e.name
             b = self.resolve(name)
@@ -468,9 +511,6 @@ class Analyzer:
             self.class_(e)
         elif t in ("Unary", "Update", "Spread", "Await", "Yield", "Import"):
             self.expr(e.arg)
-        elif t in ("Binary", "Logical"):
-            self.expr(e.l)
-            self.expr(e.r)
         elif t == "Assign":
             if e.target.t in ("ArrayPattern", "ObjectPattern"):
                 self.pattern(e.target, True)
@@ -481,20 +521,10 @@ class Analyzer:
             self.expr(e.test)
             self.expr(e.cons)
             self.expr(e.alt)
-        elif t == "Call":
-            self.expr(e.callee)
-            for a in e.args:
-                self.expr(a)
-            if e.callee.t == "Super":
-                self.this_fn().uses_nt = True
         elif t == "New":
             self.expr(e.callee)
             for a in e.args:
                 self.expr(a)
-        elif t == "Member":
-            self.expr(e.obj)
-            if e.computed:
-                self.expr(e.prop)
         elif t == "Seq":
             for x in e.exprs:
                 self.expr(x)
@@ -877,24 +907,78 @@ class FnGen:
         self.emit("raise JSThrow(%s)" % self.expr(s.arg))
 
     def s_If(self, s):
-        self.emit("if %s:" % self.cond(s.test))
-        self.ind += 1
-        self.sub(s.cons)
-        self.ind -= 1
-        if s.alt is not None:
-            if s.alt.t == "If" and not getattr(s.alt, "wrapped", False):
-                # elif chains stay flat
-                n = len(self.lines)
-                self.emit("else:")
-                self.ind += 1
-                self.s_If(s.alt)
-                self.ind -= 1
-                del n
-            else:
-                self.emit("else:")
-                self.ind += 1
-                self.sub(s.alt)
-                self.ind -= 1
+        n = 0
+        a = s
+        while a is not None and a.t == "If" and n <= LONG:
+            a = a.alt
+            n += 1
+        if n > LONG:
+            # a very long else if chain: groups of LONG branches, the next group runs when a flag says
+            # none of this one did (one if/elif would jump over all of it: MicroPython's jumps reach 32 KB)
+            flag = self.t()
+            self.emit("%s = False" % flag)
+            first = True
+            while s is not None:
+                part = s
+                for _ in range(LONG - 1):
+                    if s.alt is None or s.alt.t != "If" or getattr(s.alt, "wrapped", False):
+                        break
+                    s = s.alt
+                rest = s.alt
+                s.alt = None
+                if not first:
+                    self.emit("if %s:" % flag)
+                    self.ind += 1
+                    self.emit("%s = False" % flag)
+                self._if_chain(part)
+                s.alt = rest
+                if rest is not None:
+                    self.emit("else:")
+                    self.ind += 1
+                    if rest.t == "If" and not getattr(rest, "wrapped", False):
+                        self.emit("%s = True" % flag)
+                    else:
+                        self.sub(rest)
+                        rest = None
+                    self.ind -= 1
+                if not first:
+                    self.ind -= 1
+                first = False
+                s = rest
+            return
+        self._if_chain(s)
+
+    def _if_chain(self, s):
+        opened = 0
+        c = self.cond(s.test)
+        head = "if"
+        while True:                                     # else if chains: elif
+            self.emit("%s %s:" % (head, c))
+            self.ind += 1
+            self.sub(s.cons)
+            self.ind -= 1
+            a = s.alt
+            if a is None:
+                break
+            if a.t == "If" and not getattr(a, "wrapped", False):
+                c = self.cond(a.test)
+                s = a
+                if self.pre:                            # the test needs statements first: else: + if
+                    pre, self.pre = self.pre, []
+                    self.emit("else:")
+                    self.ind += 1
+                    opened += 1
+                    self.pre = pre
+                    head = "if"
+                else:
+                    head = "elif"
+                continue
+            self.emit("else:")
+            self.ind += 1
+            self.sub(a)
+            self.ind -= 1
+            break
+        self.ind -= opened
 
     def s_Block(self, s):
         self.block(s.body, s.scope)
@@ -1316,7 +1400,17 @@ class FnGen:
         if t == "Unary" and e.op == "!":
             return "not (%s)" % self.cond(e.arg)
         if t == "Logical" and e.op in ("&&", "||"):
-            return "(%s %s %s)" % (self.cond(e.l), "and" if e.op == "&&" else "or", self.cond(e.r))
+            op = e.op
+            items = []
+            x = e
+            while x.t == "Logical" and x.op == op:      # a && b && c: flat
+                items.append(x.r)
+                x = x.l
+            if len(items) >= LONG:
+                return "truthy(%s)" % self.expr(e)
+            items.append(x)
+            items.reverse()
+            return "(%s)" % (" and " if op == "&&" else " or ").join([self.cond(x) for x in items])
         if t == "Binary" and e.op in _BOOL_OPS:
             return self.expr(e)
         if t == "Bool":
@@ -1324,7 +1418,42 @@ class FnGen:
         return "truthy(%s)" % self.expr(e)
 
     def expr(self, e, name=None):
-        return getattr(self, "e_" + e.t)(e, name) if e.t in ("Function", "Class") else getattr(self, "e_" + e.t)(e)
+        t = e.t
+        if t in _SPINE:
+            x = _left(e)
+            n = 1
+            while x is not None and x.t in _SPINE and n <= CHAIN:
+                x = _left(x)
+                n += 1
+            if n > CHAIN:
+                return self.flat_chain(e)
+        return getattr(self, "e_" + t)(e, name) if t in ("Function", "Class") else getattr(self, "e_" + t)(e)
+
+    def flat_chain(self, e):
+        """A long chain as a flat tuple of steps, each on a temporary holding the value so far:
+        ((t := a), (t := add(t, b)), (t := add(t, c)))[-1], not add(add(a, b), c) nested
+        thousands deep (MicroPython compiles nesting by recursion in C)."""
+        links = []
+        x = e
+        while x.t in _SPINE:
+            nxt = _left(x)
+            if nxt is None:
+                break
+            links.append(x)
+            x = nxt
+        tmp = self.t()
+        raw = Node("Raw", e.pos, code=tmp)
+        steps = ["(%s := %s)" % (tmp, self.expr(x))]
+        for link in reversed(links):
+            old = _set_left(link, raw)
+            try:
+                steps.append("(%s := %s)" % (tmp, getattr(self, "e_" + link.t)(link)))
+            finally:
+                _set_left(link, old)
+        return "(%s)[-1]" % ", ".join(steps)
+
+    def e_Raw(self, e):
+        return e.code
 
     def e_Num(self, e):
         v = e.value
@@ -1593,6 +1722,41 @@ class FnGen:
         return "%s(%s, %s)" % (f, l, r)
 
     def e_Logical(self, e):
+        op = e.op
+        items = []
+        x = e
+        while x.t == "Logical" and x.op == op and len(items) < 100000:
+            items.append(x.r)
+            x = x.l
+        if len(items) >= LONG:
+            # very long: a tuple of steps "(d := decided(t)) or (t := next)", as one Python "or" would
+            # jump over the whole rest (MicroPython's jumps reach only 32 KB of bytecode)
+            items.append(x)
+            items.reverse()
+            t, d = self.t(), self.t()
+            if op == "&&":
+                dec = "not truthy(%s)" % t
+            elif op == "||":
+                dec = "truthy(%s)" % t
+            else:
+                dec = "(%s is not None and %s is not UNDEF)" % (t, t)
+            steps = ["(%s := %s)" % (t, self.expr(items[0]))]
+            for v in items[1:]:
+                steps.append("((%s := %s) or (%s := %s))" % (d, dec, t, self.expr(v)))
+            return "(%s, %s)[-1]" % (", ".join(steps), t)
+        if len(items) >= 3:
+            # a && b && c...: one flat Python "or" (it stops at the first value that decides)
+            items.append(x)
+            items.reverse()
+            t = self.t()
+            if op == "&&":
+                tests = ["not truthy(%s := %s)" % (t, self.expr(v)) for v in items[:-1]]
+            elif op == "||":
+                tests = ["truthy(%s := %s)" % (t, self.expr(v)) for v in items[:-1]]
+            else:
+                tests = ["((%s := %s) is not None and %s is not UNDEF)" % (t, self.expr(v), t) for v in items[:-1]]
+            tests.append("((%s := %s),)" % (t, self.expr(items[-1])))
+            return "(%s, %s)[1]" % (" or ".join(tests), t)
         t = self.t()
         l = self.expr(e.l)
         r = self.expr(e.r)
@@ -1843,6 +2007,44 @@ class FnGen:
         raise rt.JSThrow(rt.make_error("SyntaxError", "Invalid shorthand property initializer"))
 
 
+_SPINE = ("Binary", "Member", "Call")
+CHAIN = 12                  # links of a chain the generated Python nests; longer chains become flat
+LONG = 64                   # a && b && ... and else if chains this long are cut into short jumps
+
+
+def _left(e):
+    """The part of a chain link that is worked out first (and that can be a chain itself), or None."""
+    t = e.t
+    if t == "Binary" or t == "Logical":
+        return e.l
+    if t == "Member":
+        return None if e.obj.t == "Super" else e.obj
+    if t == "Call":
+        c = e.callee
+        if c.t == "Member":
+            return None if c.obj.t == "Super" else c.obj
+        if c.t == "Super" or c.t == "Ident":
+            return None
+        return c
+    return None
+
+
+def _set_left(e, x):
+    """Put x as the left part of a link (see _left); the old one back with the value returned."""
+    t = e.t
+    if t == "Binary":
+        old, e.l = e.l, x
+    elif t == "Member":
+        old, e.obj = e.obj, x
+    else:
+        c = e.callee
+        if c.t == "Member":
+            old, c.obj = c.obj, x
+        else:
+            old, e.callee = c, x
+    return old
+
+
 _BOOL_OPS = ("==", "!=", "===", "!==", "<", ">", "<=", ">=", "instanceof", "in")
 _BINOPS = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "**": "power",
            "==": "leq", "!=": "lne", "===": "seq", "!==": "sne", "<": "lt", ">": "gt", "<=": "le", ">=": "ge",
@@ -1887,6 +2089,9 @@ def make_info(node, unit):
 
 def _stub(info):
     def stub(F, this, *args):
+        if rt.stack_left() < 40960:
+            # MicroPython's compiler recurses in C without looking at the stack: not this deep
+            rt.throw_range("Maximum call stack size exceeded")
         compile_function(info)
         return info.code(F, this, *args)
     return stub
@@ -1904,6 +2109,9 @@ def compile_function(info):
     except SyntaxError as e:
         raise rt.JSThrow(rt.make_error("InternalError", "compiling %s: %s\n%s" % (info.name or "function", e,
                                                                                   _numbered(src))))
+    except RuntimeError as e:                   # "bytecode overflow": a jump longer than MicroPython's
+        raise rt.JSThrow(rt.make_error("RangeError", "la función %s es demasiado grande para compilarla (%s)"
+                                       % (info.name or "", e)))
     code = ns[name]
     info.pyname = name
     kind = info.kind
@@ -1945,6 +2153,8 @@ def compile_script(src, name, ns, want_value=False):
         exec(code, ns)
     except SyntaxError as e:
         raise rt.JSThrow(rt.make_error("InternalError", "compiling the script: %s\n%s" % (e, _numbered(code))))
+    except RuntimeError as e:                   # "bytecode overflow": a jump longer than MicroPython's
+        raise rt.JSThrow(rt.make_error("RangeError", "el script es demasiado grande para compilarlo (%s)" % e))
     if ns.get("_DEBUG_SRC") is not None:
         ns["_DEBUG_SRC"].append(code)
     return ns[pyname]
