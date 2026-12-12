@@ -249,7 +249,9 @@ def main():
               and "Hola desde NSIS" in out, out)
         out = m.cmd("try:\n    pywin.Process('/disk/Program Files/Claude/Claude.exe')\nexcept Exception as e:\n"
                     "    print(type(e).__name__, e)\n", 60)
-        check("... and opening it says honestly that Electron apps cannot run yet",
+        # pywin.Process itself still refuses Chromium code: host.start sends Electron apps to
+        # pyos/lib/electron instead (checked in tools/test_electron.py)
+        check("... the machine-code loader refuses its Chromium .exe (host.start runs it with SnakeyOS's Electron)",
               "NotSupported" in out and "Chromium/Electron" in out, out)
         piece = ""
         for line in GL_SCRIPT.strip().splitlines(True):
