@@ -439,7 +439,7 @@ def install(region, pe, dest, fallback, progress=None):
         if sym is None or not rel or "unins" in rel.lower():
             continue
         host = root(sym) + "/" + rel
-        if host.lower() in seen:
+        if host.lower() in seen and (link, host) not in shortcuts:     # Start menu and desktop: one each
             shortcuts.append((link, host))
     exe = shortcuts[0][1] if shortcuts else installers._main_exe(folder, [name])
     res = installers._result(name, folder, exe, count, inst.publisher, inst.app_version)

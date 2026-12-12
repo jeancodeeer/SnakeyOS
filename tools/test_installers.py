@@ -764,6 +764,77 @@ def inno_checks(I, tmp):
           err)
 
 
+
+# Real installers, downloaded at test time from the projects' GitHub releases (nothing is
+# committed). Without network, or with PYWIN_REAL_INSTALLERS=0, they are skipped.
+REAL = (
+    ("npp.8.7.1.Installer.x64.exe", "nsis", "notepad++.exe", 0x8664,
+     "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.1/npp.8.7.1.Installer.x64.exe"),
+    ("npp.8.7.1.Installer.exe", "nsis", "notepad++.exe", 0x14C,
+     "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.1/npp.8.7.1.Installer.exe"),
+    ("innosetup-6.3.3.exe", "inno", "Compil32.exe", 0x14C,
+     "https://github.com/jrsoftware/issrc/releases/download/is-6_3_3/innosetup-6.3.3.exe"),
+    ("7z2409-x64.exe", "7z", "7zFM.exe", 0x8664, "https://github.com/ip7z/7zip/releases/download/24.09/7z2409-x64.exe"),
+)
+
+
+def _pe_machine(path):
+    with open(path, "rb") as f:
+        b = f.read(4096)
+    if b[:2] != b"MZ":
+        return None
+    o = struct.unpack_from("<I", b, 0x3C)[0]
+    return struct.unpack_from("<H", b, o + 4)[0] if b[o:o + 4] == b"PE\0\0" else None
+
+
+def _all_pe_valid(folder):
+    """Every .exe/.dll is a whole PE file (its last section ends inside the file)."""
+    for dirpath, _, names in os.walk(folder):
+        for n in names:
+            if not n.lower().endswith((".exe", ".dll")):
+                continue
+            with open(os.path.join(dirpath, n), "rb") as f:
+                b = f.read()
+            if b[:2] != b"MZ":
+                return n
+            o = struct.unpack_from("<I", b, 0x3C)[0]
+            count, opt = struct.unpack_from("<H", b, o + 6)[0], struct.unpack_from("<H", b, o + 20)[0]
+            for i in range(count):
+                size, ptr = struct.unpack_from("<II", b, o + 24 + opt + 40 * i + 16)
+                if ptr + size > len(b):
+                    return n
+    return None
+
+
+def real_installers(I, tmp):
+    if os.environ.get("PYWIN_REAL_INSTALLERS") == "0":
+        return
+    import urllib.request
+    cache = os.path.join(str(ROOT), "build", "real-installers")
+    os.makedirs(cache, exist_ok=True)
+    for name, kind, exe, machine, url in REAL:
+        path = os.path.join(cache, name)
+        if not os.path.isfile(path):
+            try:
+                with urllib.request.urlopen(url, timeout=120) as r, open(path + ".part", "wb") as f:
+                    f.write(r.read())
+                os.replace(path + ".part", path)
+            except Exception as e:
+                print("SKIP  real %s: not downloaded (%s)" % (name, e))
+                continue
+        info = I.detect(path)
+        try:
+            res = I.unpack(path, info, Dest(os.path.join(tmp, "real-" + name)))
+        except Exception as e:
+            check("real %s: unpacked" % name, False, repr(e))
+            continue
+        main = res.get("exe") or ""
+        bad = _all_pe_valid(res["folder"])
+        check("real %s (%s): %d files, %s, every PE whole" % (name, kind, res["files"], exe),
+              info["kind"] == kind and main.endswith("/" + exe) and _pe_machine(main) == machine and not bad,
+              (info["kind"], main, bad))
+
+
 def main():
     I = load_installers()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -895,6 +966,8 @@ def main():
         check("not a Windows file: Unsupported", False, "")
     except binfile.Unsupported:
         check("not a Windows file: Unsupported", True)
+
+    real_installers(I, tmp)
 
     print("\n%d/%d installer checks passed" % (sum(CHECKS), len(CHECKS)))
     sys.exit(0 if all(CHECKS) else 1)

@@ -421,8 +421,9 @@ def install(region, dest, fallback, progress=None):
         if sym is None or not rel or not rel.lower().endswith(".exe") or "unins" in rel.lower():
             continue
         host = root(sym) + "/" + rel
-        if host.lower() in seen or _exists(host):
-            shortcuts.append((link.replace("/", "\\").rsplit("\\", 1)[-1][:-4], host))
+        item = (link.replace("/", "\\").rsplit("\\", 1)[-1][:-4], host)
+        if (host.lower() in seen or _exists(host)) and item not in shortcuts:   # Start menu and desktop: one each
+            shortcuts.append(item)
     exe = None
     for _, host in shortcuts:
         if _exists(host):
