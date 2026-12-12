@@ -299,9 +299,25 @@ def _explain(name, text):
     w.dialog = d
 
 
+def _electron_app(path):
+    try:
+        import electron
+        return electron.find_app(path) is not None
+    except Exception:
+        return False
+
+
 def start(path, args=(), on_exit=None):
     """Run a Windows program on the desktop. Returns the Host, or None.
     on_exit(code) is called in the desktop's loop when the program ends (installers)."""
+    try:
+        from pywin.installers import electron as _chromium
+        if _chromium.kind_of_exe(path) == "Electron" or path.lower().endswith(".asar") or \
+                (not path.lower().endswith(".exe") and _electron_app(path)):
+            import electron                     # an Electron app: its JavaScript runs on SnakeyOS's own engine
+            return electron.start(path, args, on_exit)
+    except ImportError:
+        pass
     name = path.rsplit("/", 1)[-1]
     host = Host(name)
     host.on_exit = on_exit

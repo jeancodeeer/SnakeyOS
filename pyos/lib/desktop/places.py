@@ -274,6 +274,9 @@ def open_path(path_):
         name = apps.install(path_) if not path_.startswith(("/apps/", "/disk/apps/")) else path_.rsplit("/", 1)[-1][:-3]
         apps.scan()
         return w.launch(name)
+    if path_.lower().endswith(".asar"):         # an Electron app's archive: SnakeyOS's web engine runs it
+        import electron
+        return electron.start(path_)
     if k == "exe":                              # a Windows program: PyWin runs it
         from pywin import host
         return host.start(path_)

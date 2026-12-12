@@ -72,6 +72,9 @@ class Scripts:
             root = self.page.doc.find("html") or self.page.doc
             self.win = self.ctx.call(lambda: dom.Window(self, self.page.url, self.page.width or 1000), 10000)
             self.nodes = self.win.load(root)
+            hook = getattr(self.page, "on_scripts", None)
+            if hook is not None:
+                hook(self)                              # an Electron window: its preload, before the page's scripts
             for node in list(self.page.doc.iter("script")):
                 self.run_script_node(node)
                 self.ctx.run_jobs(500, SCRIPT_MEMORY)
