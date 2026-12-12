@@ -116,7 +116,7 @@ class ElectronMain:
             "getPath": lambda this, n=UNDEF, *a: get_path(n), "setPath": lambda this, n=UNDEF, p=UNDEF, *a:
             set_path(n, p),
             "getVersion": lambda this, *a: rtm.version, "getName": lambda this, *a: names[0],
-            "setName": lambda this, n=UNDEF, *a: names.__setitem__(0, s(n)),
+            "setName": lambda this, n=UNDEF, *a: J.store(names, 0, s(n)),
             "getLocale": lambda this, *a: "es-ES", "getSystemLocale": lambda this, *a: "es-ES",
             "getPreferredSystemLanguages": lambda this, *a: J.to_js(["es-ES"]),
             "getLocaleCountryCode": lambda this, *a: "ES",
@@ -145,7 +145,7 @@ class ElectronMain:
             "resolveProxy": lambda this, *a: J.resolved("DIRECT"), "isHidden": lambda this, *a: False,
             "setSecureKeyboardEntryEnabled": lambda this, *a: UNDEF, "setClientCertRequestPasswordHandler":
             lambda this, *a: UNDEF})
-        J.getter(app, "name", lambda this: names[0], lambda this, v: names.__setitem__(0, s(v)))
+        J.getter(app, "name", lambda this: names[0], lambda this, v: J.store(names, 0, s(v)))
         app.define("isPackaged", True)
         app.define("commandLine", J.module({"appendSwitch": lambda *a: UNDEF, "appendArgument": lambda *a: UNDEF,
                                             "hasSwitch": lambda *a: False, "getSwitchValue": lambda *a: "",
@@ -334,7 +334,7 @@ class ElectronMain:
             "canGoBack": lambda this, *a: len(wc(this).history) > 1, "canGoForward": lambda this, *a: False,
             "goBack": lambda this, *a: self._back(wc(this)), "goForward": lambda this, *a: UNDEF,
             "insertCSS": insert_css, "removeInsertedCSS": lambda this, *a: J.resolved(),
-            "setZoomFactor": lambda this, f=UNDEF, *a: zoom.__setitem__(id(this), rt.to_num(f)),
+            "setZoomFactor": lambda this, f=UNDEF, *a: J.store(zoom, id(this), rt.to_num(f)),
             "getZoomFactor": lambda this, *a: zoom.get(id(this), 1.0),
             "setZoomLevel": lambda this, *a: UNDEF, "getZoomLevel": lambda this, *a: 0,
             "setVisualZoomLevelLimits": lambda this, *a: J.resolved(),
@@ -373,7 +373,7 @@ class ElectronMain:
         J.getter(p, "debugger", lambda this: self._debugger())
         J.getter(p, "audioMuted", lambda this: False, lambda this, v: None)
         J.getter(p, "zoomFactor", lambda this: zoom.get(id(this), 1.0),
-                 lambda this, v: zoom.__setitem__(id(this), rt.to_num(v)))
+                 lambda this, v: J.store(zoom, id(this), rt.to_num(v)))
         J.getter(p, "userAgent", lambda this: self.user_agent(), lambda this, v: None)
         J.getter(p, "backgroundThrottling", lambda this: True, lambda this, v: None)
         self.wc_proto_ = p
@@ -1083,7 +1083,7 @@ class ElectronMain:
                       "removeBalloon": noop, "focus": noop, "popUpContextMenu": noop, "closeContextMenu": noop,
                       "setIgnoreDoubleClickEvents": noop, "getIgnoreDoubleClickEvents": lambda this, *a: False,
                       "getBounds": lambda this, *a: J.obj(x=0, y=0, width=0, height=0),
-                      "destroy": lambda this, *a: this.x.__setitem__(0, True),
+                      "destroy": lambda this, *a: J.store(this.x, 0, True),
                       "isDestroyed": lambda this, *a: bool(this.x and this.x[0])})
         return C
 
@@ -1099,7 +1099,7 @@ class ElectronMain:
                 return False
             return bool(rtm.ui is not None and rtm.ui.dark())
         J.getter(t, "shouldUseDarkColors", dark)
-        J.getter(t, "themeSource", lambda this: src[0], lambda this, v: src.__setitem__(0, s(v)))
+        J.getter(t, "themeSource", lambda this: src[0], lambda this, v: J.store(src, 0, s(v)))
         for k in ("shouldUseHighContrastColors", "shouldUseInvertedColorScheme", "inForcedColorsMode",
                   "prefersReducedTransparency", "shouldUseDarkColorsForSystemIntegratedUI"):
             t.define(k, False)
@@ -1236,7 +1236,7 @@ class ElectronMain:
 
         def check(this, *a):
             rtm.post(lambda: ee_emit(this, "update-not-available"))
-        J.methods(up, {"setFeedURL": lambda this, o=UNDEF, *a: url.__setitem__(0, s(opt(o, "url", o))),
+        J.methods(up, {"setFeedURL": lambda this, o=UNDEF, *a: J.store(url, 0, s(opt(o, "url", o))),
                        "getFeedURL": lambda this, *a: url[0], "checkForUpdates": check,
                        "quitAndInstall": lambda this, *a: UNDEF})
         return up

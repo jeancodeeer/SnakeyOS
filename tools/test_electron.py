@@ -270,12 +270,15 @@ def qemu_check():
         for k in range(0, len(data), 300):
             m.cmd("f.write(binascii.unhexlify(%r))" % data[k:k + 300], 20)
         m.cmd("f.close(); open('/disk/Program Files/Hola Electron/Hola Electron.exe', 'wb').write(b'MZ')", 20)
-        m.cmd("import electron\nE = %r\n" % EXPECT, 20)
-        m.cmd("def T(r):\n    o = []\n    for h in list(r.windows.values()):\n"
-              "        p = h.wc.page\n        if p is not None and p.doc is not None:\n"
-              "            o += [n.text_content().strip() for n in p.doc.iter() if n.tag in ('h1', 'p')]\n"
-              "    return o\n", 20)
-        out = m.cmd("r = electron.run('/disk/Program Files/Hola Electron/Hola Electron.exe', 400000, "
+        helper = ("import electron\nE = %r\ndef T(r):\n    o = []\n    for h in list(r.windows.values()):\n"
+                  "        p = h.wc.page\n        if p is not None and p.doc is not None:\n"
+                  "            o += [n.text_content().strip() for n in p.doc.iter() if n.tag in ('h1', 'p')]\n"
+                  "    return o\n" % EXPECT)
+        m.cmd("f = open('/disk/electron_test.py', 'w')", 20)
+        for k in range(0, len(helper), 300):
+            m.cmd("f.write(%r)" % helper[k:k + 300], 20)
+        m.cmd("f.close(); exec(open('/disk/electron_test.py').read())", 60)
+        out = m.cmd("r = electron.run('/disk/Program Files/Hola Electron/Hola Electron.exe', 300000, "
                     "until=lambda r: all(any(e in t for t in T(r)) for e in E)); print('TEXTS', T(r))", 600)
         check("SnakeyOS: the Electron app runs (main, preload, IPC, DOM)",
               all(e in out for e in EXPECT), out[-3000:])

@@ -268,7 +268,7 @@ class WindowHost:
             return True
         try:
             allowed = [True]
-            self.runtime.main_call(lambda: allowed.__setitem__(0, api.window_close_event(self)))
+            self.runtime.main_call(lambda: J.store(allowed, 0, api.window_close_event(self)))
         finally:
             LOCK.release()
         if not allowed[0]:

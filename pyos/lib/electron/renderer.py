@@ -130,7 +130,7 @@ class Renderer:
                                o.get("args").a if isinstance(o.get("args"), JSArray) else []))})
         zoom = [1.0]
         web_frame = J.module({
-            "setZoomFactor": lambda f=UNDEF, *a: zoom.__setitem__(0, rt.to_num(f)),
+            "setZoomFactor": lambda f=UNDEF, *a: J.store(zoom, 0, rt.to_num(f)),
             "getZoomFactor": lambda *a: zoom[0], "setZoomLevel": lambda *a: UNDEF, "getZoomLevel": lambda *a: 0,
             "setVisualZoomLevelLimits": lambda *a: J.resolved(), "setSpellCheckProvider": lambda *a: UNDEF,
             "insertCSS": lambda css=UNDEF, *a: (self.insert_css(s(css)), "css")[1],
@@ -171,7 +171,7 @@ class Renderer:
     def call_main(self, f):
         """Run f in the main realm now (ipcRenderer.sendSync), then come back to this page's realm."""
         out = [None]
-        self.runtime.main_call(lambda: out.__setitem__(0, f()))
+        self.runtime.main_call(lambda: J.store(out, 0, f()))
         self.scripts.ctx.enter()
         return out[0]
 

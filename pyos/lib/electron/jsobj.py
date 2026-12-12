@@ -18,6 +18,11 @@ def hidden(o, name, v):
     o.p[name] = Slot(v, e=False)
 
 
+def store(box, key, v):
+    """box[key] = v as an expression (MicroPython's lists have no __setitem__)."""
+    box[key] = v
+
+
 def put(o, name, v):
     """A plain enumerable property."""
     o.define(name, v)

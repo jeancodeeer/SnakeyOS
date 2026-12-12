@@ -916,7 +916,7 @@ def make_console(env):
                      "countReset": lambda l=UNDEF, *a: counts.pop("default" if l is UNDEF else s(l), None),
                      "time": time_, "timeEnd": time_end, "timeLog": time_end, "assert": assert_,
                      "group": group, "groupCollapsed": group,
-                     "groupEnd": lambda *a: indent.__setitem__(0, indent[0][:-2]),
+                     "groupEnd": lambda *a: J.store(indent, 0, indent[0][:-2]),
                      "clear": lambda *a: UNDEF, "profile": lambda *a: UNDEF, "profileEnd": lambda *a: UNDEF})
 
 
