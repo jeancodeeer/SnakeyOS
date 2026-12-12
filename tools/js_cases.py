@@ -257,6 +257,82 @@ RangeError
 RangeError Maximum call stack size exceeded
 50
 '''),
+    ("eval", r'''// eval: completion values, and direct eval sees (and changes) its caller's names
+print(eval("1; try { 2 } catch (e) { 3 }"), eval("try { throw 1 } catch (e) { 4 }"), eval("try { 5 } finally { 6 }"));
+print(eval("7; if (true) { 8 } else { 9 }"), eval("7; if (false) { 8 }"), eval("var i = 0; while (i < 3) { i++; }"));
+print(eval("1; for (var j = 0; j < 2; j++) {}"), eval("{ 10; { 11 } }"), eval("switch (2) { case 1: 'a'; case 2: 'b'; case 3: 'c'; break; default: 'd' }"));
+print(eval("12; var q = 1;"), eval("13; function ff() {}"), eval("do { 14; } while (false)"), eval("x: { 15; break x; }"));
+print(eval("var k = 0; while (true) { k++; if (k > 2) break; }"), eval("while (true) { 16; break; }"), eval("for (var p in {a: 1}) p"));
+function f(a) {
+  var x = 1; let y = 2; const z = 3;
+  eval("x = x + 10; y = y + 20; a = a + 100");
+  var r = eval("x + y + z + a");
+  eval("var w = 42");
+  var g = function () { return w + x; };
+  try { eval("z = 5"); } catch (e) { print(e.name); }
+  return [x, y, z, a, r, w, g(), typeof w, eval("arguments.length"), eval("this === globalThis")];
+}
+print(f(5).join());
+function s(a) { "use strict"; eval("var v = 1"); return typeof v + eval("var v2 = a; v2"); }
+print(s(7));
+function closure() { var n = 0; return function () { return eval("++n"); }; }
+var c = closure(); c(); print(c());
+function blk() { let r = []; for (let i = 0; i < 3; i++) { let k = i * 2; r.push(eval("k + i")); } return r; }
+print(blk().join());
+eval("var gv = 99"); print(typeof gv, gv);
+{ let bl = 5; print(eval("bl * 2")); }
+function fd() { eval("function inner() { return 'inner' + typeof inner; }"); return inner(); }
+print(fd(), typeof inner);
+function lt() { eval("let hidden = 1"); return typeof hidden; }
+print(lt());
+function del() { eval("var dv = 1"); var r1 = delete dv; return r1 + " " + typeof dv; }
+print(del());
+var obj = { m() { return eval("this === obj"); } }; print(obj.m());
+function nested() { var a = 1; return eval("eval('a + 1')"); }
+print(nested());
+function nested2() { eval("eval('var deep = 3')"); return deep; }
+print(nested2());
+function withy() { var o = { wx: 1 }; with (o) { eval("wx = 2"); } return o.wx; }
+print(withy());
+function arr() { var t = 10; return (() => eval("t + 1"))(); }
+print(arr());
+function upd() { var u = 1; eval("u++; u += 5; u ||= 0"); return u; }
+print(upd());
+function shadow() { var x = 'outer'; { let x = 'inner'; return eval("x"); } }
+print(shadow());
+function evalvar() { eval("var ev = 1"); ev++; ev += 1; return [ev, typeof ev, (function () { return ev; })()]; }
+print(evalvar().join());
+print(typeof ev);
+var wo = { wa: 1, wf() { return this === wo; } }; with (wo) { wa += 2; wa++; var wv = typeof wa; wa ||= 9; print(wa, wv, wf(), delete wa, typeof wa); }
+function ws() { var o = { p: 1 }; with (o) { var p = 5; var [p2] = [6]; } return [o.p, p, p2]; }
+print(ws().join());
+''', r'''2 4 5
+8 undefined 2
+undefined 11 c
+12 13 14 15
+undefined 16 a
+TypeError
+11,22,3,105,141,42,53,number,1,true
+undefined7
+2
+0,3,6
+number 99
+10
+innerfunction undefined
+undefined
+true undefined
+true
+2
+3
+2
+11
+7
+inner
+3,number,3
+undefined
+4 number true true undefined
+5,,6
+'''),
 ]
 
 # Realms: each js.Context has its own global object and built-ins. Python source (the guest runs it too):

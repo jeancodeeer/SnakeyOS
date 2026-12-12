@@ -86,22 +86,25 @@ def _iterate_await(v):
     rt.throw("SyntaxError", "for await is not supported here")
 
 
-def run_script(src, name="<script>", want_value=False):
-    """Compile and run a script at the top level; with want_value, the value of its last expression."""
+def run_script(src, name="<script>", want_value=False, env=None, this=None, strict=False):
+    """Compile and run a script at the top level; with want_value, its completion value. env: direct eval
+    code, run with its caller's names (an EnvObject) and this."""
     _setup()
-    key = (src, want_value) if len(src) > 4096 else None
+    mode = 0 if env is None else (2 if strict else 1)
+    key = (src, want_value, mode) if len(src) > 4096 or mode else None
     code = _SCRIPTS.get(key) if key is not None else None
-    if code is not None:
+    if code is None:
+        try:
+            code = compiler.compile_script(src, name, _NS, want_value, env is not None, strict)
+            if key is not None:
+                if len(_SCRIPTS) > 32:
+                    _SCRIPTS.clear()
+                _SCRIPTS[key] = code
+        except JSSyntaxError as e:
+            raise rt.JSThrow(rt.make_error("SyntaxError", "%s (%s %s)" % (e.msg, name, e.where())))
+    if env is None:
         return code(None, R.glob)
-    try:
-        code = compiler.compile_script(src, name, _NS, want_value)
-        if key is not None:
-            if len(_SCRIPTS) > 8:
-                _SCRIPTS.clear()
-            _SCRIPTS[key] = code
-    except JSSyntaxError as e:
-        raise rt.JSThrow(rt.make_error("SyntaxError", "%s (%s %s)" % (e.msg, name, e.where())))
-    return code(None, R.glob)
+    return code(env, this)
 
 
 def _global_eval(src, name):
@@ -109,10 +112,12 @@ def _global_eval(src, name):
     return run_script(src, name, True)
 
 
-def _direct_eval(code=UNDEF, *_):
+def _direct_eval(recs, this, strict, vt, code=UNDEF, *_):
+    """eval(code) called by its own name: the code sees (and in sloppy code declares var in) the caller's
+    scopes."""
     if type(code) is not str:
         return code
-    return _global_eval(code, "eval")
+    return run_script(code, "eval", True, interp.EnvObject(recs, vt), this, strict)
 
 
 def _to_python(v):

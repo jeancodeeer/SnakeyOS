@@ -50,6 +50,7 @@ class Parser:
         self.strict = False
         self.labels = []
         self.depth = 0
+        self.has_eval = False       # the function being parsed calls eval(...) directly
         self._advance(True)
 
     # ---- tokens ----
@@ -161,7 +162,7 @@ class Parser:
         body = self.directives_and_statements(True)
         if self.tok[0] != "eof":
             self.unexpected()
-        return Node("Program", 0, body=body, strict=self.strict)
+        return Node("Program", 0, body=body, strict=self.strict, has_eval=self.has_eval)
 
     def directives_and_statements(self, top):
         body = []
@@ -474,8 +475,8 @@ class Parser:
         return f
 
     def function_rest(self, pos, name, is_async, is_gen, is_method, kind="normal"):
-        saved = (self.in_function, self.in_gen, self.in_async, self.strict, self.labels)
-        self.in_function, self.in_gen, self.in_async, self.labels = True, is_gen, is_async, []
+        saved = (self.in_function, self.in_gen, self.in_async, self.strict, self.labels, self.has_eval)
+        self.in_function, self.in_gen, self.in_async, self.labels, self.has_eval = True, is_gen, is_async, [], False
         try:
             params = self.params()
             self.expect("{")
@@ -483,11 +484,12 @@ class Parser:
             end = self.tok[3]
             self.next()
             strict = self.strict
+            has_eval = self.has_eval
         finally:
-            self.in_function, self.in_gen, self.in_async, self.strict, self.labels = saved
+            self.in_function, self.in_gen, self.in_async, self.strict, self.labels, self.has_eval = saved
         return Node("Function", pos, name=name, params=params, body=body, is_arrow=False, is_async=is_async,
                     is_gen=is_gen, expr_body=False, is_decl=False, strict=strict or saved[3], end=end,
-                    kind=kind, is_method=is_method)
+                    kind=kind, is_method=is_method, has_eval=has_eval)
 
     def params(self):
         self.expect("(")
@@ -507,8 +509,8 @@ class Parser:
         return out
 
     def arrow_body(self, pos, params, is_async):
-        saved = (self.in_function, self.in_gen, self.in_async, self.strict, self.labels)
-        self.in_function, self.in_gen, self.in_async, self.labels = True, False, is_async, []
+        saved = (self.in_function, self.in_gen, self.in_async, self.strict, self.labels, self.has_eval)
+        self.in_function, self.in_gen, self.in_async, self.labels, self.has_eval = True, False, is_async, [], False
         try:
             if self.is_p("{"):
                 self.next()
@@ -522,11 +524,12 @@ class Parser:
                 body = [Node("Return", e.pos, arg=e)]
                 expr = True
             strict = self.strict
+            has_eval = self.has_eval
         finally:
-            self.in_function, self.in_gen, self.in_async, self.strict, self.labels = saved
+            self.in_function, self.in_gen, self.in_async, self.strict, self.labels, self.has_eval = saved
         return Node("Function", pos, name=None, params=params, body=body, is_arrow=True, is_async=is_async,
                     is_gen=False, expr_body=expr, is_decl=False, strict=strict or saved[3], end=end,
-                    kind="arrow", is_method=False)
+                    kind="arrow", is_method=False, has_eval=has_eval)
 
     def class_(self, is_decl):
         pos = self.next()[2]
@@ -898,6 +901,8 @@ class Parser:
                     e = Node("Member", e.pos, obj=e, prop=prop, computed=True, optional=False)
                     continue
                 if v == "(" and calls:
+                    if e.t == "Ident" and e.name == "eval":
+                        self.has_eval = True
                     args = self.arguments()
                     e = Node("Call", e.pos, callee=e, args=args, optional=False)
                     continue
@@ -1164,5 +1169,7 @@ def ascii_source(src):
     return "".join(out)
 
 
-def parse(src):
-    return Parser(ascii_source(src)).parse_program()
+def parse(src, strict=False):
+    p = Parser(ascii_source(src))
+    p.strict = strict
+    return p.parse_program()
