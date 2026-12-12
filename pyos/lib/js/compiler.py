@@ -32,7 +32,7 @@ class Binding:
 
 
 class Scope:
-    __slots__ = ("kind", "parent", "fn", "names", "id", "frame", "nslots", "funcs", "pyframe")
+    __slots__ = ("kind", "parent", "fn", "names", "id", "frame", "nslots", "funcs", "pyframe", "dyn")
 
     def __init__(self, kind, parent, fn):
         self.kind = kind            # fn, block, script, catch, for, class
@@ -44,6 +44,8 @@ class Scope:
         self.nslots = 0
         self.funcs = []             # function declarations to make at the scope's start
         self.pyframe = None
+        self.dyn = None             # the binding of an object whose properties are names here too
+                                    # (a with's object, the variables eval made, an eval's caller)
 
 
 class Fn:
@@ -63,6 +65,7 @@ class Fn:
         self.fname = None                     # a named function expression's own name
         self.info = None
         self.scopes = []
+        self.evalvars = None                  # sloppy direct eval code: its var/function names
 
 
 def _sanitize(name):
@@ -76,11 +79,12 @@ def _sanitize(name):
 
 
 class Analyzer:
-    def __init__(self, strict):
+    def __init__(self, strict, env=False):
         self.fn = None
         self.scope = None
         self.strict = strict
         self.fns = []
+        self.env = env              # direct eval code: the top is not global, the caller's names come first
 
     # declarations
     def declare(self, scope, name, kind):
@@ -91,8 +95,14 @@ class Analyzer:
             if kind == "function" and b.kind in ("var", "param", "function"):
                 b.kind = "function" if b.kind != "param" else b.kind
             return b
+        if scope.kind == "script" and self.env:
+            ev = scope.fn.evalvars
+            if ev is not None and kind in ("var", "function"):
+                if name not in ev:              # sloppy eval: the caller's variables
+                    ev.append(name)
+                return None
         b = Binding(name, kind, scope)
-        if scope.kind == "script":
+        if scope.kind == "script" and not self.env:
             b.glob = True
         scope.names[name] = b
         return b
@@ -202,8 +212,8 @@ class Analyzer:
                 if b.scope.fn is not fn and not b.glob:
                     b.captured = True
                 return b
-            if s.kind == "with":
-                w = s.names["%with"]
+            w = s.dyn
+            if w is not None:
                 if w.scope.fn is not fn:
                     w.captured = True
                 if self.withs is None:
@@ -226,11 +236,17 @@ class Analyzer:
     # ---- the walk ----
     def program(self, prog):
         fn = Fn(None, None, None)
-        fn.strict = prog.strict
+        fn.strict = prog.strict or self.strict
         self.fn = fn
         self.fns.append(fn)
         s = self.push("script", prog)
         fn.scope = s
+        if self.env:
+            # direct eval code: its caller's names (an EnvObject, the F argument) are outside its own
+            s.dyn = Binding("%env", "let", s)
+            s.names["%env"] = s.dyn
+            if not fn.strict:
+                fn.evalvars = []
         self.hoist_vars(prog.body, s)
         self.lexical(prog.body, s, True)
         for st in prog.body:
@@ -256,6 +272,14 @@ class Analyzer:
                 fn.fname = self.declare(s, node.name, "fname")
         self.hoist_vars(node.body, s)
         self.lexical(node.body, s, True)
+        if getattr(node, "has_eval", False):
+            # eval(...) may need `arguments`, and in sloppy code makes variables: a table for them
+            if not fn.arrow and "arguments" not in s.names:
+                fn.args = Binding("arguments", "arguments", s)
+                s.names["arguments"] = fn.args
+            if not fn.strict:
+                s.dyn = Binding("%vars", "let", s)
+                s.names["%vars"] = s.dyn
         # defaults may refer to the parameters
         for p in node.params:
             self.pattern(p, False)
@@ -335,7 +359,7 @@ class Analyzer:
         elif t == "With":
             self.expr(s.obj)
             sc = self.push("with", s)
-            self.declare(sc, "%with", "let")
+            sc.dyn = self.declare(sc, "%with", "let")
             self.sub(s.body)
             self.pop()
         elif t == "Try":
@@ -439,6 +463,23 @@ class Analyzer:
                 self.expr(a)
             if c.t == "Super":
                 self.this_fn().uses_nt = True
+            elif c.t == "Ident" and c.name == "eval" and getattr(c, "b", None) is None:
+                self.direct_eval(e)
+
+    def direct_eval(self, e):
+        """eval(...) sees every name here: all of them live in frames, the call lists the scopes."""
+        scopes = []
+        s = self.scope
+        while s is not None:
+            for name in s.names:
+                b = s.names[name]
+                if not b.glob:
+                    b.captured = True
+            scopes.append(s)
+            s = s.parent
+        e.eval_scopes = scopes
+        e.eval_fn = self.fn
+        self.this_fn().uses_this = True
 
     def this_fn(self):
         """The function whose `this` is meant here (arrows see through)."""
@@ -592,6 +633,8 @@ class FnGen:
         self.is_gen = fn.node is not None and (fn.node.is_gen or fn.node.is_async)
         self.has_yield = False
         self.loopc = False
+        # eval code: _cv holds the completion value (the last expression statement's value)
+        self.cv = fn.node is None and getattr(unit, "want_value", False)
 
     # ---- output ----
     def emit(self, text):
@@ -678,14 +721,9 @@ class FnGen:
         body_start = len(self.lines)
         if node is None:
             self.prologue_script()
-            body = self.unit.tree.body
-            for k in range(len(body)):
-                st = body[k]
-                if k == len(body) - 1 and self.unit.want_value and st.t == "Expr":
-                    self.emit("return %s" % self.expr(st.e))
-                    break
+            for st in self.unit.tree.body:
                 self.stmt(st)
-            self.emit("return UNDEF")
+            self.emit("return _cv" if self.cv else "return UNDEF")
             head = "def %s(F, this):" % pyname
         else:
             head = self.prologue(pyname)
@@ -716,6 +754,11 @@ class FnGen:
 
     def prologue_script(self):
         sc = self.fn.scope
+        if self.cv:
+            self.emit("_cv = UNDEF")
+        if getattr(self.unit, "env", False):
+            self.prologue_eval()
+            return
         for name in sc.names:
             b = sc.names[name]
             if b.kind in ("let", "const", "class"):
@@ -724,6 +767,30 @@ class FnGen:
                 self.emit("gvar(%r)" % name)
         for f in sc.funcs:
             self.emit("gset(%r, %s)" % (f.name, self.func_value(f)))
+
+    def prologue_eval(self):
+        """Direct eval code: F is the caller's names (an EnvObject); its own names are local."""
+        fn = self.fn
+        sc = fn.scope
+        names = []
+        for sc2 in fn.scopes:
+            for name in sc2.names:
+                b = sc2.names[name]
+                if b.py is not None:
+                    names.append(b.py)
+        for i in range(0, len(names), 20):
+            self.emit(" = ".join(names[i:i + 20]) + " = UNDEF")
+        if sc.frame:
+            self.emit("%s = [None%s]" % (sc.pyframe, ", UNDEF" * sc.nslots))
+        self.write_stmt(sc.dyn, "%env", "F")
+        for name in fn.evalvars or ():
+            self.emit("F.declare(%r)" % name)
+        for f in sc.funcs:
+            b = sc.names.get(f.name)
+            if b is None:
+                self.emit("F.assign(%r, %s)" % (f.name, self.func_value(f)))
+            else:
+                self.write_stmt(b, f.name, self.func_value(f))
 
     def prologue(self, pyname):
         fn = self.fn
@@ -764,6 +831,8 @@ class FnGen:
         if sc.frame:
             slots = ["UNDEF"] * sc.nslots
             self.emit("%s = [%s, %s]" % (sc.pyframe, self.parent_frame_expr(), ", ".join(slots)))
+        if sc.dyn is not None:
+            self.write_stmt(sc.dyn, "%vars", "ScopeObj()")       # what sloppy eval code declares
         if fn.fname is not None:
             self.write_stmt(fn.fname, node.name, "F")
         if fn.args is not None:
@@ -807,6 +876,9 @@ class FnGen:
             b = scope.names.get(f.name)
             if b is None:
                 b = self.lookup(f.name)
+            if b is None and getattr(self.unit, "env", False):
+                self.emit("%s.assign(%r, %s)" % (self.read(self.unit.envb, "%env"), f.name, self.func_value(f)))
+                continue
             self.write_stmt(b, f.name, self.func_value(f))
         return saved
 
@@ -849,9 +921,17 @@ class FnGen:
     def s_Empty(self, s):
         pass
 
-    def s_Expr(self, s):
+    def cv_reset(self):
+        """if, loops, switch, try, with: their completion value starts undefined."""
+        if self.cv:
+            self.emit("_cv = UNDEF")
+
+    def s_Expr(self, s, cv=True):
         e = s.e
         t = e.t
+        if cv and self.cv:
+            self.emit("_cv = %s" % self.expr(e))
+            return
         if t == "Assign":
             self.assign_stmt(e)
             return
@@ -860,7 +940,7 @@ class FnGen:
             return
         if t == "Seq":
             for x in e.exprs:
-                self.s_Expr(Node("Expr", x.pos, e=x))
+                self.s_Expr(Node("Expr", x.pos, e=x), False)
             return
         if t == "Call" and e.callee.t == "Super":
             self.emit("this = %s" % self.expr(e))
@@ -880,6 +960,9 @@ class FnGen:
             if target.t == "Ident":
                 b = self.lookup(target.name)
                 v = self.expr(init, target.name)
+                if s.kind == "var" and getattr(target, "withs", None):
+                    self.emit(self.with_write(target, v))
+                    continue
                 self.decl_stmt(b, target.name, v, s.kind)
             else:
                 self.assign_pattern(target, self.expr(init), s.kind)
@@ -907,6 +990,7 @@ class FnGen:
         self.emit("raise JSThrow(%s)" % self.expr(s.arg))
 
     def s_If(self, s):
+        self.cv_reset()
         n = 0
         a = s
         while a is not None and a.t == "If" and n <= LONG:
@@ -1061,6 +1145,7 @@ class FnGen:
         self.emit("if not _c & 1023: check()")
 
     def s_While(self, s):
+        self.cv_reset()
         labels = self.take_labels(s)
         pre_save = self.pre
         self.pre = []
@@ -1081,6 +1166,7 @@ class FnGen:
             self.loop(s, ["while %s:" % test], body, labels)
 
     def s_DoWhile(self, s):
+        self.cv_reset()
         labels = self.take_labels(s)
         f = self.t()
         self.emit("%s = True" % f)
@@ -1114,7 +1200,11 @@ class FnGen:
         sc = s.scope
         saved = self.enter_scope(sc)
         if s.init is not None:
-            self.stmt(s.init)
+            if s.init.t == "Expr":
+                self.s_Expr(s.init, False)
+            else:
+                self.stmt(s.init)
+        self.cv_reset()
         f = self.t()
         per_iter = sc is not None and sc.frame
         if s.update is not None or per_iter:
@@ -1129,7 +1219,7 @@ class FnGen:
                     self.emit("%s = list(%s)" % (sc.pyframe, sc.pyframe))
                 if s.update is not None:
                     n = len(self.lines)
-                    self.s_Expr(Node("Expr", s.update.pos, e=s.update))
+                    self.s_Expr(Node("Expr", s.update.pos, e=s.update), False)
                     if len(self.lines) == n:
                         self.emit("pass")
                 else:
@@ -1143,6 +1233,7 @@ class FnGen:
         self.scope = saved
 
     def s_ForIn(self, s):
+        self.cv_reset()
         labels = self.take_labels(s)
         right = self.expr(s.right)
         it = self.t()
@@ -1180,6 +1271,7 @@ class FnGen:
         self.scope = saved_scope
 
     def s_With(self, s):
+        self.cv_reset()
         v = self.expr(s.obj)
         saved = self.enter_scope(s.scope)
         b = s.scope.names["%with"]
@@ -1187,13 +1279,24 @@ class FnGen:
         self.sub(s.body)
         self.scope = saved
 
+    def wfind(self, e):
+        """A name inside with blocks (or seen by eval code): (temp, the code that puts in temp the object
+        that has the name, innermost first, or None)."""
+        t = self.t()
+        ws = ", ".join([self.read(w, "%with") for w in e.withs])
+        return t, "(%s := wfind(%r, %s))" % (t, e.name, ws)
+
     def with_read(self, e, plain):
-        """A name inside with blocks: the with objects first (innermost last in the list order given)."""
-        out = plain
-        for w in reversed(e.withs):
-            W = self.read(w, "%with")
-            out = "(get(%s, %r) if has_prop(%r, %s) else %s)" % (W, e.name, e.name, W, out)
-        return out
+        t, find = self.wfind(e)
+        return "(get(%s, %r) if %s is not None else %s)" % (t, e.name, find, plain)
+
+    def with_write(self, e, value):
+        """name = value where e (the name) has with objects to look in first."""
+        t, find = self.wfind(e)
+        v = self.t()
+        plain = self.write_expr(self.lookup(e.name), e.name, v)
+        return "(%s, (%s := %s), (put(%s, %r, %s) if %s is not None else %s))[2]" % (
+            find, v, value, t, e.name, v, t, plain)
 
     def s_Break(self, s):
         self.jump(s, True)
@@ -1229,6 +1332,7 @@ class FnGen:
             self.emit("raise ContinueTo(%d)" % target[2])
 
     def s_Switch(self, s):
+        self.cv_reset()
         labels = self.take_labels(s)
         d = self.t()
         k = self.t()
@@ -1277,6 +1381,7 @@ class FnGen:
         self.scope = saved
 
     def s_Try(self, s):
+        self.cv_reset()
         self.emit("try:")
         self.ind += 1
         self.block(s.block.body, s.block.scope)
@@ -1290,13 +1395,19 @@ class FnGen:
                 self.assign_pattern(s.param, "catch(%s)" % e, "let")
             else:
                 self.emit("catch(%s)" % e)
+            self.cv_reset()
             self.block(s.handler.body, s.handler.scope)
             self.scope = saved
             self.ind -= 1
         if s.final is not None:
             self.emit("finally:")
             self.ind += 1
+            if self.cv:                         # a finally block keeps the value the try had
+                keep = self.t()
+                self.emit("%s = _cv" % keep)
             self.block(s.final.body, s.final.scope)
+            if self.cv:
+                self.emit("_cv = %s" % keep)
             self.ind -= 1
 
     # ---- destructuring ----
@@ -1305,7 +1416,9 @@ class FnGen:
         t = p.t
         if t == "Ident":
             b = self.lookup(p.name)
-            if kind is None:
+            if (kind is None or kind == "var") and getattr(p, "withs", None):
+                self.emit(self.with_write(p, value))
+            elif kind is None:
                 self.write_stmt(b, p.name, value)
             else:
                 self.decl_stmt(b, p.name, value, kind)
@@ -1373,7 +1486,7 @@ class FnGen:
     def update_stmt(self, e):
         a = e.arg
         fn = "inc" if e.op == "++" else "dec"
-        if a.t == "Ident":
+        if a.t == "Ident" and not getattr(a, "withs", None):
             b = self.lookup(a.name)
             if b is not None and not b.glob and b.slot < 0:
                 self.emit("%s = %s(%s)" % (b.py, fn, b.py))
@@ -1474,9 +1587,9 @@ class FnGen:
     def e_Null(self, e):
         return "None"
 
-    def e_Ident(self, e):
+    def e_Ident(self, e, withs=True):
         plain = self.read(getattr(e, "b", None), e.name)
-        if getattr(e, "withs", None):
+        if withs and getattr(e, "withs", None):
             return self.with_read(e, plain)
         return plain
 
@@ -1668,8 +1781,15 @@ class FnGen:
         if op == "typeof":
             a = e.arg
             if a.t == "Ident" and (getattr(a, "b", None) is None or a.b.glob):
-                return "gtypeof(%r)" % a.name
-            return "typeof(%s)" % self.expr(a)
+                plain = "gtypeof(%r)" % a.name
+            elif a.t == "Ident":
+                plain = "typeof(%s)" % self.e_Ident(a, False)
+            else:
+                return "typeof(%s)" % self.expr(a)
+            if getattr(a, "withs", None):
+                t, find = self.wfind(a)
+                return "(%s, (typeof(get(%s, %r)) if %s is not None else %s))[1]" % (find, t, a.name, t, plain)
+            return plain
         if op == "void":
             return "(%s, UNDEF)[1]" % self.expr(e.arg)
         if op == "delete":
@@ -1680,9 +1800,11 @@ class FnGen:
                     return "delete(%s, %s)" % (o, self.expr(a.prop))
                 return "delete(%s, %r)" % (o, a.prop.value)
             if a.t == "Ident":
-                if getattr(a, "b", None) is None:
-                    return "gdelete(%r)" % a.name
-                return "False"
+                plain = "gdelete(%r)" % a.name if getattr(a, "b", None) is None else "False"
+                if getattr(a, "withs", None):
+                    t, find = self.wfind(a)
+                    return "(%s, (delete(%s, %r) if %s is not None else %s))[1]" % (find, t, a.name, t, plain)
+                return plain
             if a.t == "Chain":
                 return "(%s, True)[1]" % self.expr(a)
             return "(%s, True)[1]" % self.expr(a)
@@ -1691,6 +1813,14 @@ class FnGen:
     def e_Update(self, e):
         a = e.arg
         fn = "inc" if e.op == "++" else "dec"
+        if a.t == "Ident" and getattr(a, "withs", None):
+            t, find = self.wfind(a)
+            withs = a.withs
+            a.withs = None
+            plain = self.e_Update(e)
+            a.withs = withs
+            return "(%s, (wupd(%s, %r, %s, %s) if %s is not None else %s))[1]" % (
+                find, t, a.name, fn, "True" if e.prefix else "False", t, plain)
         if a.t == "Ident":
             b = self.lookup(a.name)
             if b is not None and not b.glob and b.slot < 0:
@@ -1779,15 +1909,9 @@ class FnGen:
             return self.pattern_expr(target, self.expr(e.value))
         if op == "=":
             if target.t == "Ident":
-                plain = self.write_expr(self.lookup(target.name), target.name, self.expr(e.value, target.name))
                 if getattr(target, "withs", None):
-                    out = plain
-                    for w in reversed(target.withs):
-                        W = self.read(w, "%with")
-                        out = "(put(%s, %r, %s) if has_prop(%r, %s) else %s)" % (
-                            W, target.name, self.expr(e.value), target.name, W, out)
-                    return out
-                return plain
+                    return self.with_write(target, self.expr(e.value, target.name))
+                return self.write_expr(self.lookup(target.name), target.name, self.expr(e.value, target.name))
             return self.member_put(target, self.expr(e.value))
         if op in ("&&=", "||=", "??="):
             return self.logical_assign(e)
@@ -1795,6 +1919,14 @@ class FnGen:
         if target.t == "Ident":
             b = self.lookup(target.name)
             cur = self.read(b, target.name)
+            if getattr(target, "withs", None):
+                t, find = self.wfind(target)
+                c = self.t()
+                x = self.t()
+                return "(%s, (%s := (get(%s, %r) if %s is not None else %s)), (%s := %s(%s, %s)), " \
+                       "(put(%s, %r, %s) if %s is not None else %s))[3]" % (
+                           find, c, t, target.name, t, cur, x, f, c, self.expr(e.value),
+                           t, target.name, x, t, self.write_expr(b, target.name, x))
             return self.write_expr(b, target.name, "%s(%s, %s)" % (f, cur, self.expr(e.value)))
         if target.obj.t == "Super":
             k = self.t()
@@ -1820,6 +1952,14 @@ class FnGen:
         else:
             test = "not nullish(%s := %%s)" % t
         if target.t == "Ident":
+            if getattr(target, "withs", None):
+                w, find = self.wfind(target)
+                cur = "(get(%s, %r) if %s is not None else %s)" % (w, target.name, w, self.e_Ident(target, False))
+                v = self.t()
+                new = "((%s := %s), (put(%s, %r, %s) if %s is not None else %s))[1]" % (
+                    v, self.expr(e.value, target.name), w, target.name, v, w,
+                    self.write_expr(self.lookup(target.name), target.name, v))
+                return "(%s, (%s if %s else %s))[1]" % (find, t, test % cur, new)
             b = self.lookup(target.name)
             cur = self.read(b, target.name)
             new = self.write_expr(b, target.name, self.expr(e.value, target.name))
@@ -1876,16 +2016,37 @@ class FnGen:
             if callee.computed:
                 return "callv(%s, %s%s)" % (o, self.expr(callee.prop), ", " + args if args else "")
             return "callm(%s, %r%s)" % (o, callee.prop.value, ", " + args if args else "")
-        if callee.t == "Ident" and getattr(callee, "withs", None):
-            out = "call(%s, UNDEF%s)" % (self.read(getattr(callee, "b", None), callee.name), ", " + args if args else "")
-            for w in reversed(callee.withs):
-                W = self.read(w, "%with")
-                out = "(callv(%s, %r%s) if has_prop(%r, %s) else %s)" % (W, callee.name, ", " + args if args else "",
-                                                                         callee.name, W, out)
-            return out
         if callee.t == "Ident" and callee.name == "eval" and getattr(callee, "b", None) is None:
-            return "direct_eval(%s)" % (args or "UNDEF")
+            return self.direct_eval(e, args)
+        if callee.t == "Ident" and getattr(callee, "withs", None):
+            plain = "call(%s, UNDEF%s)" % (self.read(getattr(callee, "b", None), callee.name),
+                                           ", " + args if args else "")
+            t, find = self.wfind(callee)
+            return "(%s, (wcall(%s, %r%s) if %s is not None else %s))[1]" % (
+                find, t, callee.name, ", " + args if args else "", t, plain)
         return "call(%s, UNDEF%s)" % (self.expr(callee), ", " + args if args else "")
+
+    def direct_eval(self, e, args):
+        """eval(code): the code sees the names here (a record for each scope, innermost first)."""
+        recs = []
+        for s in getattr(e, "eval_scopes", ()):
+            d = {}
+            for name in s.names:
+                b = s.names[name]
+                if b.glob or name[0] == "%" or b.slot < 0:
+                    continue
+                d[name] = -b.slot if b.kind == "const" else b.slot
+            if d:
+                recs.append("(%s, %r)" % (self.frame_of(s), d))
+            if s.dyn is not None:
+                recs.append(self.read(s.dyn, "%"))
+        fn = self.fn
+        strict = fn.strict
+        vt = "None"                             # sloppy code: var goes to the caller's var table (or global)
+        if not strict and fn.scope.dyn is not None:
+            vt = self.read(fn.scope.dyn, "%")
+        this = "F.this" if (fn.node is not None and fn.arrow) else "this"
+        return "direct_eval([%s], %s, %s, %s%s)" % (", ".join(recs), this, strict, vt, ", " + args if args else "")
 
     def args(self, args):
         out = []
@@ -2135,16 +2296,19 @@ def _numbered(src):
     return "\n".join("%4d %s" % (i + 1, lines[i]) for i in range(min(len(lines), 400)))
 
 
-def compile_script(src, name, ns, want_value=False):
-    """A script -> a Python function to run it (with this = the global object)."""
+def compile_script(src, name, ns, want_value=False, env=False, strict=False):
+    """A script -> a Python function to run it (with this = the global object). env: direct eval code,
+    run with F = its caller's names (an EnvObject), strict when the caller is."""
     src = ascii_source(src)
-    tree = parse(src)
-    an = Analyzer(tree.strict)
+    tree = parse(src, strict)
+    an = Analyzer(tree.strict or strict, env)
     fn = an.program(tree)
     layout(an.fns)
     unit = Unit(src, name, ns)
     unit.tree = tree
     unit.want_value = want_value
+    unit.env = env
+    unit.envb = fn.scope.dyn
     unit.ns_name = lambda info: _ns_name(ns, info)
     g = FnGen(fn, unit)
     pyname = "S%d" % _next_id()

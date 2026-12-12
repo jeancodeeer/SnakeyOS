@@ -59,6 +59,117 @@ def gupd(name, fn, prefix):
     return new if prefix else old
 
 
+# ---- with blocks and direct eval ----
+
+class ScopeObj(JSObject):
+    """Names kept as properties that are not a with's object: the variables sloppy eval code made in a
+    function. A call of one of its functions gets this = undefined."""
+
+    def __init__(self):
+        JSObject.__init__(self, None)
+
+
+class EnvObject(ScopeObj):
+    """What direct eval code sees of its caller: records, innermost first. A record is (frame, {name: slot})
+    (a negative slot: a const) or an object (a with's, a var table, an outer eval's EnvObject). vt: where a
+    sloppy var goes (None: the global object)."""
+
+    def __init__(self, recs, vt):
+        ScopeObj.__init__(self)
+        self.x = (recs, vt)
+
+    def _find(self, k):
+        for r in self.x[0]:
+            if type(r) is tuple:
+                i = r[1].get(k)
+                if i is not None:
+                    return r, i
+            elif r.has(k):
+                return r, 0
+        return None, 0
+
+    def own(self, k):
+        r, i = self._find(k)
+        if r is None:
+            return MISSING
+        if i == 0:
+            return r.get(k)
+        return r[0][i if i > 0 else -i]
+
+    def has(self, k):
+        return self._find(k)[0] is not None
+
+    def get(self, k, recv=None):
+        v = self.own(k)
+        return UNDEF if v is MISSING else v
+
+    def put(self, k, v, recv=None):
+        r, i = self._find(k)
+        if r is None:
+            gset(k, v)
+        elif i == 0:
+            put(r, k, v)
+        elif i < 0:
+            throw_type("Assignment to constant variable.")
+        else:
+            r[0][i] = v
+
+    def remove(self, k):
+        r, i = self._find(k)
+        if r is None:
+            return True
+        if i == 0:
+            return r.remove(k)
+        return False
+
+    def own_keys(self):
+        return []
+
+    def declare(self, k):
+        """A var or function of sloppy eval code: kept if the caller's function has the name, else made in
+        its var table (or on the global object)."""
+        recs, vt = self.x
+        for r in recs:
+            if r is vt:
+                if isinstance(r, EnvObject):
+                    r.declare(k)
+                elif not r.has(k):
+                    r.define(k, UNDEF)
+                return
+            if type(r) is tuple and k in r[1]:
+                return
+        if vt is None:
+            gvar(k)
+
+    def assign(self, k, v):
+        if self.has(k):
+            self.put(k, v)
+        else:
+            gset(k, v)
+
+
+def wfind(k, *ws):
+    """The first of ws (with objects, innermost first) that has k, or None."""
+    for w in ws:
+        if isinstance(w, JSObject) and w.has(k):
+            return w
+    return None
+
+
+def wcall(w, k, *args):
+    f = w.get(k)
+    if not isinstance(f, JSFunction):
+        throw_type("%s is not a function" % k)
+    return f.info.code(f, UNDEF if isinstance(w, ScopeObj) else w, *args)
+
+
+def wupd(w, k, fn, prefix):
+    old = rt.to_numeric(w.get(k))
+    new = fn(old)
+    put(w, k, new)
+    return new if prefix else old
+
+
 def sset(frame, i, v):
     frame[i] = v
     return v
