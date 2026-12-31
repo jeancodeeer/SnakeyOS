@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Guía rápida — Documentación</title><style>
+:root { --bg: #ffffff; --side: #f6f8fa; --fg: #1f2328; --accent: #0969da; --border: #d1d9e0; --radius: 6px; --sp: 8px }
+*, *::before, *::after { box-sizing: border-box } body { margin: 0; font-family: -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.6; color: var(--fg); background: var(--bg) }
+.bar { height: 52px; background: #24292f; color: #fff; display: flex; align-items: center; padding: 0 20px; position: sticky; top: 0 } .bar b { font-size: 17px } .bar nav { margin-left: 28px; display: flex; gap: 18px } .bar a { color: #fff; opacity: .85; text-decoration: none; font-size: 14px } .bar .ver { margin-left: auto; border: 1px solid #57606a; border-radius: 12px; padding: 1px 10px; font-size: 12px }
+.shell { display: flex; align-items: flex-start } .side { width: 220px; flex: 0 0 220px; background: var(--side); border-right: 1px solid var(--border); padding: 20px 12px; min-height: 900px } .side h4 { margin: 0 8px 6px; font-size: 12px; text-transform: uppercase; color: #59636e } .side a { display: block; padding: 5px 8px; border-radius: var(--radius); color: var(--fg); text-decoration: none; font-size: 14px } .side a.on { background: #ddf4ff; color: var(--accent); font-weight: 600 } .side section { margin-bottom: 18px }
+main { flex: 1; min-width: 0; padding: 28px 40px; max-width: 820px } h1 { font-size: 30px; margin: 0 0 10px; line-height: 1.25 } h2 { font-size: 22px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border) } main a { color: var(--accent) } .crumbs { font-size: 13px; color: #59636e; margin-bottom: 12px }
+code { font-family: ui-monospace, monospace; font-size: 85%; background: rgba(129,139,152,.12); padding: .2em .4em; border-radius: var(--radius) } pre { background: var(--side); border-radius: var(--radius); padding: 16px; line-height: 1.45; font-size: 13px; overflow: auto; margin: 0 0 16px } pre code { background: none; padding: 0; font-size: 100% } .kw { color: #cf222e } .st { color: #0a3069 } .cm { color: #6e7781 } .fn { color: #8250df }
+.note { border-left: 4px solid var(--accent); padding: 8px 16px; margin: 16px 0; background: #f0f7ff } .note strong { color: var(--accent); display: block } .warn { border-color: #9a6700; background: #fff8e5 } .warn strong { color: #9a6700 }
+table { border-collapse: collapse; width: 100%; margin: 16px 0 } th, td { border: 1px solid var(--border); padding: 6px 13px; text-align: left } tr:nth-child(2n) { background: var(--side) }
+.steps { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px } .step { border: 1px solid var(--border); border-radius: 10px; padding: 14px; box-shadow: 0 1px 3px rgba(31,35,40,.12) } .step .n { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; text-align: center; line-height: 28px; font-weight: bold } .step h3 { margin: 10px 0 4px; font-size: 16px } .step p { margin: 0; font-size: 13px; color: #59636e }
+.btns { display: flex; gap: 10px; margin: 20px 0 } .btn { display: inline-block; padding: 8px 18px; border-radius: 20px; background: var(--accent); color: #fff !important; text-decoration: none; font-weight: 600; font-size: 14px } .btn.alt { background: #fff; color: var(--fg) !important; border: 1px solid var(--border) } .pager { display: flex; justify-content: space-between; border-top: 1px solid var(--border); margin-top: 30px; padding-top: 16px }
+.rel { position: relative; background: #eef; padding: 20px; margin: 20px 0; border-radius: 12px } .badge { position: absolute; top: -10px; right: 16px; background: #1a7f37; color: #fff; border-radius: 10px; padding: 2px 10px; font-size: 12px }
+</style></head><body>
+<div class="bar"><b>MiProyecto</b><nav><a href="#">Guía</a><a href="#">Referencia</a><a href="#">Blog</a></nav><span class="ver">v2.4</span></div>
+<div class="shell"><aside class="side"><section><h4>Empezar</h4><a class="on" href="#">Guía rápida</a><a href="#">Instalación</a><a href="#">Configuración</a></section><section><h4>Conceptos</h4><a href="#">Rutas</a><a href="#">Plantillas</a><a href="#">Bases de datos</a><a href="#">Pruebas</a></section></aside>
+<main><div class="crumbs">Documentación › Empezar › Guía rápida</div><h1>Guía rápida</h1><p>Esta página te lleva de cero a una aplicación que funciona en cinco minutos. Necesitas <code>Python 3.10</code> o posterior y el gestor de paquetes <code>pip</code>.</p>
+<div class="btns"><a class="btn" href="#">Descargar</a><a class="btn alt" href="#">Ver en GitHub</a></div>
+<div class="steps"><div class="step"><div class="n">1</div><h3>Instala</h3><p>Con una sola orden en la terminal.</p></div><div class="step"><div class="n">2</div><h3>Escribe</h3><p>Una función por cada ruta.</p></div><div class="step"><div class="n">3</div><h3>Publica</h3><p>En tu servidor o en la nube.</p></div></div>
+<h2 id="hola">Hola, mundo</h2><pre><code><span class="kw">from</span> miproyecto <span class="kw">import</span> App
+
+app = App(<span class="st">"demo"</span>)
+
+<span class="cm"># una ruta por función</span>
+@app.route(<span class="st">"/"</span>)
+<span class="kw">def</span> <span class="fn">inicio</span>():
+    <span class="kw">return</span> <span class="st">"&lt;h1&gt;Hola, mundo&lt;/h1&gt;"</span></code></pre>
+<div class="note"><strong>Nota</strong>El servidor de desarrollo se reinicia solo cuando guardas un archivo. No lo uses en producción.</div>
+<div class="note warn"><strong>Cuidado</strong>Cambia la clave <code>SECRET_KEY</code> antes de publicar.</div>
+<h2>Opciones</h2><table><thead><tr><th>Opción</th><th>Tipo</th><th>Por defecto</th><th>Descripción</th></tr></thead><tbody><tr><td><code>host</code></td><td>texto</td><td><code>127.0.0.1</code></td><td>Dirección en la que escucha</td></tr><tr><td><code>port</code></td><td>número</td><td><code>5000</code></td><td>Puerto TCP</td></tr><tr><td><code>debug</code></td><td>booleano</td><td><code>False</code></td><td>Muestra los errores en la página</td></tr></tbody></table>
+<div class="rel"><span class="badge">Nuevo</span>Las plantillas aceptan ahora bloques anidados y filtros propios.</div>
+<div class="pager"><a href="#">← Introducción</a><a href="#">Instalación →</a></div></main></div></body></html>
