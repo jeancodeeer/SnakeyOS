@@ -1,7 +1,7 @@
 //! _kernel: the minimal Python interface to Rust primitives.
 use crate::port::{self, root_list, set_root, R_EXC, R_IDLE, R_IRQ, R_LINE, R_STDOUT};
 use crate::py::{self, args, int, new_uint, Obj, NONE};
-use crate::{cpu, interrupts, sched};
+use crate::{cpu, gfx, interrupts, sched};
 
 #[inline(always)]
 fn u(o: Obj) -> u64 { int(o) as u64 }
@@ -378,6 +378,9 @@ pub fn register() {
         ("stdin_pending", f0(stdin_pending)), ("stdin_push", f1(stdin_push)), ("serial_write", f1(serial_write)),
         ("klog", f0(klog)), ("_info", f0(raw_info)), ("heap_pool", f0(heap_pool)), ("heap_add", f2(heap_add)),
         ("gfx_fill", var(4, 4, gfx_fill)), ("gfx_blend", var(13, 13, gfx_blend)),
+        ("gfx_rect", var(8, 8, gfx::rect)), ("gfx_blit", var(15, 15, gfx::blit)), ("gfx_present", var(9, 9, gfx::present)),
+        ("gfx_round", var(12, 12, gfx::round)), ("gfx_line", var(10, 10, gfx::line)), ("gfx_glyphs", var(9, 9, gfx::glyphs)),
+        ("gfx_blur", var(9, 9, gfx::blur)), ("gfx_smooth", var(7, 7, gfx::smooth)),
         ("gfx_scale", var(6, 6, gfx_scale)), ("gfx_rotate", var(9, 9, gfx_rotate)),
         ("repl", f1(port::repl_set)), ("repl_exec", var(1, 2, port::repl_exec)), ("repl_continue", f1(port::repl_continue)),
     );
