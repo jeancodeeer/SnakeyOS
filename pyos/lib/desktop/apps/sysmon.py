@@ -45,6 +45,83 @@ def _metric_colors():
     return (48, 124, 236), (152, 76, 224), (34, 172, 92)
 
 
+STATE_NAMES = {"running": "En marcha", "ready": "Lista", "asleep": "En espera", "R": "En marcha",
+               "S": "En espera", "Z": "Terminado", "T": "Detenido"}
+# (title, width as a share of the table, key of the row used to sort)
+COLUMNS = (("Nombre", 0.40, 0), ("Tipo", 0.15, 3), ("ID", 0.09, 4), ("Estado", 0.20, 5), ("CPU", 0.16, 6))
+HEAD_H = 24
+
+
+class Table(ui.ListBox):
+    """The process list: a clickable header and one column per value.
+    A row is (name, pid or None, "", kind, id, state, share of CPU)."""
+
+    def __init__(self, rect):
+        ui.ListBox.__init__(self, rect, [], row_h=24)
+        self.sort, self.down = 6, True
+        self.on_sort = None
+
+    def rows(self):
+        return max(1, (self.rect.h - HEAD_H - 4) // self.row_h)
+
+    def columns(self):
+        x, w = self.rect.x + 4, self.rect.w - 16
+        for title, share, key in COLUMNS:
+            cw = int(w * share)
+            yield title, key, x, cw
+            x += cw
+
+    def order(self, items):
+        key = self.sort
+        return sorted(items, key=lambda it: it[key].lower() if key in (0, 3, 5) else it[key], reverse=self.down)
+
+    def draw(self, surf):
+        r = self.rect
+        ui.box(surf, r, T.FIELD, T.FIELD_BORDER, 8)
+        f, fb = ui.font(12), ui.font(12, True)
+        for title, key, x, cw in self.columns():
+            ui.text(surf, title, x + 8, r.y + 5, T.TEXT if key == self.sort else T.MUTED, fb, cw - 20)
+            if key == self.sort:
+                ax, ay = x + 14 + ui.width(title, fb), r.y + 12
+                d = 3 if self.down else -3
+                pygame.draw.polygon(surf, T.TEXT, [(ax - 4, ay - d), (ax + 4, ay - d), (ax, ay + d)])
+        pygame.draw.line(surf, T.DIVIDER, (r.x + 8, r.y + HEAD_H), (r.right - 8, r.y + HEAD_H))
+        n = self.rows()
+        self.top = max(0, min(self.top, len(self.items) - n))
+        for i in range(min(n, len(self.items) - self.top)):
+            j = self.top + i
+            it = self.items[j]
+            y = r.y + HEAD_H + 2 + i * self.row_h
+            chosen = j == self.selected
+            if chosen:
+                ui.box(surf, (r.x + 4, y + 1, r.w - 16, self.row_h - 2), T.ACCENT, None, 6)
+            fg = T.ACCENT_TEXT if chosen else T.TEXT
+            values = (it[0], it[3], str(it[4]), it[5], "%d %%" % it[6] if it[6] >= 0 else "-")
+            for (title, key, x, cw), v in zip(self.columns(), values):
+                ui.text(surf, v, x + 8, y + (self.row_h - f.get_height()) // 2, fg, f, cw - 10)
+        if len(self.items) > n:
+            track = r.h - HEAD_H - 8
+            h = max(18, track * n // len(self.items))
+            y = r.y + HEAD_H + 4 + (track - h) * self.top // max(1, len(self.items) - n)
+            pygame.draw.rect(surf, T.MUTED, (r.right - 7, y, 4, h), 0, 2)
+
+    def event(self, ev, pos):
+        if pos is not None and ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 \
+                and self.rect.collidepoint(pos) and pos[1] < self.rect.y + HEAD_H:
+            for title, key, x, cw in self.columns():
+                if x <= pos[0] < x + cw:
+                    self.down = not self.down if key == self.sort else key == 6
+                    self.sort = key
+                    if self.on_sort:
+                        self.on_sort()
+            return True
+        if pos is not None and ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
+            pos = (pos[0], pos[1] - HEAD_H)             # rows start below the header
+            if pos[1] < self.rect.y:
+                return False
+        return ui.ListBox.event(self, ev, pos)
+
+
 class Monitor(App):
     title = "Monitor"
     size = (660, 460)
@@ -57,8 +134,12 @@ class Monitor(App):
         for i, name in enumerate(self.tabs):
             self.form.add(ui.Button((10 + 96 * i, 8, 92, 28), name, lambda i=i: self.set_tab(i)))
         self.refresh_btn = self.form.add(ui.Button((560, 8, 88, 28), "Actualizar", self.force_refresh))
-        self.list = self.form.add(ui.ListBox((12, 136, 636, 276), []))
-        self.kill_btn = self.form.add(ui.Button((12, 422, 148, 28), "Terminar proceso", self.kill))
+        self.list = self.form.add(Table((12, 136, 636, 276)))
+        self.list.on_sort = self.force_refresh
+        self.kill_btn = self.form.add(ui.Button((12, 422, 148, 28), "Finalizar...", self.kill))
+        self.net = []              # bytes per second, up to 60 samples
+        self._net_last = None      # (ticks, rx + tx)
+        self._cpu_last = {}        # thread id -> timer ticks at the last refresh
         self.view = self.form.add(ui.TextView((12, 136, 636, 312), [], mono=True))
 
         self._last_tick = None
@@ -83,9 +164,7 @@ class Monitor(App):
         self._disk_cache = (0.0, "--", "Sin disco")
 
         # Cached surfaces & fonts
-        self._grid_cache = {}
         self._chart_cache = {}
-        self._overlay_cache = {}
         self._charts_dirty = True
         self._theme_sig = None
         self._font_sig = None
@@ -264,6 +343,21 @@ class Monitor(App):
             ram_sub = "%s / %s" % (_fmt_bytes(used), _fmt_bytes(total))
         self.history = (self.history + [ram_val])[-60:]
 
+        try:
+            from kernel import net
+            total_bytes = net.stats["rx_bytes"] + net.stats["tx_bytes"]
+        except Exception:
+            total_bytes = 0
+        rate = 0
+        if self._net_last is not None:
+            ms = time.ticks_diff(now, self._net_last[0])
+            if ms >= 500:
+                rate = max(0, total_bytes - self._net_last[1]) * 1000 // ms
+                self.net = (self.net + [rate])[-60:]
+                self._net_last = (now, total_bytes)
+        else:
+            self._net_last = (now, total_bytes)
+
         disk_val, disk_pct, disk_sub = self._sample_disk(now)
         self.disk = (self.disk + [disk_val])[-60:]
 
@@ -358,32 +452,7 @@ class Monitor(App):
         self._sample_metrics(now)
 
         if self.tab == 0:
-            rows = []
-            n_proc, n_thr, n_task = 0, 0, 0
-            try:
-                from kernel import proc, thread, sched
-                for p in sorted(proc.table.values(), key=lambda p: p.pid):
-                    n_proc += 1
-                    cmd = " ".join(p.argv) if p.argv else ""
-                    label = "%d  %s" % (p.pid, p.name)
-                    if cmd:
-                        label += " — " + cmd[:36]
-                    rows.append((label, p.pid, "ppid %d · %s" % (p.ppid, p.state)))
-                for i, name, state, ticks, _sw in thread.info():
-                    n_thr += 1
-                    rows.append(("hilo %d  %s" % (i, name), None, "%s · cpu %d" % (state, ticks)))
-                for t in sched.tasks:
-                    n_task += 1
-                    rows.append(("tarea t%d  %s" % (t.id, t.name), None, "pasos %d" % t.steps))
-            except Exception as e:
-                rows.append(("No disponible: %s" % e, None, ""))
-            sel = self.list.selected
-            self.list.items = rows
-            if rows:
-                self.list.selected = min(max(0, sel), len(rows) - 1)
-            else:
-                self.list.selected = -1
-            self._proc_footer = "%d proc · %d hilos · %d tareas" % (n_proc, n_thr, n_task)
+            self.fill_table()
         elif self.tab == 1:
             self.view.lines = []
         elif self.tab == 2:
@@ -402,28 +471,72 @@ class Monitor(App):
             except Exception as e:
                 self.view.lines = ["Registro no disponible: %s" % e]
 
+    def fill_table(self):
+        rows = []
+        n_proc, n_thr, n_task = 0, 0, 0
+        try:
+            from kernel import proc, thread, sched
+            threads = thread.info()
+            ticks = dict((i, t) for i, _n, _s, t, _sw in threads)
+            used = dict((i, max(0, t - self._cpu_last.get(i, t))) for i, t in ticks.items())
+            self._cpu_last = ticks
+            total = sum(used.values())
+            for p in proc.table.values():
+                n_proc += 1
+                rows.append((p.name, p.pid, "", "Proceso", p.pid, STATE_NAMES.get(p.state, str(p.state)), -1))
+            for i, name, state, _t, _sw in threads:
+                n_thr += 1
+                if i == 0:
+                    name = "Sistema y escritorio"
+                elif name == "?":
+                    name = "Hilo sin nombre"
+                rows.append((name, None, "", "Hilo", i, STATE_NAMES.get(state, state),
+                             used[i] * 100 // total if total else 0))
+            for t in sched.tasks:
+                n_task += 1
+                rows.append((t.name, None, "", "Tarea", t.id, "Programada", -1))
+        except Exception as e:
+            rows.append(("No disponible: %s" % e, None, "", "", 0, "", -1))
+        chosen = None
+        if 0 <= self.list.selected < len(self.list.items):
+            chosen = self.list.items[self.list.selected][3:5]
+        self.list.items = self.list.order(rows)
+        self.list.selected = -1
+        for j, row in enumerate(self.list.items):
+            if row[3:5] == chosen:
+                self.list.selected = j
+        self._proc_footer = "%d procesos · %d hilos · %d tareas" % (n_proc, n_thr, n_task)
+
+    def say(self, text, sound="error"):
+        self.message = text
+        _sfx(sound)
+        self.redraw()
+
     def kill(self):
         if not (0 <= self.list.selected < len(self.list.items)):
-            self.message = "Selecciona un proceso"
-            _sfx("error")
-            self.redraw()
-            return
-        pid = self.list.items[self.list.selected][1]
-        if not pid:
-            self.message = "Solo se pueden terminar procesos con PID"
-            _sfx("error")
-            self.redraw()
-            return
-        try:
-            from kernel import proc
-            proc.kill(pid, proc.SIGTERM)
-            self.message = "TERM enviado a PID %d" % pid
-            _sfx("trash")
-            self.force_refresh()
-        except OSError as e:
-            self.message = str(e)
-            _sfx("error")
-            self.redraw()
+            return self.say("Elige primero una fila de la lista")
+        name, pid, _r, kind, ident = self.list.items[self.list.selected][:5]
+        if kind == "Hilo" and ident == 0:
+            return self.say("El escritorio no se puede finalizar desde aquí")
+        if kind == "Proceso" and pid == 1:
+            return self.say("init es el primer proceso del sistema: no se puede finalizar")
+
+        def done(ok):
+            if not ok:
+                return
+            try:
+                from kernel import proc, thread, sched
+                if kind == "Proceso":
+                    proc.kill(pid, proc.SIGTERM)
+                elif kind == "Hilo":
+                    thread.kill(ident)
+                else:
+                    sched.kill(ident)
+                self.say("Se ha pedido finalizar «%s»" % name, "trash")
+                self.force_refresh()
+            except Exception as e:
+                self.say(str(e))
+        ui.confirm("¿Finalizar «%s»?" % name, "Lo que no haya guardado se perderá.", done)
 
     def tick(self, now):
         if self._force_refresh or self._last_tick is None or time.ticks_diff(now, self._last_tick) >= 1000:
@@ -433,40 +546,17 @@ class Monitor(App):
             return True
         return False
 
-    def _get_grid(self, w, h, radius=12):
-        w, h = max(16, int(w)), max(16, int(h))
-        mode = getattr(T, "mode", "claro")
-        key = (w, h, radius, mode, tuple(T.FIELD), tuple(T.FIELD_BORDER), tuple(T.DIVIDER))
-        g = self._grid_cache.get(key)
-        if g is not None:
-            return g
-        if len(self._grid_cache) >= 16:
-            self._grid_cache.clear()
-        g = pygame.Surface((w, h), SRCALPHA)
-        g.fill((0, 0, 0, 0))
-        g.blit(glass.panel(w, h, radius=radius, alpha=175 if mode != "contraste" else 245), (0, 0))
-        pad_x, pad_y = 8, 8
-        gw = max(4, w - pad_x * 2)
-        gh = max(4, h - pad_y * 2)
-        grid_col = T.DIVIDER
-        for k in range(1, 4):
-            yy = pad_y + gh * k // 4
-            pygame.draw.line(g, grid_col, (pad_x, yy), (pad_x + gw, yy))
-        for k in range(1, 4):
-            xx = pad_x + gw * k // 4
-            pygame.draw.line(g, grid_col, (xx, pad_y), (xx, pad_y + gh))
-        self._grid_cache[key] = g
-        return g
-
     def _render_chart(self, idx, w, h, values, color, label, pct_str):
         w, h = max(24, int(w)), max(24, int(h))
         mode = getattr(T, "mode", "claro")
-        grid = self._get_grid(w, h, 12)
         surf = self._chart_cache.get((idx, w, h, mode))
         if surf is None:
-            surf = pygame.Surface((w, h), SRCALPHA)
-        surf.fill((0, 0, 0, 0))
-        surf.blit(grid, (0, 0))
+            surf = pygame.Surface((w, h))               # opaque: it draws the same on every theme
+        surf.fill(T.WIN_BG)
+        ui.box(surf, (0, 0, w, h), T.FIELD, T.DIVIDER, 12)
+        for k in range(1, 4):
+            yy = 28 + (h - 50) * k // 4
+            pygame.draw.line(surf, T.DIVIDER, (10, yy), (w - 10, yy))
 
         pad_x = 10
         top_pad = 28
@@ -485,18 +575,9 @@ class Monitor(App):
                 pts.append((px, py))
 
         if len(pts) > 1:
-            ov_key = (w, h)
-            ov = self._overlay_cache.get(ov_key)
-            if ov is None:
-                if len(self._overlay_cache) >= 8:
-                    self._overlay_cache.clear()
-                ov = pygame.Surface((w, h), SRCALPHA)
-                self._overlay_cache[ov_key] = ov
-            ov.fill((0, 0, 0, 0))
-            fill_alpha = 90 if mode == "contraste" else 56
+            tint = tuple((color[c] + 4 * T.FIELD[c]) // 5 for c in range(3))
             poly = pts + [(pts[-1][0], y_base), (pts[0][0], y_base)]
-            pygame.draw.polygon(ov, color[:3] + (fill_alpha,), poly)
-            surf.blit(ov, (0, 0))
+            pygame.draw.polygon(surf, tint, poly)
             pygame.draw.lines(surf, color, False, pts, 2)
             lx, ly = pts[-1]
             pygame.draw.circle(surf, color, (lx, ly), 4)
@@ -616,6 +697,10 @@ class Monitor(App):
             ui.text(surf, lbl, x0, y0, T.MUTED, f_lbl, max_w=max(30, cw - vw - 8))
             ui.text(surf, val, x0 + cw - vw, y0, T.TEXT, f_val, max_w=vw)
 
+    def net_shares(self):
+        peak = max(10240, max(self.net or [0]))      # the graph scales to the busiest second
+        return [v / peak for v in self.net]
+
     def draw(self, surf):
         w = surf.get_width()
         h = surf.get_height()
@@ -623,7 +708,6 @@ class Monitor(App):
         sig = (mode, tuple(T.ACCENT), getattr(ui, "SCALE", 1.0))
         if sig != self._theme_sig:
             self._theme_sig = sig
-            self._grid_cache.clear()
             self._chart_cache.clear()
             self._charts_dirty = True
 
@@ -632,7 +716,7 @@ class Monitor(App):
             specs = (
                 ("CPU", self.cpu, colors[0], self._cards[0]["pct"]),
                 ("Memoria", self.history, colors[1], self._cards[1]["pct"]),
-                ("Disco", self.disk, colors[2], self._cards[2]["pct"]),
+                ("Red", self.net_shares(), colors[2], _fmt_bytes(self.net[-1] if self.net else 0) + "/s"),
             )
             for idx, r in enumerate(self._chart_rects):
                 lbl, vals, col, pct = specs[idx]
