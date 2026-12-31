@@ -57,7 +57,7 @@ def menu_entries(menu, on_pick, prefix=""):
                 out.append((mark + prefix + it.label, (lambda n=it.id: on_pick(n))))
     while out and out[-1] is None:
         out.pop()
-    return out or [("(vacio)", lambda: None)]
+    return out or [("(vacío)", lambda: None)]
 
 
 def vk_of(key):
@@ -201,7 +201,7 @@ class Host:
         if getattr(wnd, "destroyed", False):
             return
         win = _wm().open(Win32App, self, wnd, name="pywin")
-        win.resize(wnd.w, wnd.h + menu_h(wnd))
+        fit(win, wnd.w, wnd.h + menu_h(wnd))
         win.set_title(wnd.title or self.name)
         wnd.host = win
 
@@ -217,7 +217,7 @@ class Host:
     def resize_window(self, wnd):
         def resize():
             if hasattr(wnd.host, "resize"):
-                wnd.host.resize(wnd.w, wnd.h + menu_h(wnd))
+                fit(wnd.host, wnd.w, wnd.h + menu_h(wnd))
         _wm().later(resize)
 
     def title_window(self, wnd):
@@ -270,12 +270,19 @@ class Host:
                     wnd.host.app.forced = True
                     _wm().close(wnd.host)
             if isinstance(self.console, ConsoleApp):
-                self.console.out("\n[el programa ha terminado con el codigo %d]\n" % (code if code < 0x80000000 else code - (1 << 32)))
+                self.console.out("\n[el programa ha terminado con el código %d]\n" % (code if code < 0x80000000 else code - (1 << 32)))
             elif code not in (0,) and getattr(self, "on_exit", None) is None:
-                _wm().toast("%s ha terminado con el codigo %#x" % (self.name, code))
+                _wm().toast("%s ha terminado con el código %#x" % (self.name, code))
             if getattr(self, "on_exit", None) is not None:
                 self.on_exit(code)
         _wm().later(finished)
+
+
+def alert(title, text):
+    """A message of PyWin's own, in full (a toast cuts long ones)."""
+    from desktop.dialog import Dialog
+    w = _wm()
+    w.dialog = Dialog(w, title, text, None, (("Aceptar", 1),), lambda v: None)
 
 
 def start(path, args=(), on_exit=None):
@@ -290,14 +297,15 @@ def start(path, args=(), on_exit=None):
         # program's own thread, so the desktop never freezes meanwhile
         from pywin.process import _debug
         _debug("cargando " + path)
+        _wm().later(lambda: _wm().toast("Abriendo %s..." % name))
         try:
             host.p = Process(path, args, ui=host)
             _debug("cargado: base %#x, %d funciones importadas" % (host.p.base, len(host.p.bound)))
         except Exception as e:
             _debug("no se pudo cargar: %r" % e)
             host.running = False
-            why = "PyWin: no se puede abrir %s: %s" % (name, e)      # `e` is gone when the lambda runs
-            _wm().later(lambda: _wm().toast(why))
+            why = "No se encuentra el archivo." if getattr(e, "errno", 0) == 2 else str(e)
+            _wm().later(lambda: alert("No se puede abrir " + name, why))
             if on_exit is not None:
                 _wm().later(lambda: on_exit(0xFFFFFFFF))
             return
@@ -478,6 +486,17 @@ class ConsoleApp(App):
 
 
 # ---- a Win32 window ----
+
+def fit(win, w, h):
+    """Give the program's window the size it asked for, as much as the screen
+    between the menu bar and the dock allows, and keep it all in sight. A
+    smaller size reaches the program as WM_SIZE, so it lays itself out again."""
+    from desktop.wm import work_area
+    area = work_area()
+    w, h = min(w, area.w - 4), min(h, area.h - T.TITLE_H - 4)
+    win.resize(w, h)
+    win.x = max(area.x, min(win.x, area.right - win.w - 2))
+    win.y = max(area.y + 2, min(win.y, area.bottom - win.h - T.TITLE_H - 2))
 
 class Win32App(App):
     title = "Ventana"
