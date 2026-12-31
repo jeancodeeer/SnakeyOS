@@ -545,7 +545,7 @@ def install():
     global _base_out, _base_input
     old = _kernel.stdout_hook(_dispatch)
     if old is not _dispatch:
-        _base_out = old
+        _base_out = old if old is not None else _kernel.serial_write
     if builtins.input is not _input:
         _base_input = builtins.input
         builtins.input = _input

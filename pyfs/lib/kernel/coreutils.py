@@ -125,6 +125,8 @@ def pwd(c):
 def _mtime(t):
     try:
         y, mo, d, h, mi = time.localtime(t)[:5]
+        if not 1970 <= y < 2200:          # the filesystem has no date for it yet
+            return "-".rjust(16)
         return "%04d-%02d-%02d %02d:%02d" % (y, mo, d, h, mi)
     except Exception:
         return "-"
@@ -876,9 +878,16 @@ def _hash(c, name):
         yield "%s  %s\n" % ("".join(["%02x" % b for b in h.digest()]), fname if args else "-")
 
 
-@cmd("md5sum", "[fichero...]", "suma MD5")
 def md5sum(c):
     yield from _hash(c, "md5")
+
+
+try:
+    import hashlib
+    if hasattr(hashlib, "md5"):
+        cmd("md5sum", "[fichero...]", "suma MD5")(md5sum)
+except ImportError:
+    pass
 
 
 @cmd("sha256sum", "[fichero...]", "suma SHA-256")
@@ -1513,6 +1522,22 @@ def help_(c):
         yield "  %-10s %s\n" % (n, DOCS[n][0])
     yield ("\nTuberías |, redirecciones > >> <, && || ;, & (segundo plano), comodines * ? y $VARIABLES.\n"
            "Las expresiones de Python también funcionan: 2+2, import math, for ... :\n")
+
+
+@cmd("edit", "fichero", "abre el editor")
+def edit(c):
+    if len(c.args) != 1:
+        raise Usage("indica un fichero")
+    p = c.path(c.args[0])
+    if c.sh.tty.graphical:
+        c.sh.tty.open_editor(p)
+    else:
+        from kernel import editor
+        editor.Editor(p).run()
+
+
+COMMANDS["nano"] = edit
+DOCS["nano"] = DOCS["edit"]
 
 
 # ---- system ----

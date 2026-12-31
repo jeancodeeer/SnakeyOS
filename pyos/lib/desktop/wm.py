@@ -1226,6 +1226,9 @@ class WindowManager:
 
     # ---- the loop ----
     def run(self):
+        import micropython
+        micropython.kbd_intr(-1)         # Ctrl+C is a key here (copy, stop a command), not an interrupt
+        pygame.event.ctrl_c_is_key = True
         for item in START:
             self.launch(item[0], *item[1:])
         START.clear()
@@ -1358,6 +1361,12 @@ class WindowManager:
                 win.app.close()
             except Exception:
                 pass
+        import sys
+        import _kernel
+        while _kernel.stdin_pending():   # the Ctrl+C bytes the windows already got
+            sys.stdin.read(1)
+        micropython.kbd_intr(3)
+        pygame.event.ctrl_c_is_key = False
         pygame.display.quit()
 
 
