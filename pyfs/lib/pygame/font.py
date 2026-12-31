@@ -1,8 +1,8 @@
 # pygame.font: smooth proportional text from glyph atlases (.pkf files in
-# /share/fonts, made from DejaVu by tools/mkfont.py), drawn by Python.
+# /share/fonts, made from Inter and JetBrains Mono by tools/mkfont.py), drawn by Python.
 #
-#   f = pygame.font.Font(None, 18)          # DejaVu Sans, 18 px
-#   f = pygame.font.SysFont("mono", 15)     # DejaVu Sans Mono
+#   f = pygame.font.Font(None, 18)          # Inter, 18 px
+#   f = pygame.font.SysFont("mono", 15)     # JetBrains Mono
 #   surf = f.render("hola", True, (255, 255, 255))
 #
 # A glyph is an 8-bit coverage image; render() copies each one into a new
@@ -18,7 +18,7 @@ from pygame.constants import SRCALPHA
 from pygame.color import pixel
 
 FONT_DIR = "/share/fonts"
-SIZES = {"sans": (11, 13, 15, 18, 24, 32, 44), "mono": (13, 15)}
+SIZES = {"sans": (11, 13, 14, 15, 16, 18, 20, 24, 32, 44), "mono": (13, 15)}
 _init = False
 _atlases = {}         # (family, bold, size) -> Atlas
 
