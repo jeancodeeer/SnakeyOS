@@ -12,7 +12,7 @@ _SPECIAL = {
     (0x48, 1): C.K_UP, (0x50, 1): C.K_DOWN, (0x4B, 1): C.K_LEFT, (0x4D, 1): C.K_RIGHT,
     (0x47, 1): C.K_HOME, (0x4F, 1): C.K_END, (0x49, 1): C.K_PAGEUP, (0x51, 1): C.K_PAGEDOWN,
     (0x52, 1): C.K_INSERT, (0x53, 1): C.K_DELETE, (0x1C, 1): C.K_KP_ENTER,
-    (0x35, 1): C.K_KP_DIVIDE, (0x37, 0): C.K_KP_MULTIPLY, (0x4A, 0): C.K_KP_MINUS,
+    (0x37, 1): C.K_PRINT, (0x35, 1): C.K_KP_DIVIDE, (0x37, 0): C.K_KP_MULTIPLY, (0x4A, 0): C.K_KP_MINUS,
     (0x4E, 0): C.K_KP_PLUS, (0x45, 0): C.K_NUMLOCK, (0x46, 0): C.K_SCROLLOCK,
     (0x47, 0): C.K_KP7, (0x48, 0): C.K_KP8, (0x49, 0): C.K_KP9, (0x4B, 0): C.K_KP4,
     (0x4C, 0): C.K_KP5, (0x4D, 0): C.K_KP6, (0x4F, 0): C.K_KP1, (0x50, 0): C.K_KP2,
@@ -94,7 +94,8 @@ def get_mods():
     m = 0
     for code, ext in keyboard.held:
         m |= {(0x2A, 0): C.KMOD_LSHIFT, (0x36, 0): C.KMOD_RSHIFT, (0x1D, 0): C.KMOD_LCTRL,
-              (0x1D, 1): C.KMOD_RCTRL, (0x38, 0): C.KMOD_LALT, (0x38, 1): C.KMOD_RALT
+              (0x1D, 1): C.KMOD_RCTRL, (0x38, 0): C.KMOD_LALT, (0x38, 1): C.KMOD_RALT,
+              (0x5B, 1): C.KMOD_LMETA, (0x5C, 1): C.KMOD_RMETA
               }.get((code, 1 if ext else 0), 0)
     if keyboard.caps:
         m |= C.KMOD_CAPS

@@ -29,6 +29,13 @@ _KEYS = {
     0x5D: 0x4C, 0x5E: 0x4D, 0x5F: 0x47, 0x60: 0x48, 0x61: 0x49, 0x62: 0x52, 0x63: 0x53, 0x64: 0x56,
 }
 # modifier bits of byte 0: LCtrl LShift LAlt LGUI RCtrl RShift RAlt RGUI
+def _wheel(data, at):
+    """Wheel steps in a HID mouse report (it counts up; kernel.mouse counts down)."""
+    if len(data) <= at:
+        return 0
+    return 256 - data[at] if data[at] > 127 else -data[at]
+
+
 _MODS = (0x1D, 0x2A, 0x38, 0x15B, 0x11D, 0x36, 0x138, 0x15C)
 
 
@@ -173,12 +180,12 @@ class Device:
             if len(data) >= 5:
                 tx = struct.unpack_from("<H", data, 1)[0] * mouse.bounds[0] // 32768
                 ty = struct.unpack_from("<H", data, 3)[0] * mouse.bounds[1] // 32768
-                mouse.move(tx - mouse.x, ty - mouse.y, data[0] & 7, absolute=True)
+                mouse.move(tx - mouse.x, ty - mouse.y, data[0] & 7, absolute=True, wheel=_wheel(data, 5))
         else:
             from kernel import mouse
             dx = data[1] - 256 if data[1] > 127 else data[1]
             dy = data[2] - 256 if data[2] > 127 else data[2]
-            mouse.move(dx, dy, data[0] & 7)
+            mouse.move(dx, dy, data[0] & 7, wheel=_wheel(data, 3))
         self._queue_report()
 
     def _keyboard(self, data):
