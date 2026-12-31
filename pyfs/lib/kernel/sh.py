@@ -1233,7 +1233,10 @@ class Shell:
 
 def _primed(g):
     """Start a command of a pipe (so that it does its work even if nobody reads it)."""
-    first = next(g, None)
+    try:
+        first = next(g)                  # (MicroPython's next() takes no default)
+    except StopIteration:
+        first = None
     return _rest(first, g)
 
 
@@ -1295,7 +1298,7 @@ def classify(text, ns, sh, strict=False):
         return None
     if s[0] == "!":
         return s[1:].strip() or None
-    if s.startswith(("./", "../", "/", "~/")) or s in ("..", "~"):
+    if s[:1] == "/" or s[:2] in ("./", "~/") or s[:3] == "../" or s in ("..", "~"):
         return s
     if s.startswith("[ ") and s.endswith(" ]"):
         return None if _compiles(s) else s
@@ -1417,7 +1420,7 @@ def complete(text, sh):
         for d in (sh.env.get("PATH") or "/bin").split(":"):
             try:
                 for e in os.ilistdir(d):
-                    if e[0].endswith((".py", ".sh")):
+                    if e[0].endswith(".py") or e[0].endswith(".sh"):
                         names.add(e[0][:-3])
             except OSError:
                 pass
