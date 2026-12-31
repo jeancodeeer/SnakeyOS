@@ -279,11 +279,86 @@ def tile(w, h, r, fill, rim=None, bottom=None, which=3):
     return finish(s, r, rim, which)
 
 
-def keep_corner(scr, x, y, r, right):
+@micropython.viper
+def _shade(px: ptr32, w: int, h: int, cr: int, pad: int, lut: ptr8):
+    """Black with the alpha lut[distance] around a rounded rectangle of corner radius cr
+    that lies pad pixels inside the picture. Its inside stays empty (a window covers it)."""
+    x0 = pad + cr
+    x1 = w - 1 - pad - cr
+    y0 = pad + cr
+    y1 = h - 1 - pad - cr
+    lim = cr + pad
+    for y in range(h):
+        dy = y0 - y
+        if y - y1 > dy:
+            dy = y - y1
+        if dy < 0:
+            dy = 0
+        x = 0
+        while x < w:
+            dx = x0 - x
+            if x - x1 > dx:
+                dx = x - x1
+            if dx < 0:
+                dx = 0
+            if dx == 0 and dy <= cr - 10:         # deep inside: the window always covers it
+                x = x1 + 1
+                continue
+            q = (dx * dx + dy * dy) << 4          # distance in quarter pixels, squared
+            d = 0
+            b = 1 << 12
+            while b:
+                if (d + b) * (d + b) <= q:
+                    d += b
+                b >>= 1
+            d -= cr << 2
+            if d < 0:
+                d = 0
+            if d < pad << 2:
+                px[y * w + x] = int(lut[d]) << 24
+            x += 1
+
+
+def shade(w, h, radius, pad, strength):
+    """A soft shadow for a w x h rounded rectangle: (w + 2 pad) x (h + 2 pad)."""
+    s = pygame.Surface((w + 2 * pad, h + 2 * pad), SRCALPHA)
+    s.fill((0, 0, 0, 0))
+    n = pad * 4
+    lut = bytearray(int(strength * (1 - i / n) * (1 - i / n) + 0.5) for i in range(n))
+    r = min(radius, w // 2, h // 2)
+    _shade(s._buf, w + 2 * pad, h + 2 * pad, r, pad, lut)
+    return s
+
+
+def keep_corner(scr, x, y, r, right, out=None):
     """What is on the screen under a round bottom corner, ready to be blitted back over it."""
-    out = pygame.Surface((r, r), SRCALPHA)
+    if out is None or out._w != r:
+        out = pygame.Surface((r, r), SRCALPHA)
     _keep(scr._buf, scr._w, scr._h, x, y, out._buf, r, quarter(r), 1 if right else 0)
     return out
+
+
+_rings = {}
+
+
+def corner_ring(r, color):
+    """The outline of the two bottom corners of radius r: (left, right) surfaces."""
+    key = (r, color)
+    pair = _rings.get(key)
+    if pair is None:
+        whole = pygame.Surface((2 * r, 2 * r), SRCALPHA)
+        whole.fill(tuple(color[:3]) + (0,))
+        _ring(whole._buf, 2 * r, 2 * r, r, quarter(r), quarter(r - 1, r, 1), _pixel(color[:3]))
+        pair = []
+        for x in (0, r):
+            s = pygame.Surface((r, r), SRCALPHA)
+            s.fill((0, 0, 0, 0))
+            s.blit(whole, (0, 0), (x, r, r, r))
+            pair.append(s)
+        if len(_rings) > 8:
+            _rings.clear()
+        _rings[key] = pair
+    return pair
 
 
 def disc(radius, color, rim=None):

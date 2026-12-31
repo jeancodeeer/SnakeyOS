@@ -5,7 +5,7 @@
 import time
 import pygame
 from pygame.constants import SRCALPHA
-from desktop import theme as T, ui, icons, glass
+from desktop import theme as T, ui, icons, glass, soft, wallpapers
 
 wm = None
 START = []          # [(app name, arg...)] opened when the desktop starts
@@ -446,6 +446,18 @@ class WindowManager:
             except Exception:
                 pass
 
+    def draw_corners(self, scr, win):
+        """Round the bottom of a window again after its (square) contents were drawn."""
+        keep = getattr(win, "corners", None)
+        if keep is None:
+            return
+        fr = win.frame_rect()
+        r = T.RADIUS + 1
+        ring = soft.corner_ring(r, T.WIN_BORDER)
+        for i, x in enumerate((fr.x - 1, fr.right + 1 - r)):
+            scr.blit(ring[i], (x, fr.bottom + 1 - r))
+            scr.blit(keep[i], (x, fr.bottom + 1 - r))
+
     def draw(self):
         scr = self.screen
         scr.blit(self.wallpaper, (0, 0))
@@ -482,6 +494,7 @@ class WindowManager:
                 continue
             self.draw_frame(scr, win, win is top)
             scr.blit(win.surf, win.client_origin())
+            self.draw_corners(scr, win)
 
         now = time.ticks_ms()
         for a in self.anims:
@@ -520,6 +533,7 @@ class WindowManager:
             win.dirty = False
             ox, oy = win.client_origin()
             scr.blit(win.surf, (ox, oy))
+            self.draw_corners(scr, win)
             pygame.display.update((ox, oy, win.w, win.h))
         return True
 
@@ -580,16 +594,16 @@ class WindowManager:
                 self.error(e)
 
     def draw_frame(self, scr, win, active):
-        if active:
-            key = (win.w, win.h, getattr(T, "mode", "claro"))
-            if self.shadow_key != key:
-                self.shadow_key, self.shadow = key, _shadow(win.w, win.h + T.TITLE_H)
-            scr.blit(self.shadow, (win.x - 14, win.y - 14))
-        else:
-            sh_col = (14, 16, 24) if glass.is_dark() else (140, 148, 166)
-            pygame.draw.rect(scr, sh_col, win.frame_rect().move(1, 3), 0, T.RADIUS)
-
         fr = win.frame_rect()
+        if active:
+            glass.drop_shadow(scr, fr.x, fr.y, fr.w, fr.h, T.RADIUS, 22, dy=7)
+        else:
+            glass.drop_shadow(scr, fr.x, fr.y, fr.w, fr.h, T.RADIUS, 12, 62, dy=3)
+        r = T.RADIUS + 1                 # what is behind the round bottom corners
+        old = getattr(win, "corners", None) or (None, None)
+        left, right = (fr.x - 1, fr.bottom + 1 - r), (fr.right + 1 - r, fr.bottom + 1 - r)
+        win.corners = (soft.keep_corner(scr, left[0], left[1], r, False, old[0]),
+                       soft.keep_corner(scr, right[0], right[1], r, True, old[1]))
         pygame.draw.rect(scr, T.WIN_BORDER, fr.inflate(2, 2), 0, T.RADIUS + 1)
         tbg = T.TITLE_BG if active else T.TITLE_BG_OFF
         pygame.draw.rect(scr, tbg, fr, 0, T.RADIUS)
@@ -666,7 +680,7 @@ class WindowManager:
 
     def draw_top_bar(self, scr, top):
         sw = T.SCREEN[0]
-        scr.blit(glass.backdrop(self.wallpaper, (0, 0, sw, T.TOP_H), 0, 150, 8), (0, 0))
+        scr.blit(glass.backdrop(self.wallpaper, (0, 0, sw, T.TOP_H), 0, 205, 10), (0, 0))
         f, fb = ui.font(14), ui.font(14, bold=True)
         ink = T.GLASS_TEXT
         y = (T.TOP_H - f.get_height()) // 2
@@ -679,7 +693,7 @@ class WindowManager:
             ui.text(scr, title, r.x + 10, y, ink, f)
 
         t = time.localtime()
-        days = ("Lun", "Mar", "Mie", "Jue", "Vie", "Sab", "Dom")
+        days = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
         months = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
         if _setting("reloj_24h") is False:
             clock = "%d:%02d %s" % ((t[3] % 12) or 12, t[4], "p. m." if t[3] >= 12 else "a. m.")
@@ -690,9 +704,7 @@ class WindowManager:
         self._clock_rect = pygame.Rect(x - 6, 2, ui.width(date, f) + 12, T.TOP_H - 4)
         ui.text(scr, date, x, y, ink, f)
         cy = T.TOP_H // 2
-        x -= 32
-        _battery_glyph(scr, x, cy, ink)
-        x -= 28
+        x -= 26
         self._speaker_rect = pygame.Rect(x - 12, 2, 26, T.TOP_H - 4)
         _speaker_glyph(scr, x, cy, ink, bool(_sound_label()))
         x -= 28
@@ -719,7 +731,7 @@ class WindowManager:
 
     def draw_dock(self, scr):
         panel, items = self.dock_rects()
-        scr.blit(glass.backdrop(self.wallpaper, panel, 22, 132, 8), panel.topleft)
+        scr.blit(glass.backdrop(self.wallpaper, panel, 22, 150, 10), panel.topleft)
         from desktop import apps
         running = {w.name for w in self.windows}
         near = panel.inflate(36, 36).collidepoint(self.mouse) and self._anims_on()
@@ -750,7 +762,7 @@ class WindowManager:
             iy = r.bottom - sz - lift
             scr.blit(icons.icon(apps.icon_name(name), sz, apps.label(name)), (ix, iy))
             if name in running:
-                dot_col = (255, 255, 255) if not glass.is_contrast() else T.ACCENT
+                dot_col = T.GLASS_TEXT if not glass.is_contrast() else T.ACCENT
                 pygame.draw.circle(scr, dot_col, (r.centerx, panel.bottom - 6), 2)
 
         self._dock_anim = animating
@@ -760,8 +772,8 @@ class WindowManager:
             w = ui.width(label, f) + 22
             y = panel.y - 36
             tx = max(8, min(T.SCREEN[0] - w - 8, hovered[1].centerx - w // 2))
-            scr.blit(glass.panel(w, 26, 10, 215), (tx, y))
-            ui.text(scr, label, tx + w // 2, y + 5, T.GLASS_TEXT, f, center=True)
+            scr.blit(glass.panel(w, 26, 9, 232, tint=(22, 26, 36)), (tx, y))
+            ui.text(scr, label, tx + w // 2, y + (26 - f.get_height()) // 2, (255, 255, 255), f, center=True)
 
     # ---- widgets on the right: clock, music, CPU / RAM / disk ----
     def widget_rects(self):
@@ -795,40 +807,41 @@ class WindowManager:
             return
         clock, music, stats = rects
         wall = self.wallpaper
-        white, soft = (255, 255, 255), (232, 238, 250)
+        white, dim = (255, 255, 255), (214, 222, 240)
+        tint = (18, 28, 52, 168)          # dark glass in every theme: white text stays readable
 
         # Clock widget
-        scr.blit(glass.backdrop(wall, clock, 22, 108, 9), clock.topleft)
+        scr.blit(glass.backdrop(wall, clock, 18, 168, 10, tint), clock.topleft)
         t = time.localtime()
-        days = ("Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado", "Domingo")
+        days = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
         months = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre",
                   "Octubre", "Noviembre", "Diciembre")
         big = ui.font(48, bold=True)
         ui.text(scr, "%02d:%02d" % (t[3], t[4]), clock.centerx, clock.y + 16, white, big, center=True)
-        ui.text(scr, "%s, %d de %s" % (days[t[6]], t[2], months[t[1] - 1]), clock.centerx, clock.y + 82, soft,
+        ui.text(scr, "%s, %d de %s" % (days[t[6]], t[2], months[t[1] - 1].lower()), clock.centerx, clock.y + 82, dim,
                 ui.font(15), center=True)
 
         # Music widget
-        scr.blit(glass.backdrop(wall, music, 22, 108, 9), music.topleft)
+        scr.blit(glass.backdrop(wall, music, 18, 168, 10, tint), music.topleft)
         app = self.music_app()
-        title, artist, playing = "Nada sonando", "Abre Musica para escuchar", False
+        title, artist, playing = "Nada sonando", "Abrir Música", False
         if app is not None:
             try:
                 cur = getattr(app, "song", None)
                 name = getattr(cur, "title", None) if cur is not None else None
                 if name:
                     title = name.rsplit(".", 1)[0]
-                    artist = "Musica"
+                    artist = "Música"
                 playing = bool(cur is not None and getattr(cur, "playing", False))
             except Exception:
                 pass
         art = pygame.Rect(music.x + 20, music.y + 16, 62, 62)
         scr.blit(icons.icon("music", 64), (art.x - 1, art.y - 1))
         ui.text(scr, title, art.right + 14, art.y + 5, white, ui.font(15, bold=True), music.right - art.right - 26)
-        ui.text(scr, artist, art.right + 14, art.y + 30, soft, ui.font(13), music.right - art.right - 26)
+        ui.text(scr, artist, art.right + 14, art.y + 30, dim, ui.font(13), music.right - art.right - 26)
         for kind, r in self.music_buttons(music):
             if r.collidepoint(self.mouse):
-                scr.blit(glass.panel(r.w, r.h, 10, 90, border=False), r.topleft)
+                scr.blit(glass.panel(r.w, r.h, 10, 46, tint=(255, 255, 255), border=False), r.topleft)
             cx, cy = r.center
             if kind == "play":
                 if playing:
@@ -842,14 +855,14 @@ class WindowManager:
                 pygame.draw.rect(scr, white, (cx + 6 * d - (2 if d > 0 else 0), cy - 8, 3, 16))
 
         # CPU, RAM, disk widget
-        scr.blit(glass.backdrop(wall, stats, 22, 108, 9), stats.topleft)
+        scr.blit(glass.backdrop(wall, stats, 18, 168, 10, tint), stats.topleft)
         rows = (("CPU", self.cpu_load), ("RAM", _ram_share()), ("Disco", _disk_share()))
         f = ui.font(14)
         for k, (label, share) in enumerate(rows):
             yy = stats.y + 16 + k * 29
             ui.text(scr, label, stats.x + 20, yy, white, f)
             bar = pygame.Rect(stats.x + 80, yy + 6, 128, 8)
-            pygame.draw.rect(scr, (186, 202, 228), bar, 0, 4)
+            pygame.draw.rect(scr, (90, 104, 138), bar, 0, 4)
             fill = bar.copy()
             fill.w = max(6, int(bar.w * max(0.0, min(1.0, share))))
             pygame.draw.rect(scr, white, fill, 0, 4)
@@ -910,8 +923,8 @@ class WindowManager:
         ease = 1.0 - (1.0 - slide) ** 3
         x = int(T.SCREEN[0] - (w + 14) * ease)
         y = T.TOP_H + 10
-        scr.blit(glass.shadow(w, 40, 12, 8), (x - 8, y - 8))
-        scr.blit(glass.panel(w, 40, 12, 224), (x, y))
+        glass.drop_shadow(scr, x, y, w, 40, 12, 10)
+        scr.blit(glass.panel(w, 40, 12, 246), (x, y))
         dot_col = T.RED if s.startswith("error") else T.ACCENT
         pygame.draw.circle(scr, dot_col, (x + 16, y + 20), 4)
         ui.text(scr, s, x + 28, y + 12, T.GLASS_TEXT, f, w - 40)
@@ -1394,12 +1407,6 @@ def _speaker_glyph(scr, x, cy, ink, on):
         pygame.draw.arc(scr, col, (x - 4, cy - 9, 16, 20), -_m.pi / 3, _m.pi / 3, 2)
 
 
-def _battery_glyph(scr, x, cy, ink):
-    pygame.draw.rect(scr, ink, (x - 12, cy - 6, 22, 12), 1, 3)
-    pygame.draw.rect(scr, ink, (x + 10, cy - 2, 2, 5))
-    pygame.draw.rect(scr, ink, (x - 10, cy - 4, 16, 8), 0, 2)
-
-
 _ram_s = {"at": 0, "v": 0.0}
 
 
@@ -1435,17 +1442,6 @@ def _disk_share():
     return _disk["v"]
 
 
-WALLPAPERS = [
-    ((24, 62, 118), (250, 214, 110), ((255, 232, 140), (70, 130, 210), (255, 244, 200))),
-    ((236, 240, 246), (255, 240, 196), ((255, 222, 115), (120, 170, 230), (255, 255, 255))),
-    ((36, 58, 120), (120, 52, 120), ((120, 180, 255), (255, 120, 200), (140, 255, 220))),
-    ((14, 60, 70), (20, 120, 110), ((90, 255, 200), (40, 160, 255), (220, 255, 140))),
-    ((70, 30, 20), (190, 90, 40), ((255, 190, 90), (255, 110, 80), (255, 230, 150))),
-    ((18, 20, 30), (40, 44, 64), ((90, 120, 255), (160, 90, 255), (60, 200, 255))),
-    ((40, 90, 160), (150, 200, 240), ((255, 255, 255), (200, 230, 255), (255, 240, 200))),
-]
-
-
 def _wallpaper_pictures():
     import os
     out = []
@@ -1458,69 +1454,25 @@ def _wallpaper_pictures():
     return out
 
 
-_default = {}
-
-
-def _default_wallpaper():
-    img = _default.get("img")
-    if img is None:
-        try:
-            from imaging import load
-            with open("/share/images/snakeyos.jpg", "rb") as f:
-                img = load(f.read())
-            _default["img"] = img
-        except Exception:
-            return None
-    return img
-
-
 def wallpaper_count():
-    return len(WALLPAPERS) + len(_wallpaper_pictures())
+    return len(wallpapers.SET) + len(_wallpaper_pictures())
 
 
 def wallpaper(index=0):
-    w, h = T.SCREEN
+    """The built-in ones (desktop/wallpapers.py), then the pictures in /disk/Imagenes."""
     pictures = _wallpaper_pictures()
-    index %= len(WALLPAPERS) + len(pictures)
-    if index == 0:
-        img = _default_wallpaper()
-        if img is not None:
-            return img if img.get_size() == (w, h) else pygame.transform.scale(img, (w, h))
-    if index >= len(WALLPAPERS):
+    n = len(wallpapers.SET)
+    index %= n + len(pictures)
+    if index >= n:
         try:
             from imaging import load
-            with open(pictures[index - len(WALLPAPERS)], "rb") as f:
+            from desktop import soft
+            with open(pictures[index - n], "rb") as f:
                 img = load(f.read())
-            return pygame.transform.scale(img, (w, h))
+            return soft.scale(img, T.SCREEN)
         except Exception:
             index = 0
-    s = pygame.Surface((w, h))
-    top, bottom, glows = WALLPAPERS[index % len(WALLPAPERS)]
-    (r1, g1, b1), (r2, g2, b2) = top, bottom
-    for y in range(0, h, 2):
-        t = y / h
-        s.fill((int(r1 + (r2 - r1) * t), int(g1 + (g2 - g1) * t), int(b1 + (b2 - b1) * t)), (0, y, w, 2))
-    # Fast 1/4-res glow discs scaled smoothly in C
-    gw, gh = max(64, w // 4), max(48, h // 4)
-    glow = pygame.Surface((gw, gh), SRCALPHA)
-    for (cx, cy, rad), col in zip(
-        ((gw * 760 // 1024, gh * 200 // 768, 65),
-         (gw * 220 // 1024, gh * 560 // 768, 75),
-         (gw * 520 // 1024, gh * 420 // 768, 45)),
-        glows,
-    ):
-        glow.fill((0, 0, 0, 0))
-        for k in range(6, 0, -1):
-            pygame.draw.circle(glow, col + (int(48 * (1 - k / 6)) + 6,), (cx, cy), max(2, rad * k // 6))
-        s.blit(pygame.transform.scale(glow, (w, h)), (0, 0))
-    from pyos import logo
-    s.blit(logo.surface(96), (w - 40 - 96, h - T.DOCK_H - 220))
-    ink = (24, 52, 96) if sum(bottom) > 500 else (234, 238, 250)
-    ui.text(s, "SnakeyOS", w - 40 - ui.width("SnakeyOS", ui.font(32, True)), h - T.DOCK_H - 100, ink,
-            ui.font(32, bold=True))
-    note = "sobre PyKernel: Python es el sistema"
-    ui.text(s, note, w - 40 - ui.width(note, ui.font(13)), h - T.DOCK_H - 58, ink, ui.font(13))
-    return s
+    return wallpapers.paint(index, T.SCREEN)
 
 
 _ram = {"at": 0, "text": ""}
