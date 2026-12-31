@@ -5,7 +5,8 @@
 import time
 import pygame
 from pygame.constants import SRCALPHA
-from desktop import theme as T, ui, icons, glass
+from desktop import theme as T, ui, icons, glass, menus, workspaces
+from desktop.shell import Shell
 
 wm = None
 START = []          # [(app name, arg...)] opened when the desktop starts
@@ -62,6 +63,7 @@ class Window:
         self.w, self.h = w, h                         # client size
         self.surf = pygame.Surface((w, h))
         self.name = name
+        self.ws = wm.ws
         self.minimized = False
         self.maximized = False
         self.saved = None
@@ -178,8 +180,9 @@ class WindowManager:
         except Exception:
             pass
         self.windows = []
+        self.ws = 0
         self.drag = None
-        self.launcher = None
+        self.shell = Shell(self)
         self.dirty = True
         self.running = True
         self.after = None
@@ -215,6 +218,25 @@ class WindowManager:
         from desktop.deskicons import DesktopIcons
         self.icons = DesktopIcons(self)
 
+    # the application menu is one of the shell's panels
+    def _get_launcher(self):
+        pop = self.shell.pop
+        return pop if pop is not None and getattr(pop, "kind", None) == "apps" else None
+
+    def _set_launcher(self, value):
+        if value is None and self._get_launcher():
+            self.shell.pop = None
+            self.dirty = True
+
+    launcher = property(_get_launcher, _set_launcher)
+
+    def shown(self, win):
+        return not win.minimized and win.ws == self.ws
+
+    def icon_of(self, name):
+        from desktop import apps
+        return apps.icon_name(name)
+
     def _anims_on(self):
         return (not self._headless) and (_setting("animaciones") is not False) and (self.screen is not None)
 
@@ -238,7 +260,7 @@ class WindowManager:
     # ---- windows ----
     def open(self, app_class, *args, name=None):
         win = Window(app_class, args, name or "about")
-        self.launcher = None
+        self.shell.pop = None
         self.windows.append(win)
         try:
             win.app.draw(win.surf)
@@ -307,6 +329,8 @@ class WindowManager:
             self.windows.remove(win)
             self.windows.append(win)
         win.minimized = False
+        if win.ws != self.ws:
+            workspaces.go(self, win.ws)
         if was_min:
             self._add_anim("restore", win, self._dock_target_rect(win.name), win.frame_rect(), 165)
             _sfx("maximize")
@@ -316,13 +340,13 @@ class WindowManager:
 
     def top(self):
         for w in reversed(self.windows):
-            if not w.minimized:
+            if self.shown(w):
                 return w
         return None
 
     def window_at(self, pos):
         for w in reversed(self.windows):
-            if not w.minimized and w.frame_rect().collidepoint(pos):
+            if self.shown(w) and w.frame_rect().collidepoint(pos):
                 return w
         return None
 
@@ -336,6 +360,9 @@ class WindowManager:
             cls = apps.load(target) if isinstance(target, str) else target
             if cls is None:
                 return None
+            if isinstance(target, str):
+                from desktop.launcher import remember
+                remember(target, args)
             return self.open(cls, *args, name=target if isinstance(target, str) else None)
         except Exception as e:
             self.error(e)
@@ -383,10 +410,9 @@ class WindowManager:
         self.dialog = Dialog(self, title, message, None, (("Cancelar", False), ("Aceptar", True)), on_done)
         self.dirty = True
 
-    def context_menu(self, pos, items):
-        from desktop.dialog import Menu
+    def context_menu(self, pos, items, bar=None):
         _sfx("menu")
-        self.menu = Menu(self, pos, items)
+        self.menu = menus.Menu(self, pos, items, bar)
         self.dirty = True
 
     def next_wallpaper(self):
@@ -397,13 +423,14 @@ class WindowManager:
         glass.clear_cache()
         self.dirty = True
 
-    def toast(self, s):
-        if _setting("notificaciones") is False and not s.startswith("error"):
+    def toast(self, s, title="", app=None, action=None):
+        note = self.shell.center.add(s, title, app, action)
+        self.dirty = True
+        if _setting("notificaciones") is False and not note.error:
             return
         now = time.ticks_ms()
         self.notice = (s, now + 3500, now)
-        _sfx("error" if s.startswith("error") else "notify")
-        self.dirty = True
+        _sfx("error" if note.error else "notify")
 
     def error(self, e):
         import io
@@ -449,16 +476,6 @@ class WindowManager:
     def draw(self):
         scr = self.screen
         scr.blit(self.wallpaper, (0, 0))
-        if self.launcher:
-            self.draw_top_bar(scr, None)
-            self.launcher.draw(scr)
-            if self.menu:
-                self.menu.draw(scr)
-            self.draw_toast(scr)
-            self.draw_night_light(scr)
-            pygame.display.flip()
-            self.dirty = False
-            return
         if _setting("iconos_escritorio"):
             self.icons.draw(scr)
         try:
@@ -469,7 +486,7 @@ class WindowManager:
         anim_wins = {a["win"] for a in self.anims if a["kind"] in ("open", "restore", "snap")}
         top = self.top()
         for win in self.windows:
-            if win.minimized:
+            if not self.shown(win):
                 continue
             if win.dirty:
                 try:
@@ -490,8 +507,8 @@ class WindowManager:
         self.draw_top_bar(scr, top)
         self.draw_dock(scr)
         self.draw_hub(scr)
-        if self.menu:
-            self.menu.draw(scr)
+        self.shell.draw(scr)
+        self.shell.draw_menu(scr)
         if self.dialog:
             self.dialog.draw(scr)
         self.draw_toast(scr)
@@ -501,10 +518,10 @@ class WindowManager:
         self.dirty = False
 
     def draw_windows(self, wins):
-        if self.launcher or self.menu or self.dialog or self.hub or self.drag or self.anims or \
+        if self.shell.pop or self.shell.osd or self.menu or self.dialog or self.hub or self.drag or self.anims or \
                 self._dock_anim or self.notice[0] or self.caption[0] or _setting("luz_nocturna"):
             return False
-        order = [w for w in self.windows if not w.minimized]
+        order = [w for w in self.windows if self.shown(w)]
         for win in wins:
             r = win.frame_rect()
             for above in order[order.index(win) + 1:]:
@@ -535,6 +552,10 @@ class WindowManager:
             layer.set_alpha(int(strength) * 90 // 100)
             self._night = (key, layer)
         scr.blit(self._night[1], (0, 0))
+
+    def draw_night_light_at(self, scr, r):
+        if _setting("luz_nocturna") and getattr(self, "_night", None):
+            scr.blit(self._night[1], r.topleft, r)
 
     def restyle(self):
         self.wallpaper = wallpaper(self.wall_index)
@@ -641,28 +662,32 @@ class WindowManager:
     def top_menu(self, title, rect):
         top = self.top()
         if title == "Archivo":
-            items = [("Nueva ventana de Archivos", lambda: self.launch("files")),
-                     ("Abrir Terminal", lambda: self.launch("terminal")), None,
-                     ("Cerrar ventana", (lambda: self.close(top)) if top else (lambda: None))]
+            items = [("Nueva ventana de Archivos", lambda: self.launch("files"), {"key": "Super+E"}),
+                     ("Abrir Terminal", lambda: self.launch("terminal"), {"key": "Ctrl+Alt+T"}), None,
+                     ("Cerrar ventana", (lambda: self.close(top)) if top else None, {"key": "Alt+F4"})]
         elif title == "Editar":
-            items = [("Configuracion", lambda: self.launch("settings")),
+            items = [("Configuración", lambda: self.launch("settings")),
                      ("Cambiar el fondo", self.next_wallpaper)]
         elif title == "Ver":
-            items = [("Todas las aplicaciones", self.open_launcher),
-                     ("Monitor del sistema", lambda: self.launch("sysmon"))]
+            here = [w for w in self.windows if w.ws == self.ws]
+            items = [("Todas las aplicaciones", self.open_launcher, {"key": "Super"}),
+                     ("Mostrar el escritorio", self.shell.show_desktop if here else None, {"key": "Super+D"}),
+                     ("Todas las áreas de trabajo", lambda: self.shell.open_overview(), {"key": "Ctrl+Alt+Arriba"}),
+                     None, ("Monitor del sistema", lambda: self.launch("sysmon"))]
         elif title == "Ventana":
             items = []
             for w in reversed(self.windows):
-                items.append((w.title[:40], (lambda w=w: (setattr(w, "minimized", False), self.focus(w)))))
+                label = w.title[:36] + ("" if w.ws == self.ws else "  (área %d)" % (w.ws + 1))
+                items.append((label, lambda w=w: self.focus(w), {"check": w is top}))
             if not items:
-                items = [("No hay ventanas abiertas", lambda: None)]
+                items = [("No hay ventanas abiertas", None)]
             elif top:
-                items += [None, ("Minimizar", lambda: self.minimize(top)),
-                          ("Maximizar", top.toggle_maximize)]
+                items += [None] + self.shell.window_items(top)
         else:
-            items = [("Acerca de SnakeyOS", lambda: self.launch("about")),
+            items = [("Atajos de teclado", self.shell.open_help, {"key": "Super+F1"}),
+                     ("Acerca de SnakeyOS", lambda: self.launch("about")),
                      ("Buscar actualizaciones", lambda: self.launch("updates"))]
-        self.context_menu((rect.x, T.TOP_H + 2), items)
+        self.context_menu((rect.x, T.TOP_H + 2), items, title)
 
     def draw_top_bar(self, scr, top):
         sw = T.SCREEN[0]
@@ -697,11 +722,12 @@ class WindowManager:
         _speaker_glyph(scr, x, cy, ink, bool(_sound_label()))
         x -= 28
         _wifi_glyph(scr, x, cy, ink, _net_label().startswith("red"))
+        self.shell.draw_tray(scr, x)
 
     # ---- the dock: Liquid Glass, parabolic magnification ----
     def dock_items(self):
         from desktop import apps
-        names = list(apps.DOCK)
+        names = self.shell.pins()
         for w in self.windows:
             if w.name not in names:
                 names.append(w.name)
@@ -937,35 +963,21 @@ class WindowManager:
             self.dialog.event(ev)
             self.dirty = True
             return
+        if self.shell.event(ev):
+            return
         if self.menu:
-            if ev.type == pygame.MOUSEMOTION:
-                self.dirty = True
-            else:
-                self.menu.event(ev)
-            return
-        if self.launcher:
-            self.launcher.event(ev)
-            self.dirty = True
-            return
+            if self.menu.event(ev):
+                return
         if ev.type == pygame.MOUSEMOTION and self.icons.mouse_move(ev):
             self.dirty = True
             return
         if ev.type == pygame.MOUSEBUTTONUP and self.icons.mouse_up(ev):
             self.dirty = True
             return
-        if ev.type == pygame.KEYDOWN:
-            alt = ev.mod & pygame.KMOD_ALT
-            if (ev.key == pygame.K_TAB and alt) or ev.key == pygame.K_F6:
-                if self.windows:
-                    self.focus(self.windows[0])
-                return
-            if ev.key in (pygame.K_LGUI, getattr(pygame, "K_RGUI", -1)) or (ev.key == pygame.K_SPACE and ui.ctrl(ev)):
-                self.open_launcher()
-                return
-            if ev.key == pygame.K_F4 and alt:
-                if self.top():
-                    self.close(self.top())
-                return
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_F6:
+            if self.windows:
+                self.focus(self.windows[0])
+            return
         if ev.type == pygame.MOUSEBUTTONDOWN:
             self.mouse_down(ev)
             return
@@ -980,8 +992,6 @@ class WindowManager:
                 self.snap_preview = self.edge_zone(ev.pos)
                 win.x = max(-win.w + 80, min(T.SCREEN[0] - 80, ev.pos[0] - dx))
                 win.y = max(T.TOP_H, min(T.SCREEN[1] - T.DOCK_H - T.TITLE_H, ev.pos[1] - dy))
-            else:
-                win.resize(ev.pos[0] - win.x + dx, ev.pos[1] - win.y - T.TITLE_H + dy)
             self.dirty = True
             return
         if ev.type == pygame.MOUSEBUTTONUP and self.drag:
@@ -1024,27 +1034,21 @@ class WindowManager:
         pos = ev.pos
         if pos[1] < T.TOP_H:
             if pos[0] < 44 + ui.width("SnakeyOS", ui.font(14, bold=True)):
-                self.open_launcher()
+                if ev.button == 1:
+                    self.open_launcher()
                 return
             for title, r in self.top_menu_rects():
                 if r.collidepoint(pos):
                     self.top_menu(title, r)
                     return
-            if ev.button == 1 and getattr(self, "_clock_rect", None) and self._clock_rect.collidepoint(pos):
-                self.launch("clock")
-                return
-            if ev.button == 1 and getattr(self, "_speaker_rect", None) and self._speaker_rect.collidepoint(pos):
-                self.launch("settings")
-                return
-            return
-        panel, items = self.dock_rects()
-        if panel.collidepoint(pos):
-            for name, r in items:
-                if r.collidepoint(pos) and ev.button == 1:
-                    self.dock_click(name)
+            self.shell.top_click(ev)
             return
         win = self.window_at(pos)
         if win is None and ev.button == 1 and self.widget_click(pos):
+            return
+        if ev.button in (4, 5):                   # the wheel does not focus or click
+            if win is not None:
+                self.send(win, ev)
             return
         if win is None:
             self.desktop_focus = True
@@ -1055,6 +1059,12 @@ class WindowManager:
         self.icons.selected = None
         if win is not self.top():
             self.focus(win)
+        if pos[1] < win.y + T.TITLE_H and ev.button in (2, 3):
+            if ev.button == 2:
+                self.minimize(win)
+            else:
+                self.context_menu(pos, self.shell.window_items(win))
+            return
         if ev.button == 1 and pos[1] < win.y + T.TITLE_H:
             close, mini, maxi = win.buttons()
             if close.collidepoint(pos):
@@ -1079,10 +1089,6 @@ class WindowManager:
                     return
                 self.last_title_click = (now, win)
                 self.drag = (win, pos[0] - win.x, pos[1] - win.y, "move")
-            return
-        if (ev.button == 1 and not win.maximized and not win.snapped() and getattr(win.app, "resizable", True) and
-                pos[0] > win.x + win.w - 14 and pos[1] > win.y + T.TITLE_H + win.h - 14):
-            self.drag = (win, win.x + win.w - pos[0], win.y + T.TITLE_H + win.h - pos[1], "resize")
             return
         self.send(win, ev)
 
@@ -1219,10 +1225,7 @@ class WindowManager:
         self.dirty = True
 
     def open_launcher(self):
-        from desktop.launcher import Launcher
-        _sfx("open")
-        self.launcher = Launcher(self)
-        self.dirty = True
+        self.shell.open_menu()
 
     # ---- the loop ----
     def run(self):
@@ -1321,6 +1324,7 @@ class WindowManager:
                 self.dirty = True
 
             try:
+                self.shell.tick(now)
                 self.check_idle(now)
                 self.check_hub(now)
                 if not self.update_checked and time.ticks_diff(now, t0) > 90000:
@@ -1329,7 +1333,17 @@ class WindowManager:
             except Exception as e:
                 self.error(e)
 
-            changed = [w for w in self.windows if w.dirty and not w.minimized]
+            if self.shell.touched and not self.dirty and not self.screen_off:
+                drew_at = now
+                try:
+                    if not self.shell.repaint():
+                        self.dirty = True
+                except Exception as e:
+                    self.shell.pop = self.menu = None
+                    self.error(e)
+            if self.dirty:
+                self.shell.touched = []
+            changed = [w for w in self.windows if w.dirty and self.shown(w)]
             if (self.dirty or changed) and not self.screen_off:
                 drew_at = now
                 try:
@@ -1345,7 +1359,7 @@ class WindowManager:
                     desktop.more_memory(32 << 20)
                 except Exception as e:
                     self.error(e)
-                    self.menu = None
+                    self.shell.pop = self.menu = None
                     self.dirty = False
 
             busy = time.ticks_diff(time.ticks_ms(), frame_start) / 33.0

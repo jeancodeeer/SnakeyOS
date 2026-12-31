@@ -150,7 +150,7 @@ def paint(r):
 
 @step("Música: reproduce sonidos WAV con la tarjeta AC'97")
 def music(r):
-    w = _open(r, "music", "Musica", dock=True)
+    w = _open(r, "music", "Música", dock=True)
     r.wait(1000)
     r.button(w, "Reproducir")
     r.wait(2500)
@@ -160,7 +160,7 @@ def music(r):
 
 @step("Imágenes: BMP, PNG, JPEG y GIF")
 def images(r):
-    w = _open(r, "images", "Imagenes")
+    w = _open(r, "images", "Imágenes")
     r.wait(3000)
     r.press("right")
     r.wait(2000)
