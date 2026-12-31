@@ -21,13 +21,11 @@ import _thread
 import _kernel
 import time
 from kernel import mm
-from pywin import cpu, mem, pe, dlls, seh
+from pywin import aspace, cpu, mem, pe, dlls, seh
 from pywin.heap import Heap
 from pywin.cpu import RAX, RCX, RDX, R8, R9, RSP
 
-GS_BASE = 0xC0000101
 STACK = 1 << 20
-_native = _thread.allocate_lock()     # one program on the CPU at a time (GS is per CPU)
 
 
 class Exit(Exception):
@@ -52,14 +50,17 @@ class Thread:
 
     def __init__(self, p, tid, stack_size=STACK):
         self.id = tid
-        self.regs = cpu.Registers(p.heap)
         self.pages = max(16, (stack_size + 4095) // 4096)
         self.stack = mm.alloc_contiguous(self.pages)
+        p.space.map(self.stack, self.pages * 4096)
         top = self.stack + self.pages * 4096
-        self.regs.set(RSP, top - 64)
         self.code = Thread.STILL_ACTIVE
         self.done = False
         teb = self.teb = p.heap.alloc(0x2000)
+        self.regs = cpu.Registers(p.space, teb)
+        self.regs.set(RSP, top - 64)
+        if p.killed:
+            self.regs.kill()
         mem.put64(teb + 0x08, top)                           # stack top
         mem.put64(teb + 0x10, self.stack)                    # stack bottom
         mem.put64(teb + 0x30, teb)                           # pointer to itself
@@ -161,8 +162,11 @@ class Process:
         self.cwd = cwd or (path.rsplit("/", 1)[0] or "/")
         self.argv = [to_windows(path)] + [str(a) for a in args]
         self.ui = ui or Console()
-        self.heap = Heap()
-        self.code = cpu.Switch()
+        self.low = []               # fixed addresses this program holds
+        self.space = aspace.AddressSpace()
+        self.heap = Heap(self.space.map)
+        self.code = cpu.Switch(self.space)
+        self._killed = False        # set by the desktop to stop the program
         self.threads = {}           # Python thread id -> Thread
         self.all_threads = []
         self.next_tid = 8
@@ -173,12 +177,11 @@ class Process:
         self.calls = {}             # "dll!function" -> how many times the program called it
         self.recent = []            # the last Windows functions called (to see where a program is)
         self.spent = {}             # "dll!function" -> microseconds spent in it (Python side)
-        self.timing = [0, 0, 0, 0]  # microseconds: waiting for the native lock, in native code,
+        self.timing = [0, 0, 0, 0]  # microseconds: (unused), in native code,
         #                             sleeping to share the CPU, in _dispatch (all of it)
         self.next_handle = 0x100
         self.last_error = 0
         self.exit_code = None
-        self.killed = False         # set by the desktop to stop the program
         self.last_yield = 0
         self.warned = set()
         self.state = {}             # each DLL keeps its own things here
@@ -189,17 +192,28 @@ class Process:
         self._load()
 
     # ---- loading ----
-    @staticmethod
-    def _place(img):
+    @property
+    def killed(self):
+        return self._killed
+
+    @killed.setter
+    def killed(self, value):
+        self._killed = value
+        if value:                                    # also stop threads that are just computing
+            for t in self.all_threads:
+                t.regs.kill()
+
+    def _place(self, img):
         """Memory for an image: (address it runs at, physical address, pages)."""
         pages = (img.size + 4095) // 4096
-        phys = mm.alloc_contiguous(pages)
         if img.can_move():
-            base = phys
+            base = phys = mm.alloc_contiguous(pages)
         else:                                       # it must sit at its own address
-            base = img.image_base
-            for k in range(pages):
-                mm.map_page(base + k * 4096, phys + k * 4096)
+            base = phys = img.image_base
+            if not aspace.claim_low(base, img.size):
+                raise pe.BadExe("este programa solo funciona en la dirección %#x y no está libre" % base)
+            self.low.append(base)
+        self.space.map(base, pages * 4096)
         img.load(base)
         img.data = b""                              # the file's bytes are in place now: free them
         more_heap(16 << 20 if img.size > (4 << 20) else 4 << 20)   # a big program has a big window tree
@@ -258,7 +272,11 @@ class Process:
                 self.killed = True
             except Exception as e:
                 self.ui.write("\nPyWin: un hilo se ha detenido: %s\n" % self.explain(e))
-                t.code = 0xC0000005
+                t.code = e.status() if isinstance(e, cpu.GuestFault) else 0xC0000005
+                if isinstance(e, cpu.GuestFault):          # as on Windows: the whole program dies
+                    if self.exit_request is None:
+                        self.exit_request = t.code
+                    self.killed = True
             finally:
                 t.done = True
                 self.threads.pop(_thread.get_ident(), None)
@@ -391,7 +409,7 @@ class Process:
         except Exception as e:
             self.ui.write("\nPyWin: el programa se ha detenido: %s\n" % self.explain(e))
             self.log_exception(e)
-            code = 0xC0000005
+            code = e.status() if isinstance(e, cpu.GuestFault) else 0xC0000005
         finally:
             self.main.done = True
             self.killed = True                               # the other threads stop too
@@ -419,6 +437,7 @@ class Process:
         args = getattr(e, "args", ())
         if len(args) >= 3 and isinstance(args[2], int):
             rip = args[2]
+            e = args[0]
             where = ("en %s+%#x" % (self.path.rsplit("/", 1)[-1], rip - self.base)
                      if self.base <= rip < self.base + self.image.size else "en %#x" % rip)
             return "%s %s" % (e, where)
@@ -426,20 +445,14 @@ class Process:
 
     def _native(self):
         """Run the program until it calls a thunk; returns that thunk's number."""
-        t = self.thread()
-        t0 = time.ticks_us()
-        with _native:
-            t1 = time.ticks_us()
-            self.code.use(t.regs)
-            old = _kernel.rdmsr(GS_BASE)
-            _kernel.wrmsr(GS_BASE, t.teb)
-            try:
-                return _kernel.call(self.code.base)
-            finally:
-                _kernel.wrmsr(GS_BASE, old)
-                t2 = time.ticks_us()
-                self.timing[0] += time.ticks_diff(t1, t0)          # waiting for another thread
-                self.timing[1] += time.ticks_diff(t2, t1)          # running the program's own code
+        t1 = time.ticks_us()
+        try:
+            n = self.code.run(self.thread().regs)
+        finally:
+            self.timing[1] += time.ticks_diff(time.ticks_us(), t1)   # running the program's own code
+        if n is None:
+            raise Exit(self.exit_request if self.exit_request is not None else 1)
+        return n
 
     def call(self, addr, *args):
         """Call a function inside the program and return what it returns.
@@ -457,8 +470,8 @@ class Process:
         mem.put64(frame, self.code.thunk_base + self._ret * cpu.THUNK_SIZE)     # where it returns
         for k, v in enumerate(extra):
             mem.put64(frame + 0x28 + 8 * k, v)
-        mem.put64(frame - 8, addr)                           # `enter` ends with ret -> addr
-        s.set(RSP, frame - 8)
+        s.set(RSP, frame)
+        s.put(cpu.RIP, addr)
         for reg, v in zip((RCX, RDX, R8, R9), args):
             s.set(reg, v)
         try:
@@ -503,14 +516,12 @@ class Process:
         s.set(RAX, int(result or 0))     # `enter` then returns to the program's call
 
     def _share_cpu(self):
-        """Program code keeps Python's turn while it runs. Every 25 ms of it,
-        sleep a moment at a Windows call so the desktop (and the mouse and
-        the keyboard) can get on with their work."""
-        import time
+        """Program code is preempted like any thread; this only lets the
+        desktop run sooner when a program calls Windows in a tight loop."""
         now = time.ticks_ms()
         if time.ticks_diff(now, self.last_yield) >= 25:
             t0 = time.ticks_us()
-            time.sleep_ms(6)
+            time.sleep_ms(1)
             self.last_yield = time.ticks_ms()
             self.timing[2] += time.ticks_diff(time.ticks_us(), t0)
 
@@ -578,17 +589,23 @@ class Process:
                 obj.close()
             except Exception:
                 pass
+        self.code, code = None, self.code
+        running = [t for t in self.all_threads if not t.done]
+        if running:          # still inside a Windows call: its memory must not be reused
+            self.warn("%d hilos no terminaron; su memoria no se libera" % len(running))
+            return
         self.heap.destroy()
-        self.code.free()
-        self.code = None
+        code.free()
         for t in self.all_threads:
             mm.free_contiguous(t.stack, t.pages)
+            t.regs.free()
         for base, phys, pages in [(self.base, self.phys, self.image_pages)] + \
                 [(m.base, m.phys, m.pages) for m in self.libraries.values()]:
-            if base != phys:
-                for k in range(pages):
-                    mm.unmap_page(base + k * 4096)
-            mm.free_contiguous(phys, pages)
+            if base in self.low:
+                aspace.release_low(base)
+            else:
+                mm.free_contiguous(phys, pages)
+        self.space.free()
 
 
 def _show(v):

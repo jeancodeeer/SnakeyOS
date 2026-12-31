@@ -3,7 +3,9 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x100000;
+    /* 32 MiB: the RAM below is left to Windows programs that only run at
+       their own address, usually 0x400000 (pyos/lib/pywin/aspace.py) */
+    . = 0x2000000;
     __load_start = .;
 
     .boot : { KEEP(*(.boot)) }

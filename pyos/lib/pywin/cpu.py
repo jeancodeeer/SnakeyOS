@@ -1,22 +1,18 @@
-# The switch between Python and the Windows program, in machine code.
+# The switch between Python and the Windows program.
 #
-# A Windows program runs natively on the CPU. When it calls a Windows
-# function (WriteFile, printf, MessageBoxA...) it really jumps to a tiny
-# "thunk" we made, which saves the program's registers in a block of memory
-# (the context) and returns to Python with the thunk's number. Python does
-# the work of that function, puts the result in the context, and jumps back
-# into the program as if the function had returned normally.
+# A Windows program runs natively on the CPU, in ring 3 (see aspace.py for
+# what it can touch), 64-bit code or 32-bit code. When it calls a Windows
+# function it really jumps to a tiny "thunk" we made: `int 0x90; ret`. The
+# interrupt takes us back into the kernel (rust/guest.rs), which saves the
+# program's registers in a block of memory (the context) and returns to
+# Python. Python does the work, puts the result in the context's RAX and runs
+# the program again: the thunk's `ret` goes back to the caller. For 32-bit
+# stdcall functions the thunk is `ret N`, which also removes the arguments.
 #
-#   enter     Python -> program: load the registers from the context, `ret`
-#   leave     program -> Python: save the registers, return the thunk number
-#   thunk n   mov r10d, n ; jmp leave
-#
-# Each thread of the program has its own context (Registers). The code
-# finds the one in use through a pointer next to it, which Python sets
-# before running a thread.
-#
-# The code is written with the little assembler below, so it can be read.
+# A program that just computes is interrupted by the timer like any other
+# thread, and one that does something wrong faults: GuestFault.
 import struct
+import _kernel
 from kernel import mm
 from pywin import mem
 
@@ -24,134 +20,103 @@ from pywin import mem
 RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI = range(8)
 R8, R9, R10, R11, R12, R13, R14, R15 = range(8, 16)
 
-# where each register lives in the context (byte offsets)
-SLOT = {RAX: 16, RBX: 24, RCX: 32, RDX: 40, RSI: 48, RDI: 56, RBP: 64,
-        R8: 72, R9: 80, R12: 88, R13: 96, R14: 104, R15: 112}
-HOST_RSP, GUEST_RSP, NUMBER, XMM = 0, 8, 120, 128      # XMM: 16 registers of 16 bytes
-CONTEXT_SIZE = XMM + 16 * 16
-SAVED_XMM = (0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)   # 4 and 5 are scratch on Windows
-HOST_SAVED = (RBX, RBP, R12, R13, R14, R15)                     # what Python's side expects kept
+# the context block (rust/guest.rs): 16 registers in CPU order, then
+RIP, RFLAGS, MODE32, CR3, FS_BASE, GS_BASE, KILL, VECTOR, ERR, CR2 = [8 * i for i in range(16, 26)]
+FXSAVE = 512
+XMM = FXSAVE + 160                        # 16 registers of 16 bytes inside it
+SAVED_XMM = tuple(range(16))
+SLOT = {r: 8 * r for r in range(16) if r != RSP}
 
+CALL, KILLED = 0x90, 0xFFFF
 THUNK_SIZE = 16
+MAX_THUNKS = 4096
 
 
-# ---- a tiny assembler: only the instructions this file needs ----
+class GuestFault(Exception):
+    """The program did something the CPU or PyWin does not allow."""
 
-class Asm:
-    def __init__(self):
-        self.code = bytearray()
+    NAMES = {0: "división entre cero", 1: "paso a paso (depuración)", 3: "punto de parada (int3)",
+             4: "desbordamiento", 6: "instrucción no válida", 12: "fallo de pila",
+             13: "instrucción no permitida", 14: "acceso a memoria no válido", 16: "error de coma flotante",
+             19: "error de coma flotante SSE"}
 
-    def push(self, r):
-        self.code += (b"\x41" if r >= 8 else b"") + bytes([0x50 + (r & 7)])
+    def __init__(self, vector, err, addr, rip):
+        self.vector, self.err, self.addr, self.rip = vector, err, addr, rip
+        text = self.NAMES.get(vector, "excepción %d" % vector)
+        if vector == 14:
+            text += " (%s %#x)" % ("al escribir en" if err & 2 else "al leer", addr)
+        elif vector == 13 and err == 0x29 * 8 + 2:
+            text = "el programa se ha abortado a sí mismo (__fastfail)"
+        super().__init__(text, err, rip)
 
-    def pop(self, r):
-        self.code += (b"\x41" if r >= 8 else b"") + bytes([0x58 + (r & 7)])
-
-    def _mem_r11(self, opcode, r, off, prefix=b"", wide=True):
-        # [r11 + off] with a 32-bit offset: ModRM mod=10, rm=011 (r11)
-        rex = (0x48 if wide else 0x40) | (0x04 if r >= 8 else 0) | 0x01
-        self.code += prefix + bytes([rex]) + opcode + bytes([0x80 | ((r & 7) << 3) | 3]) + struct.pack("<i", off)
-
-    def load(self, r, off):           # mov r, [r11 + off]
-        self._mem_r11(b"\x8b", r, off)
-
-    def store(self, off, r):          # mov [r11 + off], r
-        self._mem_r11(b"\x89", r, off)
-
-    def load_xmm(self, x, off):       # movdqu xmmX, [r11 + off]
-        self._mem_r11(b"\x0f\x6f", x, off, b"\xf3", wide=False)
-
-    def store_xmm(self, off, x):      # movdqu [r11 + off], xmmX
-        self._mem_r11(b"\x0f\x7f", x, off, b"\xf3", wide=False)
-
-    def r11_from(self, target):       # mov r11, [rip + to target]: the context in use
-        self.code += b"\x4c\x8b\x1d" + struct.pack("<i", target - (len(self.code) + 7))
-
-    def ret(self):
-        self.code += b"\xc3"
-
-
-def _enter(asm, ctx):
-    for r in HOST_SAVED:                  # keep what Python's C code needs
-        asm.push(r)
-    asm.r11_from(ctx)
-    asm.store(HOST_RSP, RSP)
-    asm.load(RSP, GUEST_RSP)              # now on the program's stack
-    for x in SAVED_XMM:
-        asm.load_xmm(x, XMM + 16 * x)
-    for r, off in SLOT.items():
-        asm.load(r, off)
-    asm.ret()                             # pops the address to continue at
-
-
-def _leave(asm, ctx):
-    asm.r11_from(ctx)
-    asm.store(NUMBER, R10)                # which thunk was called
-    asm.store(GUEST_RSP, RSP)
-    for r, off in SLOT.items():
-        asm.store(off, r)
-    for x in SAVED_XMM:
-        asm.store_xmm(XMM + 16 * x, x)
-    asm.load(RSP, HOST_RSP)               # back on Python's stack
-    for r in reversed(HOST_SAVED):
-        asm.pop(r)
-    asm.load(RAX, NUMBER)                 # _kernel.call() returns the number
-    asm.ret()
+    def status(self):
+        """The Windows exception code a program sees as its exit code."""
+        return {0: 0xC0000094, 3: 0x80000003, 6: 0xC000001D, 13: 0xC0000096, 14: 0xC0000005,
+                16: 0xC0000090, 19: 0xC00002B5}.get(self.vector, 0xC0000005)
 
 
 class Switch:
-    """The machine code of one Windows process: enter, leave and the thunks."""
+    """The thunks of one Windows process."""
 
-    def __init__(self, max_thunks=2048):
-        # layout of the block: enter | leave | pointer to the context in use | thunks
-        code_room = 512
-        size = code_room + 64 + max_thunks * THUNK_SIZE
-        self.pages = (size + 4095) // 4096
-        self.base = mm.alloc_contiguous(self.pages)
-        self.current = self.base + code_room          # where the pointer lives
-        self.thunk_base = self.current + 64
-        self.max_thunks = max_thunks
-        a = Asm()
-        _enter(a, code_room)
-        self.leave = self.base + len(a.code)
-        _leave(a, code_room)                          # same Asm: offsets from the block start
-        if len(a.code) > code_room:
-            raise RuntimeError("trampolines do not fit")
+    def __init__(self, space, bits=64):
+        self.space, self.bits = space, bits
+        self.pages = MAX_THUNKS * THUNK_SIZE // 4096
+        self.base = self.thunk_base = mm.alloc_contiguous(self.pages)
         mem.zero(self.base, self.pages * 4096)
-        mem.write(self.base, a.code)
+        space.map(self.base, self.pages * 4096, writable=False)
         self.count = 0
 
-    def new_thunk(self):
-        """Machine code that hands control to Python with a new number."""
+    def new_thunk(self, pop=0):
+        """Machine code that hands control to Python with a new number; `pop`
+        bytes of arguments are removed on return (32-bit stdcall)."""
         n = self.count
-        if n >= self.max_thunks:
+        if n >= MAX_THUNKS:
             raise RuntimeError("too many imported functions")
         addr = self.thunk_base + n * THUNK_SIZE
-        jump = self.leave - (addr + 11)
-        mem.write(addr, b"\x41\xba" + struct.pack("<I", n) + b"\xe9" + struct.pack("<i", jump))
+        mem.write(addr, b"\xcd\x90" + (b"\xc2" + struct.pack("<H", pop) if pop else b"\xc3"))
         self.count += 1
         return n, addr
 
-    def use(self, regs):
-        """The thread whose registers enter/leave work with from now on."""
-        mem.put64(self.current, regs.ctx)
+    def run(self, regs):
+        """Run the thread until it calls a thunk (returns its number), is
+        killed (None) or faults."""
+        reason = _kernel.guest_run(regs.ctx)
+        if reason == CALL:
+            n = mem.u64(regs.ctx + RIP) - 2 - self.thunk_base
+            if 0 <= n < self.count * THUNK_SIZE and not n % THUNK_SIZE:
+                return n // THUNK_SIZE
+            reason = 13
+        if reason == KILLED:
+            return None
+        rip = mem.u64(regs.ctx + RIP)
+        raise GuestFault(reason, mem.u64(regs.ctx + ERR), mem.u64(regs.ctx + CR2), rip)
 
     def free(self):
         mm.free_contiguous(self.base, self.pages)
 
 
 class Registers:
-    """The saved registers of one thread of the program."""
+    """The saved registers of one thread of the program. The block lives in
+    kernel memory: the program cannot touch it (it holds its page tables)."""
 
-    def __init__(self, heap):
-        self.heap = heap
-        self.ctx = heap.alloc(CONTEXT_SIZE)
+    def __init__(self, space, teb=0, bits=64):
+        self.ctx = mm.alloc_frame()
+        mem.zero(self.ctx, 4096)
+        self.put(CR3, space.root)
+        self.put(MODE32, bits == 32)
+        self.put(FS_BASE if bits == 32 else GS_BASE, teb)
+
+    def put(self, offset, value):
+        mem.put64(self.ctx + offset, value)
 
     def get(self, r):
-        return mem.u64(self.ctx + (GUEST_RSP if r == RSP else SLOT[r]))
+        return mem.u64(self.ctx + 8 * r)
 
     def set(self, r, value):
-        mem.put64(self.ctx + (GUEST_RSP if r == RSP else SLOT[r]), value & 0xFFFFFFFFFFFFFFFF)
+        mem.put64(self.ctx + 8 * r, value & 0xFFFFFFFFFFFFFFFF)
+
+    def kill(self):
+        self.put(KILL, 1)
 
     def get_double(self, x):
         return struct.unpack("<d", mem.read(self.ctx + XMM + 16 * x, 8))[0]
@@ -166,7 +131,11 @@ class Registers:
         mem.write(self.ctx + XMM + 16 * x, struct.pack("<f", value) + bytes(4))
 
     def save(self):
-        return mem.read(self.ctx, CONTEXT_SIZE)
+        return mem.read(self.ctx, CR3), mem.read(self.ctx + FXSAVE, 512)
 
     def restore(self, saved):
-        mem.write(self.ctx, saved)
+        mem.write(self.ctx, saved[0])
+        mem.write(self.ctx + FXSAVE, saved[1])
+
+    def free(self):
+        mm.free_frame(self.ctx)
