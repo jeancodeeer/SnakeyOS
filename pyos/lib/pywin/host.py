@@ -296,7 +296,8 @@ def start(path, args=(), on_exit=None):
         except Exception as e:
             _debug("no se pudo cargar: %r" % e)
             host.running = False
-            _wm().later(lambda: _wm().toast("PyWin: no se puede abrir %s: %s" % (name, e)))
+            why = "PyWin: no se puede abrir %s: %s" % (name, e)      # `e` is gone when the lambda runs
+            _wm().later(lambda: _wm().toast(why))
             if on_exit is not None:
                 _wm().later(lambda: on_exit(0xFFFFFFFF))
             return
