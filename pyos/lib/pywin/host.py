@@ -313,7 +313,7 @@ def start(path, args=(), on_exit=None):
             host.open_console()
         host.run()
     try:
-        _thread.stack_size(64 * 1024)
+        _thread.stack_size(512 * 1024)
     except Exception:
         pass
     _thread.start_new_thread(load_and_run, ())
