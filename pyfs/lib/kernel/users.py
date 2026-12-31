@@ -8,7 +8,8 @@ import binascii
 import os
 
 PASSWD = "/disk/etc/passwd"
-ITERATIONS = 2000
+ITERATIONS = 4000
+OLD_ITERATIONS = 2000
 _accounts = None
 current_uid = 0
 
@@ -32,16 +33,32 @@ def _pbkdf2(password, salt, iterations=ITERATIONS):
 
 
 def hash_password(password):
+    """"iterations$salt$digest"; hashes made before this format are "salt$digest"."""
     from crypto import random_bytes
-    salt = random_bytes(8)
-    return binascii.hexlify(salt).decode() + "$" + binascii.hexlify(_pbkdf2(password, salt)).decode()
+    salt = random_bytes(16)
+    return "%d$%s$%s" % (ITERATIONS, binascii.hexlify(salt).decode(),
+                         binascii.hexlify(_pbkdf2(password, salt)).decode())
+
+
+def _same(a, b):
+    """Compare without stopping at the first difference (no timing clue)."""
+    diff = len(a) ^ len(b)
+    for x, y in zip(a, b):
+        diff |= ord(x) ^ ord(y)
+    return diff == 0
 
 
 def check_password(password, stored):
     if not stored:
         return True                               # account without a password
-    salt, _, digest = stored.partition("$")
-    return binascii.hexlify(_pbkdf2(password, binascii.unhexlify(salt))).decode() == digest
+    parts = stored.split("$")
+    try:
+        iterations = int(parts[0]) if len(parts) == 3 else OLD_ITERATIONS
+        salt, digest = parts[-2], parts[-1]
+        made = binascii.hexlify(_pbkdf2(password, binascii.unhexlify(salt), iterations)).decode()
+    except (ValueError, IndexError):
+        return False                              # a damaged entry lets nobody in
+    return _same(made, digest)
 
 
 def accounts():
@@ -49,7 +66,12 @@ def accounts():
     if _accounts is None:
         _accounts = {"root": {"uid": 0, "gid": 0, "home": "/", "hash": "", "gecos": "administrator"}}
         try:
-            with open(PASSWD) as f:
+            try:
+                os.stat(PASSWD)
+                path = PASSWD
+            except OSError:
+                path = PASSWD + ".tmp"             # cut off between remove and rename
+            with open(path) as f:
                 for line in f:
                     parts = line.rstrip("\n").split(":")
                     if len(parts) >= 6:
@@ -65,9 +87,15 @@ def save():
         os.mkdir("/disk/etc")
     except OSError:
         pass
-    with open(PASSWD, "w") as f:
-        for name, a in accounts().items():
-            f.write("%s:%d:%d:%s:%s:%s\n" % (name, a["uid"], a["gid"], a["home"], a["hash"], a["gecos"]))
+    text = "".join("%s:%d:%d:%s:%s:%s\n" % (name, a["uid"], a["gid"], a["home"], a["hash"], a["gecos"])
+                   for name, a in accounts().items())
+    with open(PASSWD + ".tmp", "w") as f:     # never leave half a password file behind
+        f.write(text)
+    try:
+        os.rename(PASSWD + ".tmp", PASSWD)
+    except OSError:
+        os.remove(PASSWD)
+        os.rename(PASSWD + ".tmp", PASSWD)
 
 
 def name_of(uid):
@@ -79,8 +107,13 @@ def name_of(uid):
 
 def useradd(name, password="", gecos=""):
     acc = accounts()
+    if not name or name[0] in ".-" or len(name) > 32 or \
+            not all(c.isalpha() or c.isdigit() or c in "._-" for c in name):
+        raise ValueError("nombre no válido: usa letras, números, punto, guion y _")
+    if ":" in gecos or "\n" in gecos:
+        raise ValueError("el nombre completo no puede llevar : ni saltos de línea")
     if name in acc:
-        raise ValueError("user exists: " + name)
+        raise ValueError("ya existe la cuenta " + name)
     uid = max(a["uid"] for a in acc.values()) + 1
     uid = max(uid, 1000)
     home = "/disk/home/" + name

@@ -134,7 +134,8 @@ class DesktopIcons:
         if i is None:
             return
         now = time.ticks_ms()
-        if self.last_click[1] == i and time.ticks_diff(now, self.last_click[0]) < 450:
+        from pyos import config
+        if self.last_click[1] == i and time.ticks_diff(now, self.last_click[0]) < config.get("doble_clic_ms", 400):
             self.open(i)
             self.last_click = (0, None)
             return
