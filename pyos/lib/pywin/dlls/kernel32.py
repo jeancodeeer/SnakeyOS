@@ -377,8 +377,7 @@ def IsValidCodePage(p, cp):
 
 @dll(3)
 def GetEnvironmentVariableA(p, name, buf, size):
-    from pywin import winpaths
-    value = winpaths.environment().get((mem.cstr(name) or "").upper())
+    value = p.environment().get((mem.cstr(name) or "").upper())
     if value is None:
         p.last_error = 203                       # ERROR_ENVVAR_NOT_FOUND
         return 0
@@ -388,22 +387,49 @@ def GetEnvironmentVariableA(p, name, buf, size):
     return len(value)
 
 
-@dll(2)
-def SetEnvironmentVariableA(p, name, value):
+def _set_env(p, name, value):
+    env = p.environment()
+    if not name or "=" in name[1:]:
+        p.last_error = 87                        # ERROR_INVALID_PARAMETER
+        return 0
+    if value is None:
+        env.pop(name.upper(), None)
+    else:
+        env[name.upper()] = value
     return 1
 
 
-dll.alias("SetEnvironmentVariableW", "SetEnvironmentVariableA")
+@dll(2)
+def SetEnvironmentVariableA(p, name, value):
+    return _set_env(p, mem.cstr(name), mem.cstr(value) if value else None)
+
+
+@dll(2)
+def SetEnvironmentVariableW(p, name, value):
+    return _set_env(p, mem.wstr(name), mem.wstr(value) if value else None)
+
+
+def _env_block(p):
+    return "".join("%s=%s\0" % kv for kv in sorted(p.environment().items())) + "\0"
 
 
 @dll(0)
 def GetEnvironmentStringsW(p):
-    block = p.heap.alloc(16)
+    text = _env_block(p)
+    block = p.heap.alloc(2 * len(text.encode()) + 2)
+    mem.write(block, mem.to_utf16(text))
     return block
 
 
-dll.alias("GetEnvironmentStrings", "GetEnvironmentStringsW")
-dll.alias("GetEnvironmentStringsA", "GetEnvironmentStringsW")
+@dll(0)
+def GetEnvironmentStringsA(p):
+    data = _env_block(p).encode()
+    block = p.heap.alloc(len(data) + 1)
+    mem.write(block, data)
+    return block
+
+
+dll.alias("GetEnvironmentStrings", "GetEnvironmentStringsA")
 
 
 @dll(1)

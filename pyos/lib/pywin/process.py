@@ -608,6 +608,15 @@ class Process:
         else:
             mem.put32(addr, v)
 
+    def environment(self):
+        """This program's environment variables (names in upper case)."""
+        env = self.state.get("environment")
+        if env is None:
+            from pywin import winpaths
+            env = self.state["environment"] = winpaths.environment()
+            env["PROCESSOR_ARCHITECTURE"] = "AMD64" if self.bits == 64 else "x86"
+        return env
+
     def signed(self, v):
         bit = 1 << (self.bits - 1)
         return ((v & (2 * bit - 1)) ^ bit) - bit
