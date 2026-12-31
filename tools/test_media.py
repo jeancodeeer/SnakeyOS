@@ -44,7 +44,32 @@ def value(m, expr, timeout=60):
     return ast.literal_eval(text[start + 2:end]) if 0 <= start < end else text
 
 
+def calculator():
+    """The calculator's mathematics, on the host."""
+    sys.path.insert(0, str(ROOT / "pyos" / "lib" / "media"))
+    import calcengine as E
+
+    def ev(s, **k):
+        try:
+            return E.fmt(E.evaluate(s, **k))
+        except E.CalcError:
+            return "error"
+    cases = [("2+3×4", "14"), ("0.1+0.2", "0.3"), ("-2^2", "-4"), ("2^3^2", "512"), ("(2+3)×4", "20"),
+             ("200+10%", "220"), ("200×10%", "20"), ("5!", "120"), ("sin(180)", "0"), ("raíz(16)", "4"),
+             ("2pi", "6.28318530718"), ("1÷3×3", "1"), ("1.5e-7×2", "3e-7"), ("3(4+1)", "15")]
+    bad = [(s, ev(s)) for s, w in cases if ev(s) != w]
+    check("calculator: precedence, percent, functions, rounding", not bad, bad)
+    bad = [s for s in ("1÷0", "raíz(-1)", "ln(0)", "tan(90)", "2+", "9^9^9", "171!", "1..2") if ev(s) != "error"]
+    check("calculator: impossible sums say so", not bad, bad)
+    check("calculator: programmer mode on 64 bits", E.evaluate("FF AND 0F", base=16) == 15
+          and E.evaluate("1<<63", base=10) == -(1 << 63) and E.evaluate("-7÷2", base=10) == -3
+          and E.in_base(E.evaluate("NOT 0", base=16), 16) == "F" * 16)
+    check("calculator: unit conversion", E.fmt(E.convert(100, 2, 0, 1)) == "212"
+          and E.fmt(E.convert(1, 0, 4, 1)) == "1.609344")
+
+
 def main():
+    calculator()
     if not shutil.which("ffmpeg") or not shutil.which("mcopy"):
         print("needs ffmpeg and mtools")
         return False
