@@ -40,7 +40,7 @@ pub fn init() {
         for (v, gate) in idt.iter_mut().enumerate() {
             let h = isr_stub_table[v];
             *gate = Gate {
-                off_lo: h as u16, sel: 0x08, ist: 0, attr: 0x8E,
+                off_lo: h as u16, sel: 0x08, ist: if matches!(v, 2 | 8 | 18) { 2 } else { 1 }, attr: 0x8E,
                 off_mid: (h >> 16) as u16, off_hi: (h >> 32) as u32, zero: 0,
             };
         }
