@@ -249,7 +249,7 @@ def hoja(r):
 def escritor(r):
     w = _open(r, "escritor", "Escritor")
     r.wait(900)
-    r.click_in(w, 300, 90)                       # into the document
+    r.click_in(w, 300, 300)                      # into the document
     r.type(" de SnakeyOS", 60)
     r.press("enter")
     r.type("Escrito con el teclado, en Python.", 50)

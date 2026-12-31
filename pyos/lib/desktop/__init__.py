@@ -30,7 +30,12 @@ def run(boot=False):
         splash.session(screen)
     else:
         splash.login(screen)
-    wm.WindowManager().run()
+    import micropython
+    micropython.kbd_intr(-1)               # Ctrl+C copies text: it must not interrupt the desktop
+    try:
+        wm.WindowManager().run()
+    finally:
+        micropython.kbd_intr(3)
 
 
 def more_memory(want):

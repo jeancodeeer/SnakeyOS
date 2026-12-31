@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "pyos" / "lib"))
 sys.path.insert(0, str(ROOT / "tools"))
 import test as T  # noqa: E402
 from office import word, excel, powerpoint  # noqa: E402
+from office import docx as odocx, webdoc, pdfout, richtext, files  # noqa: E402
 
 check = T.check
 PARS = [{"text": "Informe", "style": "titulo", "bold": True, "align": "center", "color": (200, 40, 40)},
@@ -27,6 +28,76 @@ CELLS = {(0, 0): "Producto", (1, 0): "Precio", (0, 1): "Pan", (1, 1): "1.5", (0,
          (1, 3): "=sum(B2:B3)", (1, 4): "=B4**2"}
 SLIDES = [{"title": "Presentación", "body": "Uno\nDos"}, {"title": "Fin", "body": "Gracias"}]
 THEME = ((24, 30, 48), (255, 255, 255), (210, 216, 232), (255, 200, 80))
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000" "1f15c489"
+                    "0000000d49444154789c63f8cfc0f01f0005000201" "3c6e5a0d0000000049454e44ae426082")
+
+
+def writer_documents(tmp):
+    """The Escritor's documents, and a safe save."""
+    ed = richtext.Editor()
+    ed.insert("Título")
+    ed.set_style("titulo")
+    ed.enter()
+    ed.toggle(richtext.B)
+    ed.insert("negrita")
+    ed.toggle(richtext.B)
+    ed.insert(" y normal")
+    ed.enter()
+    ed.toggle_list("number")
+    ed.insert("uno")
+    ed.enter()
+    ed.insert("dos")
+    ed.enter()
+    ed.enter()
+    ed.insert_table(2, 2)
+    ed.insert("A")
+    ed.next_cell(1)
+    ed.insert("B")
+    words = [p["text"] for p in ed.pars]
+    pars, tables = odocx.load(odocx.save(ed.pars, ed.tables))
+    check("escritor docx: same text, styles, lists and table",
+          [p["text"] for p in pars] == words and pars[0]["style"] == "titulo" and pars[2]["list"] == "number"
+          and len(tables) == 1 and pars[1]["runs"][0][1][richtext.B])
+    back = webdoc.from_html(webdoc.to_html(ed.pars, ed.tables))
+    check("escritor html: read back the same text", [p["text"] for p in back[0]] == words)
+    ed.go(0, 0)
+    ed.find("normal")
+    check("escritor: find, replace all and undo", ed.text_of() == "normal" and ed.replace_all("o", "0") > 0
+          and ed.undo() and [p["text"] for p in ed.pars] == words)
+    path = str(tmp / "seguro.txt")
+    files.write(path, "uno")
+    files.write(path, "dos")
+    check("save: replaces the file and leaves no temporary", files.read(path) == b"dos"
+          and not (tmp / "seguro.txt.tmp~").exists())
+    pdf = pdfout.save(ed.pars, ed.tables, "x")
+    check("escritor pdf: a PDF", pdf.startswith(b"%PDF-1.4"))
+    try:
+        import docx
+        import pypdf
+    except ImportError:
+        return
+    (tmp / "w.docx").write_bytes(odocx.save(ed.pars, ed.tables))
+    (tmp / "w.pdf").write_bytes(pdf)
+    d = docx.Document(str(tmp / "w.docx"))
+    check("python-docx: the Escritor's styles and table", d.paragraphs[0].style.name == "Title"
+          and d.paragraphs[1].runs[0].bold and d.tables[0].cell(0, 1).text == "B")
+    check("pypdf: the text of the exported PDF", "negrita y normal" in
+          " ".join(pypdf.PdfReader(str(tmp / "w.pdf")).pages[0].extract_text().split()))
+    (tmp / "p.png").write_bytes(PNG)
+    d = docx.Document()
+    d.add_heading("Cabecera", 1)
+    d.add_paragraph("punto", style="List Bullet")
+    run = d.add_paragraph().add_run("cursiva")
+    run.italic = True
+    d.add_table(rows=1, cols=2).cell(0, 0).text = "celda"
+    d.add_picture(str(tmp / "p.png"))
+    d.save(str(tmp / "ext.docx"))
+    pars, tables = odocx.load((tmp / "ext.docx").read_bytes())
+    check("reads python-docx headings, lists, italics, tables and pictures",
+          pars[0]["style"] == "h1" and pars[1]["list"] == "bullet" and pars[2]["runs"][0][1][richtext.I]
+          and len(tables) == 1 and any(p["image"] for p in pars))
 
 
 def main():
@@ -70,6 +141,7 @@ def main():
         wb.save(str(tmp / "b.xlsx"))
         check("reads an .xlsx written by openpyxl", excel.from_xlsx((tmp / "b.xlsx").read_bytes()) ==
               {(0, 0): "hola", (1, 0): "=sum(1,2)"})
+    writer_documents(tmp)
     office = shutil.which("soffice") or shutil.which("libreoffice")
     if office:
         for name in ("a.docx", "a.xlsx", "a.pptx"):
