@@ -128,7 +128,7 @@ def save(pars, tables, title="Documento"):
                 x = x0 + f[0]
                 if f[3][HL]:
                     rect(k, x, y, f[4], ln.h, f[3][HL])
-                s = f[2].rstrip(" \t")
+                s = f[2].rstrip(" \t") or f[2][:1].replace("\t", " ")      # a lone space too: for copying the text
                 if s:
                     index = (4 if fam == "mono" else 0) + (1 if bold else 0) + (2 if italic else 0)
                     real = len(s) * 0.6 * size if fam == "mono" else word.text_width(s, size, bold)

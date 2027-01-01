@@ -25,7 +25,12 @@ def menu_item(prefix):
 
 r.wait(2500)
 r.press("super"); r.wait(900); check("Super opens the menu", kind() == "apps")
-r.type("calc", 80); r.wait(300); r.press("enter"); r.wait(1200)
+r.type("calc", 80); r.wait(300); r.press("enter")
+for _ in range(50):                      # a busy machine draws the menu slowly
+    if W.top():
+        break
+    r.wait(200)
+r.wait(600)
 check("search and Enter open an app", W.top() and W.top().name == "calc")
 r.click(40, 12); r.wait(500); r.click(40, 12); r.wait(500); check("the logo opens and closes the menu", kind() is None)
 r.press("super"); r.wait(500); r.type("tema", 80); r.wait(400)
