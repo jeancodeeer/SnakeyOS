@@ -4,7 +4,8 @@ import pygame
 from desktop import theme as T, ui, icons, glass
 
 CATEGORIES = (
-    ("Sistema", ("files", "terminal", "settings", "clock", "sysmon", "disks", "store", "updates", "about")),
+    ("Sistema", ("files", "terminal", "settings", "clock", "sysmon", "disks", "store", "updates", "about",
+                 "snapshots", "welcome")),
     ("Creatividad", ("editor", "images", "paint", "music", "videos", "jeancode")),
     ("Utilidades", ("calc", "browser", "pywin", "bloc", "escritor", "hoja", "presentaciones", "calendario",
                     "notas", "tareas", "recortes", "caracteres", "lupa", "teclado")),

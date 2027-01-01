@@ -34,11 +34,14 @@ BUILTIN = {
     "blocks": ("desktop.apps.games", "Blocks", "Bloques"),
     "mines": ("desktop.apps.games", "Mines", "Buscaminas"),
     "pywin": ("desktop.apps.pywin", "PyWin", "PyWin"),
+    "snapshots": ("desktop.apps.snapshots", "Snapshots", "Instantáneas"),
+    "welcome": ("desktop.apps.welcome", "Welcome", "Bienvenida"),
     "about": ("desktop.apps.about", "About", "Acerca de SnakeyOS"),
 }
 # a dict has no order in MicroPython: these lists give it
 ORDER = ["browser", "files", "terminal", "editor", "music", "videos", "images", "paint", "calc", "clock",
-         "sysmon", "settings", "updates", "disks", "store", "pywin", "jeancode", "snake", "blocks", "mines", "about"]
+         "sysmon", "settings", "updates", "disks", "store", "pywin", "jeancode", "snake", "blocks", "mines", "about",
+         "snapshots", "welcome"]
 DOCK = ["files", "browser", "terminal", "editor", "music", "videos", "settings", "store"]
 FOLDERS = ("/apps", "/disk/apps")
 
