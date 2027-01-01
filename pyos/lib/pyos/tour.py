@@ -237,7 +237,7 @@ def hoja(r):
     w = _open(r, "hoja", "Hoja")
     r.wait(800)
     for col, row, text in ((0, 0, "15\n"), (0, 1, "27\n"), (0, 2, "=A1+A2\n")):
-        r.click_in(w, 40 + 96 * col + 40, 40 + 24 + 24 * row + 12)
+        r.click_in(w, 46 + 96 * col + 40, 72 + 24 + 24 * row + 12)
         r.type(text, 90)
     r.wait(1800)
     r.close(w)

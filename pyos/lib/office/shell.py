@@ -92,6 +92,9 @@ def icon(surf, name, r, color):
         rect(surf, color, (x + 3, y + 11, 11, 5), 1)
         for k in range(4):
             line(surf, color, (x + k * 5, y + 8), (x + k * 5 + 2, y + 8), 1)
+    elif name == "sum":
+        pts = [(x + 13, y + 2), (x + 3, y + 2), (x + 9, y + 8), (x + 3, y + 14), (x + 13, y + 14)]
+        pygame.draw.lines(surf, color, False, pts, 2)
     elif name == "find":
         pygame.draw.circle(surf, color, (x + 7, y + 7), 5, 2)
         line(surf, color, (x + 11, y + 11), (x + 14, y + 14), 3)

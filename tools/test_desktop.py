@@ -114,7 +114,7 @@ def main():
                   "    b.insert('hola mundo hola'); b.replace_all('hola', 'adios')\n"
                   "    ok['bloc'] = b.lines == ['adios mundo adios']\n"
                   "    e = wm.wm.launch('escritor').app\n"
-                  "    e.pars[0]['text'] = 'Informe'; e.p = 0; e.set('align', 'center'); e.path = '/disk/Documentos/t.html'; e.save()\n"
+                  "    e.ed.insert('Informe'); e.ed.set_par(align='center'); e.path = '/disk/Documentos/t.html'; e.save()\n"
                   "    e.open('/disk/Documentos/t.html'); ok['escritor'] = (e.pars[0]['text'], e.pars[0]['align']) == ('Informe', 'center')\n"
                   "    s = wm.wm.launch('solitario').app\n"
                   "    ok['solitario'] = s.fits_pile((0, 2), 2) and not s.fits_pile((1, 2), 2) and len(s.stock) == 24\n"
