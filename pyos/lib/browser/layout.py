@@ -5,7 +5,11 @@
 # wraps at spaces. Lists get markers, tables get columns, flex rows are laid
 # out side by side. Everything is measured with the 8x16 VGA font (scaled
 # x2 for big headings).
-from browser import css, webfont
+from browser import css
+try:
+    from browser import webfont
+except ImportError:                      # the PC's real pygame (tools/test_browser_css.py)
+    webfont = None
 
 CHAR_W, CHAR_H = 8, 18          # rough sizes, only where nothing better is known
 LINK_COLOR = (6, 69, 173)
@@ -92,7 +96,7 @@ def font_for(style):
         try:
             f = _Font(webfont.get(fam, px, bold, italic))
             f._px = px
-        except (OSError, ImportError):              # no web fonts: the system's
+        except (OSError, ImportError, AttributeError):  # no web fonts: the system's
             import pygame
             pygame.font.init()
             f = pygame.font.SysFont("mono" if "mono" in fam else "sans", px, bold)
@@ -209,7 +213,7 @@ class Layout:
         elif disp == "list-item":
             h = self.flow(node, content_x, cy, content_w, href, marker=self._marker(node))
         elif node.tag == "hr":
-            self.items.append(Item("hr", content_x, cy + 4, content_w, 2, color=st.get("border-color", (160, 160, 160))))
+            self.items.append(Item("hr", content_x, cy + 4, content_w, 2, color=st.get("border-top-color", (160, 160, 160))))
             h = 10
         elif disp in ("flex", "inline-flex") and st.get("flex-direction", "row") in ("row", "row-reverse"):
             h = self.flex_row(node, content_x, cy, content_w, href)
@@ -225,8 +229,12 @@ class Layout:
         if isinstance(bgc, tuple) and node.tag not in ("html", "body"):
             self.items.insert(bg_index, Item("rect", bx, by, box_w, total_h, color=bgc))
         if bt or bb or bl or br:
-            self.items.append(Item("border", bx, by, box_w, total_h, color=st.get("border-color", st.get("color", (0, 0, 0))),
-                                   extra=(bt, br, bb, bl)))
+            widths = (bt, br, bb, bl)
+            fg = st.get("color", (0, 0, 0))
+            cols = [st.get("border-%s-color" % side, fg) for side in ("top", "right", "bottom", "left")]
+            for col in set(c for c, wd in zip(cols, widths) if wd and isinstance(c, tuple)):   # transparent: none
+                self.items.append(Item("border", bx, by, box_w, total_h, color=col,
+                                       extra=tuple(wd if c == col else 0 for c, wd in zip(cols, widths))))
         return mt + total_h + mb
 
     def _marker(self, node):
@@ -636,7 +644,7 @@ class Layout:
                 c.style["width"] = cw
                 h = self.block(c, cx, cy, cw, href)
                 if saved is None:
-                    del c.style["width"]
+                    c.style.pop("width", None)    # kids may share one style
                 else:
                     c.style["width"] = saved
                 tallest = max(tallest, h)
@@ -673,7 +681,7 @@ class Layout:
             c.style["width"] = cw
             h = self.block(c, cx, cy, cw, href)
             if saved is None:
-                del c.style["width"]
+                c.style.pop("width", None)    # kids may share one style
             else:
                 c.style["width"] = saved
             tallest = max(tallest, h)
@@ -787,7 +795,7 @@ class Layout:
                 h = self.block(c, cx, cy, cw, href)
                 c.style["display"] = saved
                 if saved_w is None:
-                    del c.style["width"]
+                    c.style.pop("width", None)    # kids may share one style
                 else:
                     c.style["width"] = saved_w
                 cells.append((cx, cw, c))

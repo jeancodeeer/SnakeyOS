@@ -620,17 +620,23 @@ class Page:
         if node.tag == "button" or kind in ("submit", "button", "reset"):
             label = node.text_content().strip() if node.tag == "button" else node.attrs.get(
                 "value", "Enviar" if kind == "submit" else "Boton")
-            pygame.draw.rect(surf, (225, 228, 234), (x, y, it.w, it.h))
-            pygame.draw.rect(surf, (140, 146, 156), (x, y, it.w, it.h), 1)
-            surf.blit(_render(" ".join(label.split()), (20, 20, 20)), (x + 12, y + 5))
+            pygame.draw.rect(surf, (238, 240, 244), (x, y, it.w, it.h), 0, 5)
+            pygame.draw.rect(surf, (184, 190, 200), (x, y, it.w, it.h), 1, 5)
+            img = _render(" ".join(label.split()), (20, 20, 20))
+            surf.blit(img, (x + max(4, (it.w - img.get_width()) // 2), y + (it.h - img.get_height()) // 2))
         elif kind in ("checkbox", "radio"):
-            pygame.draw.rect(surf, (255, 255, 255), (x, y, 14, 14))
-            pygame.draw.rect(surf, (120, 120, 120), (x, y, 14, 14), 1)
+            r = 7 if kind == "radio" else 3
+            pygame.draw.rect(surf, (52, 110, 220) if st["checked"] else (255, 255, 255), (x, y, 14, 14), 0, r)
+            pygame.draw.rect(surf, (52, 110, 220) if st["checked"] else (150, 156, 168), (x, y, 14, 14), 1, r)
             if st["checked"]:
-                pygame.draw.rect(surf, (40, 90, 200), (x + 3, y + 3, 8, 8))
+                if kind == "radio":
+                    pygame.draw.circle(surf, (255, 255, 255), (x + 7, y + 7), 3)
+                else:
+                    pygame.draw.lines(surf, (255, 255, 255), False, [(x + 3, y + 7), (x + 6, y + 10), (x + 11, y + 4)], 2)
         else:
-            pygame.draw.rect(surf, (255, 255, 255), (x, y, it.w, it.h))
-            pygame.draw.rect(surf, (40, 100, 220) if focus is node else (150, 150, 160), (x, y, it.w, it.h), 1)
+            pygame.draw.rect(surf, (255, 255, 255), (x, y, it.w, it.h), 0, 5)
+            pygame.draw.rect(surf, (40, 100, 220) if focus is node else (184, 190, 200), (x, y, it.w, it.h),
+                             2 if focus is node else 1, 5)
             value = st["value"]
             if kind == "password":
                 value = "*" * len(value)
