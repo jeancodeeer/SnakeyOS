@@ -3,7 +3,7 @@
 #
 # There is no window to close: Ctrl+Q posts QUIT. Ctrl+C still raises
 # KeyboardInterrupt in the program, as it does in a terminal, unless the
-# program is a desktop and sets `interrupt = False`: then it is a key.
+# program is a desktop and sets `ctrl_c_is_key`: then it is a key.
 from pygame import constants as C
 
 
