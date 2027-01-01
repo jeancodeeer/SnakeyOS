@@ -227,9 +227,11 @@ class DiskLock:
 class LockedFile(io.IOBase):
     """An open file on the disk; each call holds the disk lock."""
 
-    def __init__(self, f, lock):
+    def __init__(self, f, lock, writable=False):
         self._f = f
         self._lock = lock
+        if writable:                        # flushed by sync_all() before a power off
+            _writing.append(self)
 
     def read(self, *args):
         with self._lock:
@@ -265,6 +267,8 @@ class LockedFile(io.IOBase):
 
     def close(self):
         with self._lock:
+            if self in _writing:
+                _writing.remove(self)
             return self._f.close()
 
     def ioctl(self, op, arg):
@@ -290,6 +294,46 @@ class LockedFile(io.IOBase):
         self.close()
 
 
+_writing = []           # LockedFiles open for writing
+unclean = False         # the last session ended without sync_all(): a cut or a crash
+_RUNNING = "/.running"  # on the disk while a session is using it
+
+
+def sync_all():
+    """Before power off or restart: write out every open file, mark the disk as
+    cleanly closed and empty the drive's cache. Never raises."""
+    for f in list(_writing):
+        try:
+            f.close()
+        except Exception as e:
+            print("sync: %r" % e)
+    if fs is not None:
+        try:
+            fs.remove(_RUNNING)
+        except OSError:
+            pass
+    if disk is not None:
+        try:
+            disk.ioctl(3, 0)
+        except OSError as e:
+            print("sync: %r" % e)
+
+
+def _mark_running():
+    global unclean
+    try:
+        fs.stat(_RUNNING)
+        unclean = True
+        print("disk: it was not closed properly last time (power cut or crash)")
+    except OSError:
+        unclean = False
+    try:
+        with fs.open(_RUNNING, "w") as f:
+            f.write("1")
+    except OSError:
+        pass                        # a full disk: go on without the mark
+
+
 class LockedFS:
     """A filesystem whose operations are serialised by a DiskLock."""
 
@@ -308,7 +352,7 @@ class LockedFS:
     def open(self, path, mode="r"):
         with self.lock:
             f = self.fs.open(path, mode)
-        return LockedFile(f, self.lock)
+        return LockedFile(f, self.lock, "w" in mode or "a" in mode or "+" in mode)
 
     def ilistdir(self, path):
         with self.lock:
@@ -393,4 +437,5 @@ def mount(path="/disk"):
         format(disk)
         fs = LockedFS(vfs.VfsFat(disk))
         vfs.mount(fs, path)
+    _mark_running()
     return disk

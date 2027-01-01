@@ -37,7 +37,7 @@ jobs:
       - name: Rust for a bare-metal x86_64 target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-none, aarch64-unknown-none, aarch64-unknown-uefi
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-none, aarch64-unknown-uefi
           components: llvm-tools
 
       - name: Build PyKernel + SnakeyOS

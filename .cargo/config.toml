@@ -1,10 +1,19 @@
 [build]
-target = "x86_64-unknown-none"
+target = "x86_64-unknown-linux-gnu"
 
-[target.x86_64-unknown-none]
+# The kernel needs SSE2 (pixels, the VM's floats) and the bare-metal target,
+# x86_64-unknown-none, is a soft-float one: turning SSE on there is an error in
+# coming versions of Rust. So the PC kernel is built with the Linux target's
+# code generation and nothing else of it: no libc, no startup files, our own
+# linker script. That target's `core` uses the 128 bytes below the stack
+# pointer (the red zone); the interrupt entry in rust/boot.rs steps over them.
+[target.x86_64-unknown-linux-gnu]
 rustflags = [
+    "-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld",
     "-C", "relocation-model=static",
-    "-C", "target-feature=+sse,+sse2,-soft-float",
+    "-C", "target-cpu=x86-64",
+    "-C", "no-redzone=yes",
+    "-C", "force-unwind-tables=no",
     "-C", "link-arg=-Trust/linker.ld",
     "-C", "link-arg=-zmax-page-size=0x1000",
     "-C", "link-arg=--gc-sections",

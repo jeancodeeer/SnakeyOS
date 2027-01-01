@@ -1,4 +1,4 @@
-# pygame.transform: scale, flip, rotate (nearest neighbour, in C).
+# pygame.transform: scale, flip, rotate (nearest neighbour), smoothscale (rust/gfx.rs).
 import math
 import struct
 import _gfx
@@ -18,7 +18,15 @@ def scale(surface, size, dest_surface=None):
     return out
 
 
-smoothscale = scale
+def smoothscale(surface, size, dest_surface=None):
+    w, h = int(size[0]), int(size[1])
+    out = dest_surface or _like(surface, w, h)
+    if surface._key is not None:            # mixing the key colour in would leave a fringe
+        _gfx.scale(surface._buf, surface._w, surface._h, out._buf, w, h)
+    else:
+        _gfx.smooth(surface._buf, surface._w, surface._h, out._buf, w, h,
+                    8 if surface._flags else 0)
+    return out
 
 
 def scale_by(surface, factor):
@@ -26,7 +34,9 @@ def scale_by(surface, factor):
     return scale(surface, (surface._w * fx, surface._h * fy))
 
 
-smoothscale_by = scale_by
+def smoothscale_by(surface, factor):
+    fx, fy = (factor, factor) if not hasattr(factor, "__len__") else factor
+    return smoothscale(surface, (surface._w * fx, surface._h * fy))
 
 
 def scale2x(surface, dest_surface=None):

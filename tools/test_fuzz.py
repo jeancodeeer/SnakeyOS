@@ -108,7 +108,8 @@ def main():
             out = m.cmd("print(report)", 20)
             print("apps:", out.strip().splitlines()[-1][:600])
             out = m.cmd("from kernel import log; print('\\n'.join(l for l in log.lines() if 'desktop:' in l))", 30)
-            errors = [l for l in out.splitlines() if "desktop:" in l]
+            # log entries are "[ time] error desktop: ..."; the echo of the command is not one
+            errors = [l for l in out.splitlines() if " error desktop:" in l]
             text = m.log.decode(errors="replace")
             print("errors:", len(errors))
             for e in errors:
