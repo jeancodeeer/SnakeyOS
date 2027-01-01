@@ -1260,6 +1260,20 @@ class WindowManager:
         self.shell.open_menu()
 
     # ---- the loop ----
+    _warm = None
+
+    def warm_up(self):
+        """With nothing else to do, load what the application menu shows (one icon
+        per frame): it then opens at once the first time too."""
+        from desktop import apps
+        if self._warm is None:
+            self._warm = apps.names()
+        elif self._warm:
+            name = self._warm.pop()
+            label = apps.label(name)
+            icons.icon(apps.icon_name(name), 32, label)
+            ui.render(label, T.TEXT, ui.font(13, bold=True))
+
     def close_apps(self):
         """Power off or restart: let every app save."""
         for win in list(self.windows):
@@ -1378,6 +1392,8 @@ class WindowManager:
             try:
                 self.shell.tick(now)
                 self.check_idle(now)
+                if not filtered and not self.dirty and time.ticks_diff(now, t0) > 800:
+                    self.warm_up()
                 self.check_hub(now)
                 if not self.update_checked and time.ticks_diff(now, t0) > 90000:
                     self.update_checked = True
