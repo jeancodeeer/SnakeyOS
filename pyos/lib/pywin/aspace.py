@@ -53,16 +53,17 @@ def release_low(start):
 class AddressSpace:
     def __init__(self):
         self.tables = set()                  # the page tables that are ours
+        self.regions = []                    # what mem.py may touch for this program
         self.root = self._copy(_kernel.cr(3) & ADDR)
 
     def _table(self, data):
         t = mm.alloc_frame()
-        mem.write(t, data)
+        mem.raw_write(t, data)
         self.tables.add(t)
         return t
 
     def _copy(self, table):
-        return self._table(mem.read(table, PAGE))
+        return self._table(mem.raw_read(table, PAGE))
 
     def _leaf_table(self, va):
         """Our own page table (4 KiB entries) that covers va."""
@@ -91,17 +92,16 @@ class AddressSpace:
         """Let the program use [va, va+size); pa differs from va for images
         that were moved."""
         pa = va if pa is None else pa
+        self.regions.append(mem.allow(va & ~4095, (size + (va & 4095) + PAGE - 1) & ~4095))
         flags = P | U | (W if writable else 0)
         for k in range((size + (va & 4095) + PAGE - 1) // PAGE):
             v = (va & ~4095) + k * PAGE
             poke64(self._leaf_table(v) + ((v >> 12) & 0x1FF) * 8, ((pa & ~4095) + k * PAGE) | flags)
 
-    def unmap(self, va, size):
-        for k in range((size + PAGE - 1) // PAGE):
-            v = va + k * PAGE
-            poke64(self._leaf_table(v) + ((v >> 12) & 0x1FF) * 8, v | P | W)
-
     def free(self):
+        for r in self.regions:
+            mem.disallow(r)
+        self.regions = []
         for t in self.tables:
             mm.free_frame(t)
         self.tables = set()

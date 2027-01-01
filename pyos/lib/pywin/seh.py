@@ -56,7 +56,7 @@ def capture(p, ctx):
     put(ctx, cpu.RSP, rsp + 8)                            # as after the `ret`
     mem.put64(ctx + RIP, mem.u64(rsp))
     for x in cpu.SAVED_XMM:
-        mem.write(ctx + XMM + 16 * x, mem.read(s.ctx + cpu.XMM + 16 * x, 16))
+        mem.write(ctx + XMM + 16 * x, s.xmm(x))
 
 
 def load(p, context):
@@ -65,7 +65,7 @@ def load(p, context):
     for r in cpu.SLOT:
         s.set(r, struct.unpack_from("<Q", context, reg_at(r))[0])
     for x in cpu.SAVED_XMM:
-        mem.write(s.ctx + cpu.XMM + 16 * x, context[XMM + 16 * x:XMM + 16 * x + 16])
+        s.set_xmm(x, context[XMM + 16 * x:XMM + 16 * x + 16])
     rsp = struct.unpack_from("<Q", context, reg_at(cpu.RSP))[0]
     rip = struct.unpack_from("<Q", context, RIP)[0]
     mem.put64(rsp - 8, rip)                               # `enter` ends with ret
@@ -186,6 +186,16 @@ def _dispatcher(d, p, pc, entry, frame, ctx, handler, data, target=0):
         mem.put64(d + 8 * k, v)
 
 
+def _call_handler(p, context, handler, *args):
+    """Run a function's handler, remembering which frame it is looking at."""
+    frames = p.state.setdefault("seh_frames", [])
+    frames.append(context)
+    try:
+        return p.call(handler, *args)
+    finally:
+        frames.pop()
+
+
 # ---- the three functions kernel32/ntdll offer ----
 
 def raise_exception(p, code, flags, nargs, args):
@@ -209,17 +219,24 @@ def dispatch(p, record, ctx):
     here = p.heap.alloc(CONTEXT_SIZE)
     d = p.heap.alloc(80)
     mem.write(walk, mem.read(ctx, CONTEXT_SIZE))
+    # Thrown from inside a handler (what GCC's _Unwind_Resume does): after
+    # its frames the search goes on in the ones that handler was called for,
+    # as it would through ntdll's dispatcher on Windows.
+    outer = list(p.state.get("seh_frames", ()))
     try:
         for _ in range(1000):
             pc = mem.u64(walk + RIP)
             mem.write(here, mem.read(walk, CONTEXT_SIZE))
             found = step(p, walk, EHANDLER)
             if found is None:
-                break
+                if not outer:
+                    break
+                mem.write(walk, outer.pop())
+                continue
             handler, data, frame, entry = found
             if handler:
                 _dispatcher(d, p, pc, entry, frame, here, handler, data)
-                r = p.call(handler, record, frame, here, d)
+                r = _call_handler(p, mem.read(here, CONTEXT_SIZE), handler, record, frame, here, d)
                 if r == 0:                                 # ExceptionContinueExecution
                     return
     finally:
@@ -248,19 +265,23 @@ def unwind(p, target_frame, target_ip, record, value, original):
         mem.write(ctx, mem.read(active[-1][1], CONTEXT_SIZE))   # from where it was thrown
     else:
         capture(p, ctx)
+    outer = list(p.state.get("seh_frames", ()))            # as in dispatch()
     for _ in range(1000):
         pc = mem.u64(ctx + RIP)
         before = mem.read(ctx, CONTEXT_SIZE)
         found = step(p, ctx, UHANDLER)
         if found is None:
-            break
+            if not outer:
+                break
+            mem.write(ctx, outer.pop())
+            continue
         handler, data, frame, entry = found
         last = frame == target_frame
         if handler:
             mem.put32(record + 4, flags | (TARGET_UNWIND if last else 0))
             mem.write(here, before)
             _dispatcher(d, p, pc, entry, frame, here, handler, data, target_ip)
-            p.call(handler, record, frame, here, d)
+            _call_handler(p, before, handler, record, frame, here, d)
             before = mem.read(here, CONTEXT_SIZE)          # the handler may change registers
         if last:
             out = bytearray(before)

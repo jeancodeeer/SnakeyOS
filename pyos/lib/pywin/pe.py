@@ -216,13 +216,21 @@ class Image:
         """imports(), read straight from the file (for a look before running it)."""
         import uctypes
         buf = self._unpacked()
-        return self.imports(uctypes.addressof(buf))
+        region = mem.allow(uctypes.addressof(buf), len(buf))       # our own buffer
+        try:
+            return self.imports(uctypes.addressof(buf))
+        finally:
+            mem.disallow(region)
 
     def file_exports(self):
         """The names a DLL file offers, without loading it."""
         import uctypes
         buf = self._unpacked()
-        return set(self.exports(uctypes.addressof(buf)))
+        region = mem.allow(uctypes.addressof(buf), len(buf))
+        try:
+            return set(self.exports(uctypes.addressof(buf)))
+        finally:
+            mem.disallow(region)
 
     def resource(self, base, kind, name):
         """(address, size) of a resource (a menu, a dialog, strings...) or None.

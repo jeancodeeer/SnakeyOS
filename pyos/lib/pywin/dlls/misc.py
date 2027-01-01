@@ -36,8 +36,12 @@ def _version_block(p, path):
         return None
     import uctypes
     buf = img._unpacked()
-    found = img.resource(uctypes.addressof(buf), 16, 1)
-    return mem.read(found[0], found[1]) if found else None
+    region = mem.allow(uctypes.addressof(buf), len(buf))
+    try:
+        found = img.resource(uctypes.addressof(buf), 16, 1)
+        return mem.read(found[0], found[1]) if found else None
+    finally:
+        mem.disallow(region)
 
 
 @dll_version(2)

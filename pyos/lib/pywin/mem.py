@@ -52,16 +52,67 @@ except (ImportError, AttributeError, SyntaxError):           # plain Python (tes
 FAST = "micropython" in globals()
 
 
+class BadPointer(Exception):
+    """A Windows call was given an address that is not the program's."""
+
+    def __init__(self, addr):
+        super().__init__("puntero no válido en una llamada a Windows (%#x)" % addr)
+        self.addr = addr
+
+
+# The functions here run with the kernel's rights but follow pointers that the
+# program chose, so they only touch memory some program owns (aspace.py
+# registers it). The kernel's own structures use raw_* instead.
+_regions = []                 # [(start, end)]
+
+
+def allow(start, size):
+    region = (start, start + size)
+    _regions.append(region)
+    return region
+
+
+def disallow(region):
+    if region in _regions:
+        _regions.remove(region)
+
+
+def check(a, n):
+    """Raise BadPointer unless [a, a+n) is program memory."""
+    end = a + n
+    while True:
+        for s, e in _regions:
+            if s <= a < e:
+                break
+        else:
+            raise BadPointer(a)
+        if end <= e:
+            return
+        a = e
+
+
+def raw_read(addr, size):
+    return bytes(uctypes.bytearray_at(addr, size))
+
+
+def raw_write(addr, data):
+    uctypes.bytearray_at(addr, len(data))[:] = data
+
+
 def view(addr, size):
+    check(addr, size)
     return uctypes.bytearray_at(addr, size)
 
 
 def read(addr, size):
+    if size:
+        check(addr, size)
     return bytes(uctypes.bytearray_at(addr, size))
 
 
 def write(addr, data):
     if data:
+        check(addr, len(data))
         uctypes.bytearray_at(addr, len(data))[:] = data
 
 
@@ -70,6 +121,7 @@ def zero(addr, size):
 
 
 def u8(a):
+    check(a, 1)
     return uctypes.bytearray_at(a, 1)[0]
 
 
@@ -90,6 +142,7 @@ def u64(a):
 
 
 def put8(a, v):
+    check(a, 1)
     uctypes.bytearray_at(a, 1)[0] = v & 0xFF
 
 
@@ -145,8 +198,10 @@ def wstr(a, limit=1 << 16):
     """A UTF-16 string (Windows' 'wide' strings)."""
     if not a:
         return None
+    check(a, 2)
     if FAST:
         n = wide_len(a, limit)
+        check(a, 2 * n + 2)
         out = bytearray(n)
         if narrow(a, out, n):                                 # plain ASCII: the quick way
             return out.decode()
