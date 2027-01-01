@@ -2,7 +2,8 @@
 # mouse drivers hand their input here (instead of typing at the console).
 #
 # There is no window to close: Ctrl+Q posts QUIT. Ctrl+C still raises
-# KeyboardInterrupt in the program, as it does in a terminal.
+# KeyboardInterrupt in the program, as it does in a terminal, unless the
+# program is a desktop and sets `interrupt = False`: then it is a key.
 from pygame import constants as C
 
 _queue = []
@@ -10,6 +11,7 @@ _blocked = set()
 _attached = False
 _next_custom = C.USEREVENT + 1
 MAX = 256
+interrupt = True
 
 
 class Event:
@@ -66,7 +68,7 @@ def _on_key(code, ext, down):
     if down and code == 0x10 and not ext and key._ctrl():      # Ctrl+Q
         _add(Event(C.QUIT))
         return True
-    if down and code == 0x2E and not ext and key._ctrl():      # Ctrl+C: interrupt
+    if interrupt and down and code == 0x2E and not ext and key._ctrl():      # Ctrl+C: interrupt
         return True
     text = key._unicode(code, ext) if down else ""
     attrs = {"key": k, "mod": key.get_mods(), "scancode": code | (0x80 if ext else 0),

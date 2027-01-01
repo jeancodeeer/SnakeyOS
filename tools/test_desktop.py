@@ -158,9 +158,8 @@ def main():
         out = m.cmd("from desktop import places; places.ensure(); d = places.desktop(); "
                     "f = places.new_folder(d, 'Prueba'); places.rename(d, f, 'Proyecto'); "
                     "n = places.new_file(d, 'nota.txt', 'hola'); places.to_trash(d + '/' + n); "
-                    "import os; sorted(os.listdir(d)), os.listdir(places.trash())")
-        check("folders: create, rename, send to the trash", "'Proyecto'" in out and "'nota.txt'" in out
-              and out.count("nota.txt") == 1, out)
+                    "import os; sorted(os.listdir(d)), places.trash_items()")
+        check("folders: create, rename, send to the trash", "['Bienvenida.txt', 'Proyecto'], ['nota.txt'])" in out, out)
         out = m.cmd("from desktop import apps; apps.install('/apps/pelota.py'.replace('pelota', 'notas')) and 0; "
                     "sorted(apps.app_files())")
         check(".py apps: found in /apps and installed into /disk/apps", "'notas'" in out and "'hoja'" in out, out)

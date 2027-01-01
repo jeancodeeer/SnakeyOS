@@ -95,6 +95,7 @@ def bindings():
 
 capture = None                               # a list: typed text goes there instead (testing)
 listener = None                              # fn(scancode, extended, down) -> True to take the key
+ctrl_c = True            # Ctrl-C interrupts while a program reads the keys (a desktop says no)
 held = set()                                 # (scancode, extended) of keys held down now
 
 
@@ -196,7 +197,7 @@ def _key(code):
         except Exception:
             taken = False
         if taken and code not in (0x2A, 0x36, 0x1D, 0x38):
-            if down and ctrl and code == 0x2E and not ext:
+            if down and ctrl and code == 0x2E and not ext and ctrl_c:
                 _push(b"\x03")
             return
     if code in (0x2A, 0x36) and not ext:

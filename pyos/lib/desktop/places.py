@@ -176,11 +176,17 @@ def protected(path_):
     return p in ("/", ROOT, "/usb", "/dev", "/proc", trash()) or p in [path(n) for n in NAMES] or p in mounts()
 
 
+def real_time(t):
+    """Is t a date? (before 1990 or in the future: the disk did not note one)"""
+    import time
+    return 631152000 < t < time.time() + 172800
+
+
 def mtime(path_):
     """When a file was last changed (seconds since 1970), or None if the disk does not say."""
     try:
         t = os.stat(path_)[8]
-        return t if t > 631152000 else None    # before 1990: the file system has no dates
+        return t if real_time(t) else None
     except OSError:
         return None
 
@@ -302,7 +308,7 @@ def kind(path_):
 _OPENERS = {"image": ("images", "paint"), "sound": ("music", "videos"), "video": ("videos",),
             "web": ("browser", "editor", "bloc"), "python": ("editor", "bloc"), "app": ("editor", "bloc"),
             "sheet": ("hoja", "bloc"), "document": ("escritor",), "slides": ("presentaciones",),
-            "pdf": ("browser",), "exe": ("pywin",), "archive": ("archivador",), "text": ("bloc", "editor", "escritor"),
+            "pdf": ("browser",), "exe": ("pywin",), "archive": (), "text": ("bloc", "editor", "escritor"),
             "binary": ("editor",)}
 
 
@@ -357,6 +363,9 @@ def open_path(path_):
     w = wm.wm
     if k == "folder":
         return w.launch("files", path_)
+    if k == "archive" and ext(path_) in (".zip", ".tar", ".gz", ".tgz"):
+        from desktop import archives
+        return archives.ask_extract(path_)
     chosen = default_app(path_)
     if k == "app" and not chosen:
         name = apps.install(path_) if not path_.startswith(("/apps/", "/disk/apps/")) else path_.rsplit("/", 1)[-1][:-3]

@@ -1226,6 +1226,11 @@ class WindowManager:
 
     # ---- the loop ----
     def run(self):
+        import micropython
+        from kernel import keyboard
+        micropython.kbd_intr(-1)                  # Ctrl+C is "copy" here, not KeyboardInterrupt
+        pygame.event.interrupt = False
+        keyboard.ctrl_c = False
         for item in START:
             self.launch(item[0], *item[1:])
         START.clear()
@@ -1359,6 +1364,9 @@ class WindowManager:
             except Exception:
                 pass
         pygame.display.quit()
+        pygame.event.interrupt = True
+        keyboard.ctrl_c = True
+        micropython.kbd_intr(3)
 
 
 # ---- pieces of the look (compatibility wrappers + cached system queries) ----
