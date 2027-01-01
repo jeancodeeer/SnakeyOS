@@ -104,8 +104,8 @@ def DuplicateHandle(p, src_proc, src, dst_proc, out, access, inherit, options):
     return 1
 
 
-@dll(4)
-def GetProductInfo(p, major, minor, sp_major, out):
+@dll(5)
+def GetProductInfo(p, major, minor, sp_major, sp_minor, out):
     mem.put32(out, 0x30)                                   # PRODUCT_PROFESSIONAL
     return 1
 
