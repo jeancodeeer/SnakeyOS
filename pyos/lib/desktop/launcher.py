@@ -14,7 +14,7 @@ CATEGORIES = (
     ("Accesorios", ("files", "calc", "clock", "caracteres", "lupa", "teclado", "jeancode")),
     ("Sistema", ("settings", "terminal", "sysmon", "disks", "updates", "snapshots", "pywin",
                  "welcome", "about")),
-    ("Juegos", ("snake", "blocks", "mines", "solitario", "espacio", "pelota", "cubo")),
+    ("Juegos", ("snake", "blocks", "mines", "solitario", "dosmil", "espacio", "pelota", "cubo")),
 )
 ABOUT = {
     "browser": "Navegar por la web", "store": "Instalar aplicaciones", "files": "Carpetas y archivos",
@@ -27,7 +27,7 @@ ABOUT = {
     "settings": "Configurar el equipo", "terminal": "Línea de órdenes de Python", "sysmon": "Procesos y memoria",
     "disks": "Discos y particiones", "updates": "Actualizar el sistema", "pywin": "Programas de Windows",
     "snapshots": "Copias para volver atrás", "welcome": "Primeros pasos", "about": "Versión y equipo", "snake": "La serpiente clásica", "blocks": "Encaja las piezas",
-    "mines": "Descubre las minas", "solitario": "Cartas", "espacio": "Naves en el espacio",
+    "mines": "Descubre las minas", "solitario": "Cartas", "dosmil": "Junta números hasta 2048", "espacio": "Naves en el espacio",
     "pelota": "Rompe los ladrillos", "cubo": "Demostración en 3D",
 }
 #   settings section (ASCII start of its name), words that find it

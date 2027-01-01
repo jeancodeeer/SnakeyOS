@@ -871,8 +871,8 @@ class WindowManager:
                 cur = getattr(app, "song", None)
                 name = getattr(cur, "title", None) if cur is not None else None
                 if name:
-                    title = name.rsplit(".", 1)[0]
-                    artist = "Música"
+                    title = name
+                    artist = getattr(cur, "artist", "") or "Música"
                 playing = bool(cur is not None and getattr(cur, "playing", False))
             except Exception:
                 pass

@@ -13,7 +13,7 @@ from desktop.wm import App as Base
 _TABS = (
     ("Todos", "Todos"),
     ("Acentos", "Acentos"),
-    ("Simbolos", "Símbolos"),
+    ("Símbolos", "Símbolos"),
     ("Matematicas", "Matemáticas"),
     ("Flechas", "Flechas"),
     ("Monedas", "Monedas"),
@@ -32,7 +32,7 @@ _SYMBOL_CHARS = (
 )
 
 _CHAR_NAMES = {
-    "!": "Signo de exclamacion de cierre",
+    "!": "Signo de exclamación de cierre",
     "\"": "Comillas dobles rectas",
     "#": "Almohadilla / Numeral",
     "$": "Signo de dolar (moneda)",
@@ -41,7 +41,7 @@ _CHAR_NAMES = {
     "'": "Apostrofe / Comilla simple recta",
     "(": "Parentesis izquierdo (abrir)",
     ")": "Parentesis derecho (cerrar)",
-    "*": "Asterisco (multiplicacion)",
+    "*": "Asterisco (multiplicación)",
     "+": "Signo mas (suma)",
     ",": "Coma",
     "-": "Guion / Signo menos",
@@ -52,7 +52,7 @@ _CHAR_NAMES = {
     "<": "Menor que",
     "=": "Signo igual",
     ">": "Mayor que",
-    "?": "Signo de interrogacion de cierre",
+    "?": "Signo de interrogación de cierre",
     "@": "Arroba",
     "[": "Corchete izquierdo (abrir)",
     "\\": "Barra invertida",
@@ -64,37 +64,37 @@ _CHAR_NAMES = {
     "|": "Barra vertical (tuberia)",
     "}": "Llave derecha (cerrar)",
     "~": "Virgulilla / Tilde aproximado",
-    "¡": "Signo de exclamacion abierto",
+    "¡": "Signo de exclamación abierto",
     "¢": "Centavo (moneda)",
     "£": "Libra esterlina (moneda)",
-    "¤": "Simbolo de moneda generica",
+    "¤": "Símbolo de moneda genérica",
     "¥": "Yen / Yuan (moneda)",
     "¦": "Barra vertical partida",
-    "§": "Signo de seccion (parrafo)",
+    "§": "Signo de sección (párrafo)",
     "¨": "Dieresis",
     "©": "Derechos de autor (copyright)",
     "ª": "Indicador ordinal femenino",
     "«": "Comilla angular izquierda",
-    "¬": "Negacion logica",
+    "¬": "Negación lógica",
     "®": "Marca registrada",
     "¯": "Macron (barra superior)",
     "°": "Grado (temperatura / angulo)",
-    "±": "Mas o menos",
+    "±": "Más o menos",
     "²": "Superindice dos (al cuadrado)",
     "³": "Superindice tres (al cubo)",
     "´": "Acento agudo",
     "µ": "Micro / Mu griega",
-    "¶": "Calderon (signo de parrafo)",
+    "¶": "Calderón (signo de párrafo)",
     "·": "Punto medio",
     "¸": "Cedilla",
     "¹": "Superindice uno",
     "º": "Indicador ordinal masculino",
     "»": "Comilla angular derecha",
-    "¼": "Fraccion un cuarto",
-    "½": "Fraccion un medio",
-    "¾": "Fraccion tres cuartos",
-    "¿": "Signo de interrogacion abierto",
-    "×": "Signo de multiplicacion (por)",
+    "¼": "Fracción un cuarto",
+    "½": "Fracción un medio",
+    "¾": "Fracción tres cuartos",
+    "¿": "Signo de interrogación abierto",
+    "×": "Signo de multiplicación (por)",
     "÷": "Signo de division (entre)",
     "Ð": "Eth mayuscula (islandes)",
     "ð": "Eth minuscula (islandes)",
@@ -130,8 +130,8 @@ _CHAR_NAMES = {
     "⌂": "Casa / Inicio",
     "⌕": "Lupa / Buscar",
     "⌨": "Teclado",
-    "─": "Linea horizontal (caja)",
-    "│": "Linea vertical (caja)",
+    "─": "Línea horizontal (caja)",
+    "│": "Línea vertical (caja)",
     "┌": "Esquina superior izquierda",
     "┐": "Esquina superior derecha",
     "└": "Esquina inferior izquierda",
@@ -157,7 +157,7 @@ _CHAR_NAMES = {
     "♪": "Nota musical (corchea)",
     "♫": "Notas musicales",
     "✂": "Tijeras (cortar)",
-    "✎": "Lapiz (editar)",
+    "✎": "Lápiz (editar)",
     "✓": "Verificado (check / listo)",
     "✕": "Cruz de cierre (equis)",
 }
@@ -266,7 +266,7 @@ class App(Base):
             ch for ch in all_chars
             if (192 <= ord(ch) <= 255 and ord(ch) not in (215, 247)) or ord(ch) in (170, 186)
         ]
-        self._cat_chars["Simbolos"] = self._ordered_filter(_SYMBOL_CHARS, avail)
+        self._cat_chars["Símbolos"] = self._ordered_filter(_SYMBOL_CHARS, avail)
         self._cat_chars["Matematicas"] = self._ordered_filter(_MATH_CHARS, avail)
         self._cat_chars["Flechas"] = self._ordered_filter(_ARROW_CHARS, avail)
         self._cat_chars["Monedas"] = self._ordered_filter(_CURRENCY_CHARS, avail)
@@ -349,12 +349,12 @@ class App(Base):
         if ch in _MATH_CHARS:
             return "Matematicas"
         if ch in _SYMBOL_CHARS:
-            return "Simbolos"
+            return "Símbolos"
         if 65 <= cp <= 90 or 97 <= cp <= 122:
             return "Letras"
         if 48 <= cp <= 57:
-            return "Numeros"
-        return "Simbolos"
+            return "Números"
+        return "Símbolos"
 
     def _recompute_layout(self):
         w, h = max(220, self.win.w), max(160, self.win.h)
@@ -695,7 +695,7 @@ class App(Base):
             ui.text(surf, "—", pr.centerx, pr.y + (pr.h - f_big.get_height()) // 2, T.MUTED, f_big, center=True)
             tx = pr.x if self._wide_mode else pr.right + 14
             ty = pr.bottom + 12 if self._wide_mode else ir.y + 16
-            ui.text(surf, "Sin seleccion", tx, ty, T.MUTED, ui.font(13, bold=True))
+            ui.text(surf, "Sin selección", tx, ty, T.MUTED, ui.font(13, bold=True))
             return
 
         ch = self.chars[self.selected]

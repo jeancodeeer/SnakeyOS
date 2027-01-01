@@ -1,637 +1,425 @@
-# Calculator: macOS Liquid Glass calculator with keyboard, clipboard, and safe math.
-import math
-import time
+# Calculadora: basic, scientific and programmer modes, a unit converter and a
+# history. The mathematics is in media/calcengine.py; keys work like the buttons.
 import pygame
-from desktop import theme as T, ui, glass
+from desktop import theme as T, ui, clipboard
 from desktop.wm import App
+from media import kit
+from media import calcengine as E
 
-LAYOUT = (
-    ("C", "util"), ("±", "util"), ("%", "util"), ("÷", "op"),
-    ("7", "digit"), ("8", "digit"), ("9", "digit"), ("×", "op"),
-    ("4", "digit"), ("5", "digit"), ("6", "digit"), ("-", "op"),
-    ("1", "digit"), ("2", "digit"), ("3", "digit"), ("+", "op"),
-    ("0", "digit"), (".", "digit"), ("⌫", "util"), ("=", "op"),
-)
-
-_KEY_NORMALIZE = {
-    "*": "×",
-    "/": "÷",
-    "<-": "⌫",
-    "AC": "C",
-    "c": "C",
-    ",": ".",
-    "\r": "=",
-    "\n": "=",
-}
-
-
-def _build_kp_map():
-    m = {}
-    pairs = (
-        ("K_KP0", "0"), ("K_KP1", "1"), ("K_KP2", "2"), ("K_KP3", "3"), ("K_KP4", "4"),
-        ("K_KP5", "5"), ("K_KP6", "6"), ("K_KP7", "7"), ("K_KP8", "8"), ("K_KP9", "9"),
-        ("K_KP_PERIOD", "."), ("K_KP_PLUS", "+"), ("K_KP_MINUS", "-"),
-        ("K_KP_MULTIPLY", "×"), ("K_KP_DIVIDE", "÷"), ("K_KP_ENTER", "="), ("K_KP_EQUALS", "="),
-    )
-    for attr, val in pairs:
-        code = getattr(pygame, attr, None)
-        if code is not None:
-            m[code] = val
-    return m
-
-
-_KP_MAP = _build_kp_map()
-
-
-def _sfx(name):
-    try:
-        from desktop import sounds
-        sounds.play(name)
-    except Exception:
-        pass
-
-
-def _to_num(s):
-    if not s or s in ("-", ".", "-.", "Error"):
-        return 0.0
-    return float(s)
-
-
-def _fmt(v):
-    if math.isnan(v) or math.isinf(v):
-        return "Error"
-    if v == 0:
-        return "0"
-    if isinstance(v, int) or (abs(v) < 1e12 and v == int(v)):
-        return str(int(v))
-    s = "%.12g" % v
-    if "." in s and "e" not in s and "E" not in s:
-        s = s.rstrip("0").rstrip(".")
-    return "0" if s == "-0" else s
-
-
-def _apply(lhs, op, rhs):
-    try:
-        if op == "+":
-            res = lhs + rhs
-        elif op == "-":
-            res = lhs - rhs
-        elif op == "×":
-            res = lhs * rhs
-        elif op == "÷":
-            if rhs == 0:
-                return False, 0.0
-            res = lhs / rhs
-        else:
-            return False, 0.0
-        if math.isnan(res) or math.isinf(res):
-            return False, 0.0
-        return True, res
-    except (OverflowError, ZeroDivisionError, ValueError):
-        return False, 0.0
-
-
-def _palette():
-    mode = getattr(T, "mode", "claro")
-    if mode == "contraste":
-        return {
-            "bg": (0, 0, 0),
-            "card_bg": (0, 0, 0),
-            "card_border": (255, 255, 255),
-            "expr": (230, 230, 120),
-            "val": (255, 255, 255),
-            "err": (255, 95, 87),
-            "util": ((0, 0, 0), (48, 48, 48), (90, 90, 90), (255, 255, 255), (230, 230, 120)),
-            "digit": ((0, 0, 0), (48, 48, 48), (90, 90, 90), (255, 255, 255), (255, 255, 255)),
-            "op": ((0, 0, 0), (56, 44, 0), (96, 76, 0), (255, 255, 0), (255, 255, 0)),
-            "op_active": ((255, 255, 0), (255, 255, 255), (0, 0, 0)),
-            "badge_bg": (255, 255, 0),
-            "badge_fg": (0, 0, 0),
-            "sheen": False,
-        }
-    if mode == "oscuro":
-        return {
-            "bg": (28, 30, 38),
-            "card_bg": (20, 22, 29),
-            "card_border": (60, 66, 80),
-            "expr": T.MUTED,
-            "val": (244, 246, 252),
-            "err": T.RED,
-            "util": ((80, 84, 96), (98, 103, 118), (118, 124, 140), (96, 102, 116), (244, 246, 252)),
-            "digit": ((50, 54, 66), (66, 71, 86), (82, 88, 106), (66, 72, 86), (244, 246, 252)),
-            "op": ((246, 148, 24), (255, 168, 56), (214, 122, 14), None, (255, 255, 255)),
-            "op_active": ((246, 248, 252), (246, 148, 24), (234, 128, 12)),
-            "badge_bg": (58, 66, 86),
-            "badge_fg": (232, 238, 250),
-            "sheen": True,
-        }
-    return {
-        "bg": T.WIN_BG,
-        "card_bg": (255, 255, 255),
-        "card_border": T.FIELD_BORDER,
-        "expr": T.MUTED,
-        "val": T.TEXT,
-        "err": T.RED,
-        "util": ((216, 221, 230), (202, 208, 220), (186, 193, 208), (194, 200, 214), T.TEXT),
-        "digit": ((255, 255, 255), (236, 240, 248), (218, 224, 236), (206, 212, 224), T.TEXT),
-        "op": ((245, 146, 22), (255, 166, 52), (216, 122, 14), None, (255, 255, 255)),
-        "op_active": ((255, 255, 255), (245, 146, 22), (228, 126, 12)),
-        "badge_bg": T.SELECT,
-        "badge_fg": T.ACCENT,
-        "sheen": True,
-    }
-
-
-class _KeyAlias:
-    """Expose legacy button labels (*, /, <-) for automation/robot hooks."""
-
-    def __init__(self, label, rect):
-        self.label = label
-        self.rect = rect
-
-
-class _CalcButton(ui.Widget):
-    """macOS Liquid Glass pill button for digits, utilities, and operators."""
-
-    def __init__(self, rect, label, kind, on_click, app):
-        ui.Widget.__init__(self, rect)
-        self.label = label
-        self.kind = kind
-        self.on_click = on_click
-        self.app = app
-        self.hover = False
-        self.down = False
-
-    def _draw_backspace(self, surf, cx, cy, color):
-        pts = (
-            (cx - 10, cy),
-            (cx - 4, cy - 6),
-            (cx + 9, cy - 6),
-            (cx + 9, cy + 6),
-            (cx - 4, cy + 6),
-        )
-        pygame.draw.polygon(surf, color, pts, 2)
-        pygame.draw.line(surf, color, (cx - 1, cy - 3), (cx + 5, cy + 3), 2)
-        pygame.draw.line(surf, color, (cx - 1, cy + 3), (cx + 5, cy - 3), 2)
-
-    def draw(self, surf):
-        r = self.rect
-        pal = _palette()
-        pressed = self.down or (self.app._flash_key == self.label)
-        active_op = (
-            self.kind == "op"
-            and self.label != "="
-            and self.app.op == self.label
-            and self.app._awaiting_rhs
-            and not self.app.just_evaled
-        )
-
-        if active_op and not pressed:
-            fill, border, fg = pal["op_active"]
-        else:
-            norm, hov, dn, border, fg = pal[self.kind]
-            fill = dn if pressed else (hov if self.hover else norm)
-
-        rad = min(r.w // 2, r.h // 2, 24)
-        ui.box(surf, r, fill, border, rad)
-
-        if pal["sheen"] and not active_op and r.w > 16 and r.h > 12:
-            inset = max(6, rad // 2)
-            hi = tuple(min(255, c + (36 if self.kind == "op" else 14)) for c in fill)
-            pygame.draw.line(surf, hi, (r.x + inset, r.y + 1), (r.right - inset - 1, r.y + 1))
-
-        if self.label == "⌫":
-            self._draw_backspace(surf, r.centerx, r.centery, fg)
-            return
-
-        if self.kind == "op":
-            f = ui.font(20, bold=True)
-        elif self.kind == "util":
-            f = ui.font(15, bold=True)
-        else:
-            f = ui.font(17, bold=False)
-
-        ty = r.y + (r.h - f.get_height()) // 2
-        ui.text(surf, self.label, r.centerx, ty, fg, f, r.w - 8, center=True)
-
-    def event(self, ev, pos):
-        if ev.type == pygame.MOUSEMOTION:
-            h = ui.inside(self.rect, pos)
-            if h != self.hover:
-                self.hover = h
-                return True
-            return False
-        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and ui.inside(self.rect, pos):
-            self.down = True
-            return True
-        if ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.down:
-            self.down = False
-            if ui.inside(self.rect, pos) and self.on_click:
-                self.on_click()
-            return True
-        return False
+ORANGE = (240, 143, 22)
+OPC = (ORANGE, (255, 168, 56), (255, 255, 255))
+BASIC = (("C", "%", "⌫", "÷"), ("7", "8", "9", "×"), ("4", "5", "6", "-"),
+         ("1", "2", "3", "+"), ("±", "0", ".", "="))
+SCI = (("sin", "cos", "tan", "DEG"), ("asin", "acos", "atan", "!"), ("ln", "log", "raíz", "^"),
+       ("pi", "e", "(", ")"))
+PROG = (("A", "B", "C ", "D"), ("E", "F", "(", ")"), ("AND", "OR", "XOR", "NOT"), ("<<", ">>", "mod", "C"),
+        ("7", "8", "9", "÷"), ("4", "5", "6", "×"), ("1", "2", "3", "-"), ("0", "⌫", "=", "+"))
+BASES = (("HEX", 16), ("DEC", 10), ("OCT", 8), ("BIN", 2))
+OPERATORS = ("+", "-", "×", "÷", "^", "mod", "AND", "OR", "XOR", "<<", ">>")
+CONV = (("7", "8", "9"), ("4", "5", "6"), ("1", "2", "3"), ("±", "0", "."), ("C", "⌫", "⇅"))
 
 
 class Calculator(App):
     title = "Calculadora"
-    size = (300, 396)
-    resizable = True
+    size = (420, 600)
 
     def __init__(self, win):
         App.__init__(self, win)
+        self.mode = 0               # básica, científica, programador, conversor
         self.expr = ""
-        self.current = "0"
-        self.result = "0"
-        self.ans = 0
-        self.acc = None
-        self.op = None
-        self.last_op = None
-        self.last_rhs = None
-        self.fresh = True
-        self.just_evaled = False
-        self._awaiting_rhs = False
-        self._flash_key = None
-        self._flash_at = 0
-        self._copied_at = None
+        self.done = False           # expr is a result: a digit starts afresh
+        self.error = ""
+        self.above = ""             # the sum that gave the result
+        self.degrees = True
+        self.base = 10
+        self.history = []           # (sum, result, was programmer)
+        self.showing_history = False
+        self.family, self.a, self.b = 0, 0, 1
+        self.amount = "1"
+        self.layout()
 
-        self.card_rect = pygame.Rect(12, 10, 276, 90)
+    # ---- the widgets of the current mode ----
+    def layout(self):
+        w, h = self.win.w, self.win.h
         self.form = ui.Form()
-        self._buttons = {}
-        for label, kind in LAYOUT:
-            btn = _CalcButton((0, 0, 40, 40), label, kind, lambda k=label: self.press(k), self)
-            self.form.add(btn)
-            self._buttons[label] = btn
+        add = self.form.add
+        add(kit.Tabs((10, 8, w - 20, 28), ("Básica", "Científica", "Programador", "Conversor"),
+                     lambda: self.mode, self.set_mode))
+        if self.mode == 3:
+            return self.layout_converter(w, h)
+        dh = max(96, min(130, h // 5))
+        self.card = pygame.Rect(10, 44, w - 20, dh)
+        add(kit.Btn((self.card.x + 6, self.card.y + 6, 80, 24), label="Historial", flat=True,
+                    on_click=self.toggle_history, active=lambda: self.showing_history))
+        y = self.card.bottom + 8
+        if self.showing_history:
+            return self.layout_history(y, w, h)
+        if self.mode == 2:
+            for i, (name, base) in enumerate(BASES):
+                add(_BaseRow((10, y + i * 22, w - 20, 21), self, name, base))
+            y += 4 * 22 + 6
+        rows = BASIC if self.mode != 2 else PROG
+        if self.mode == 1:
+            rows = SCI + BASIC
+        self.grid(rows, pygame.Rect(10, y, w - 20, h - y - 10))
 
-        self._aliases = [
-            _KeyAlias("*", self._buttons["×"].rect),
-            _KeyAlias("/", self._buttons["÷"].rect),
-            _KeyAlias("<-", self._buttons["⌫"].rect),
-        ]
-        self._layout(self.win.w, self.win.h)
+    def grid(self, rows, area):
+        gap = 6
+        n = len(rows)
+        bh = (area.h - gap * (n - 1)) // n
+        for j, row in enumerate(rows):
+            bw = (area.w - gap * (len(row) - 1)) / len(row)
+            for i, key in enumerate(row):
+                rect = (area.x + int(i * (bw + gap)), area.y + j * (bh + gap), int(bw), bh)
+                k = key.strip()
+                if self.mode == 2 and (key == "C " or k in ("A", "B", "D", "E", "F")):
+                    enabled = lambda: self.base == 16
+                elif self.mode == 2 and k.isdigit():
+                    enabled = lambda k=k: int(k) < self.base
+                else:
+                    enabled = None
+                label = (lambda: "DEG" if self.degrees else "RAD") if k == "DEG" else {"⌫": "←", "⇅": "↔"}.get(k, k)
+                op = k in ("÷", "×", "-", "+", "=") and self.mode != 3
+                self.form.add(kit.Btn(rect, label=label, enabled=enabled, round=10,
+                                      colors=OPC if op else None,
+                                      on_click=lambda k=key: self.press(k)))
 
-    def _layout(self, w, h):
-        pad = 12
-        gap = 8
-        card_h = max(68, min(104, int(h * 0.24)))
-        self.card_rect = pygame.Rect(pad, 10, max(120, w - 2 * pad), card_h)
+    def layout_history(self, y, w, h):
+        self.hist = ui.ListBox((10, y, w - 20, h - y - 46), [], None, lambda item: self.recall())
+        self.hist.items = [("%s = %s" % (s, r),) for s, r, p in reversed(self.history)]
+        self.form.add(self.hist)
+        self.form.add(kit.Btn((10, h - 38, (w - 26) // 2, 30), label="Usar resultado", primary=True,
+                              on_click=self.recall, enabled=lambda: bool(self.history)))
+        self.form.add(kit.Btn((16 + (w - 26) // 2, h - 38, (w - 26) // 2, 30), label="Borrar historial",
+                              on_click=self.clear_history, enabled=lambda: bool(self.history)))
 
-        top = self.card_rect.bottom + 12
-        avail_w = max(120, w - 2 * pad - 3 * gap)
-        avail_h = max(120, h - top - pad - 4 * gap)
-        bw = avail_w // 4
-        bh = avail_h // 5
-        rem_x = (w - 2 * pad - (bw * 4 + gap * 3)) // 2
-        x0 = pad + max(0, rem_x)
-
-        for i, (label, _) in enumerate(LAYOUT):
-            col, row = i % 4, i // 4
-            bx = x0 + col * (bw + gap)
-            by = top + row * (bh + gap)
-            self._buttons[label].rect = pygame.Rect(bx, by, bw, bh)
-
-        self._aliases[0].rect = self._buttons["×"].rect
-        self._aliases[1].rect = self._buttons["÷"].rect
-        self._aliases[2].rect = self._buttons["⌫"].rect
+    def layout_converter(self, w, h):
+        add = self.form.add
+        cw = (w - 20 - 3 * 4) // 4
+        for i, (name, units) in enumerate(E.UNITS):
+            add(kit.Btn((10 + (i % 4) * (cw + 4), 44 + (i // 4) * 30, cw, 26), label=name,
+                        active=lambda i=i: self.family == i, on_click=lambda i=i: self.set_family(i)))
+        units = E.UNITS[self.family][1]
+        half = (w - 26) // 2
+        self.card = pygame.Rect(10, 108, w - 20, 74)
+        y = self.card.bottom + 20
+        rh = 26
+        for side in (0, 1):
+            for i, (name, f) in enumerate(units):
+                add(kit.Btn((10 + side * (half + 6), y + i * rh, half, rh - 3), label=name,
+                            active=lambda s=side, i=i: (self.b if s else self.a) == i,
+                            on_click=lambda s=side, i=i: self.set_unit(s, i)))
+        y += len(units) * rh + 8
+        self.grid(CONV, pygame.Rect(10, y, w - 20, max(100, h - y - 10)))
 
     def resized(self, w, h):
-        self._layout(w, h)
+        self.layout()
 
-    def _set_error(self):
-        self.current = "Error"
-        self.result = "Error"
-        self.acc = None
-        self.op = None
-        self.last_op = None
-        self.last_rhs = None
-        self.fresh = True
-        self.just_evaled = True
-        self._awaiting_rhs = False
-        _sfx("error")
+    def set_mode(self, m):
+        if (m == 2) != (self.mode == 2):
+            # carry an integer result across, drop anything else
+            try:
+                v = E.evaluate(self.expr, self.degrees, self.base if self.mode == 2 else None)
+                self.expr = E.in_base(int(v), self.base) if m == 2 else str(int(v))
+                self.done = True
+            except (E.CalcError, ValueError, OverflowError):
+                self.expr = ""
+            self.above = self.error = ""
+        self.mode = m
+        self.showing_history = False
+        self.layout()
+        self.redraw()
 
+    def set_family(self, i):
+        self.family, self.a, self.b = i, 0, 1
+        self.layout()
+        self.redraw()
+
+    def set_unit(self, side, i):
+        if side:
+            self.b = i
+        else:
+            self.a = i
+        self.redraw()
+
+    def toggle_history(self):
+        self.showing_history = not self.showing_history
+        self.layout()
+        self.redraw()
+
+    def recall(self):
+        i = self.hist.selected
+        if not self.history:
+            return
+        s, r, prog = self.history[-1 - (i if i >= 0 else 0)]
+        if prog != (self.mode == 2):
+            self.mode = 2 if prog else 0
+            self.base = 10
+        elif prog:
+            self.base = 10
+        self.expr, self.done, self.above, self.error = r, True, s, ""
+        self.toggle_history()
+
+    def clear_history(self):
+        self.history = []
+        self.layout()
+        self.redraw()
+
+    # ---- keys ----
     def press(self, k):
-        k = _KEY_NORMALIZE.get(k, k)
-
-        if k == "C":
-            self.expr = ""
-            self.current = "0"
-            self.result = "0"
-            self.acc = None
-            self.op = None
-            self.last_op = None
-            self.last_rhs = None
-            self.fresh = True
-            self.just_evaled = False
-            self._awaiting_rhs = False
-            _sfx("click")
-            return
-
-        if k == "⌫":
-            if self.current == "Error":
-                self.press("C")
-                return
-            if self.just_evaled:
-                self.expr = ""
-                self.current = "0"
-                self.result = "0"
-                self.fresh = True
-                self.just_evaled = False
-                self._awaiting_rhs = False
-            elif self.fresh:
-                self.current = "0"
-                self.result = "0"
-            elif len(self.current) <= 1 or (len(self.current) == 2 and self.current.startswith("-")):
-                self.current = "0"
-                self.result = "0"
-                self.fresh = True
+        self.error = ""
+        if self.mode == 3:
+            return self.press_converter(k)
+        if k == "C ":                   # the hex digit, not "clear"
+            k = "C_DIGIT"
+        if k == "DEG":
+            self.degrees = not self.degrees
+        elif k == "C":
+            self.expr, self.above, self.done = "", "", False
+        elif k == "⌫":
+            if self.done:
+                self.expr, self.above, self.done = "", "", False
             else:
-                self.current = self.current[:-1]
-                self.result = self.current
-            _sfx("click")
-            return
-
-        if k in "0123456789":
-            if self.current == "Error" or self.just_evaled:
-                self.acc = None
-                self.op = None
-                self.expr = ""
-                self.just_evaled = False
-                self.current = k
-                self.fresh = (k == "0")
-            elif self.fresh:
-                self.current = k
-                self.fresh = (k == "0")
-            else:
-                digits = len(self.current.lstrip("-").replace(".", ""))
-                if digits < 16:
-                    if self.current == "0":
-                        self.current = k
-                    elif self.current == "-0":
-                        self.current = "-" + k
+                for word in E.FUNCS:
+                    if self.expr.endswith(word + "("):
+                        self.expr = self.expr[:-len(word) - 1]
+                        break
+                else:
+                    for word in E.WORDS:
+                        if self.expr.endswith(word):
+                            self.expr = self.expr[:-len(word)]
+                            break
                     else:
-                        self.current += k
-            self._awaiting_rhs = False
-            self.result = self.current
-            _sfx("click")
-            return
-
-        if k == ".":
-            if self.current == "Error" or self.just_evaled:
-                self.acc = None
-                self.op = None
-                self.expr = ""
-                self.just_evaled = False
-                self.current = "0."
-                self.fresh = False
-            elif self.fresh:
-                self.current = "0."
-                self.fresh = False
-            elif "." not in self.current:
-                self.current += "."
-            self._awaiting_rhs = False
-            self.result = self.current
-            _sfx("click")
-            return
-
-        if k == "±":
-            if self.current == "Error":
-                _sfx("error")
-                return
-            if self.current not in ("0", "0.0"):
-                self.current = self.current[1:] if self.current.startswith("-") else "-" + self.current
-                self.result = self.current
-            self._awaiting_rhs = False
-            if self.just_evaled:
-                self.expr = ""
-                self.just_evaled = False
-            _sfx("click")
-            return
-
-        if k == "%":
-            if self.current == "Error":
-                _sfx("error")
-                return
-            val = _to_num(self.current)
-            if self.acc is not None and self.op in ("+", "-"):
-                val = self.acc * (val / 100.0)
-            else:
-                val = val / 100.0
-            s = _fmt(val)
-            if s == "Error":
-                self._set_error()
-                return
-            self.current = s
-            self.result = s
-            self.fresh = True
-            self._awaiting_rhs = False
-            if self.just_evaled:
-                self.expr = ""
-                self.just_evaled = False
-            _sfx("click")
-            return
-
-        if k in ("+", "-", "×", "÷"):
-            if self.current == "Error":
-                _sfx("error")
-                return
-            cur_val = _to_num(self.current)
-            if self.op is not None and not self._awaiting_rhs:
-                ok, res_val = _apply(self.acc, self.op, cur_val)
-                if not ok:
-                    self._set_error()
+                        self.expr = self.expr[:-1]
+                self.expr = self.expr.rstrip()
+        elif k == "=":
+            self.equals()
+        elif k == "±":
+            e = self.expr
+            if e.startswith("-(") and e.endswith(")"):
+                self.expr = e[2:-1]
+            elif e.startswith("-") and e[1:].replace(".", "").isdigit():
+                self.expr = e[1:]
+            elif e.replace(".", "").isdigit():
+                self.expr = "-" + e
+            elif e:
+                self.expr = "-(" + e + ")"
+        else:
+            k = "C" if k == "C_DIGIT" else k
+            word = k in ("AND", "OR", "XOR", "mod", "<<", ">>")
+            operator = k in OPERATORS or k in ("!", "%")
+            if self.done:
+                if not operator:
+                    self.expr = ""
+                self.above, self.done = "", False
+            if k in E.FUNCS:
+                k += "("
+            elif k == ".":
+                tail = self.expr
+                while tail and tail[-1].isdigit():
+                    tail = tail[:-1]
+                if tail.endswith("."):
                     return
-                s = _fmt(res_val)
-                self.acc = res_val
-                self.current = s
-                self.result = s
-                self.ans = res_val
-            else:
-                self.acc = cur_val
-            self.op = k
-            self.fresh = True
-            self.just_evaled = False
-            self._awaiting_rhs = True
-            self.expr = "%s %s" % (_fmt(self.acc), k)
-            _sfx("click")
+                if not self.expr or not self.expr[-1].isdigit():
+                    k = "0."
+            elif k in OPERATORS and k != "-":
+                # a second operator replaces the first
+                e = self.expr.rstrip()
+                for o in OPERATORS:
+                    if e.endswith(o):
+                        self.expr = e[:-len(o)].rstrip()
+                        break
+                if not self.expr:
+                    self.expr = "0"
+            if len(self.expr) < 120:
+                self.expr += " %s " % k if word else (k + " " if k == "NOT" else k)
+        self.redraw()
+
+    def equals(self):
+        if not self.expr or self.done:
             return
-
-        if k == "=":
-            if self.current == "Error":
-                _sfx("error")
-                return
-            if self.op is not None:
-                lhs = self.acc
-                rhs = _to_num(self.current)
-                op = self.op
-                ok, res_val = _apply(lhs, op, rhs)
-                self.expr = "%s %s %s =" % (_fmt(lhs), op, _fmt(rhs))
-                if not ok:
-                    self._set_error()
-                    return
-                s = _fmt(res_val)
-                self.current = s
-                self.result = s
-                self.ans = res_val
-                self.last_op = op
-                self.last_rhs = rhs
-                self.acc = None
-                self.op = None
-                self.fresh = True
-                self.just_evaled = True
-                self._awaiting_rhs = False
-                _sfx("click")
-                return
-
-            if self.last_op is not None and self.last_rhs is not None:
-                lhs = _to_num(self.current)
-                op = self.last_op
-                rhs = self.last_rhs
-                ok, res_val = _apply(lhs, op, rhs)
-                self.expr = "%s %s %s =" % (_fmt(lhs), op, _fmt(rhs))
-                if not ok:
-                    self._set_error()
-                    return
-                s = _fmt(res_val)
-                self.current = s
-                self.result = s
-                self.ans = res_val
-                self.fresh = True
-                self.just_evaled = True
-                self._awaiting_rhs = False
-                _sfx("click")
-                return
-
-            val = _to_num(self.current)
-            s = _fmt(val)
-            self.current = s
-            self.result = s
-            self.ans = val
-            self.fresh = True
-            self.just_evaled = True
-            self._awaiting_rhs = False
-            _sfx("click")
-            return
-
-        _sfx("error")
-
-    def _copy_result(self):
+        base = self.base if self.mode == 2 else None
         try:
-            from desktop import clipboard
-            clipboard.set(self.result)
-            self._copied_at = time.ticks_ms()
-            _sfx("click")
-        except Exception:
-            _sfx("error")
+            v = E.evaluate(self.expr, self.degrees, base)
+        except E.CalcError as e:
+            self.error = str(e)
+            kit.sfx("error")
+            return
+        shown = E.in_base(v, base) if base else E.fmt(v)
+        self.history.append((self.expr, E.fmt(v), bool(base)))
+        del self.history[:-60]
+        self.above, self.expr, self.done = self.expr + " =", shown, True
 
-    def _paste_number(self):
+    def press_converter(self, k):
+        if k == "C":
+            self.amount = ""
+        elif k == "⌫":
+            self.amount = self.amount[:-1]
+        elif k == "±":
+            self.amount = self.amount[1:] if self.amount.startswith("-") else "-" + self.amount
+        elif k == "⇅":
+            self.a, self.b = self.b, self.a
+        elif len(self.amount) < 15 and (k != "." or "." not in self.amount):
+            self.amount += k
+        self.redraw()
+
+    def converted(self):
         try:
-            from desktop import clipboard
-            raw = clipboard.get().strip().replace(",", ".")
-            if not raw:
-                return False
-            val = float(raw)
-            s = _fmt(val)
-            if s == "Error":
-                _sfx("error")
-                return True
-            if self.just_evaled or self.current == "Error":
-                self.acc = None
-                self.op = None
-                self.expr = ""
-                self.just_evaled = False
-            self.current = s
-            self.result = s
-            self.fresh = False
-            self._awaiting_rhs = False
-            _sfx("click")
-            return True
-        except Exception:
-            _sfx("error")
-            return True
+            return E.fmt(E.convert(float(self.amount), self.family, self.a, self.b))
+        except (ValueError, OverflowError):
+            return "0"
 
-    def _pick_value_font(self, text, max_w):
-        for size in (34, 28, 24, 20, 16, 13):
-            f = ui.font(size, bold=True)
-            if ui.width(text, f) <= max_w:
-                return f, text
-        f = ui.font(13, bold=True)
-        return f, ui.fit(text, max_w, f)
+    def value(self):
+        """What the expression is worth right now, or None."""
+        try:
+            if self.expr:
+                return E.evaluate(self.expr, self.degrees, self.base if self.mode == 2 else None)
+        except E.CalcError:
+            pass
+        return None
 
-    def tick(self, now_ms):
-        dirty = False
-        if self._flash_key is not None and time.ticks_diff(now_ms, self._flash_at) >= 95:
-            self._flash_key = None
-            dirty = True
-        if self._copied_at is not None and time.ticks_diff(now_ms, self._copied_at) >= 1200:
-            self._copied_at = None
-            dirty = True
-        return dirty
+    def set_base(self, base):
+        v = self.value()
+        self.base = base
+        self.expr = E.in_base(v, base) if v is not None else ""
+        self.done, self.above = v is not None, ""
+        self.redraw()
 
-    def draw(self, surf):
-        pal = _palette()
-        surf.fill(pal["bg"])
+    def copy(self):
+        text = self.converted() if self.mode == 3 else (self.expr or "0")
+        clipboard.set(text)
+        self.above = "Copiado"
+        self.redraw()
 
-        cr = self.card_rect
-        ui.box(surf, cr, pal["card_bg"], pal["card_border"], 14)
-        if pal["sheen"] and cr.w > 24 and cr.h > 20:
-            surf.blit(glass.panel(cr.w, cr.h, radius=14, alpha=34, border=False), cr.topleft)
-
-        inner_w = max(40, cr.w - 28)
-        badge_w = 0
-        if self._copied_at is not None:
-            bf = ui.font(11, bold=True)
-            label = "Copiado"
-            bw = ui.width(label, bf) + 14
-            bh = bf.get_height() + 4
-            bx, by = cr.x + 12, cr.y + 10
-            ui.box(surf, (bx, by, bw, bh), pal["badge_bg"], None, bh // 2)
-            ui.text(surf, label, bx + 7, by + 2, pal["badge_fg"], bf)
-            badge_w = bw + 8
-
-        if self.expr:
-            ef = ui.font(12)
-            expr_max = max(24, inner_w - badge_w)
-            es = ui.fit(self.expr, expr_max, ef)
-            ew = ui.width(es, ef)
-            ui.text(surf, es, cr.right - 14 - ew, cr.y + 11, pal["expr"], ef)
-
-        vf, shown = self._pick_value_font(self.result, inner_w)
-        vw = ui.width(shown, vf)
-        vy = cr.bottom - vf.get_height() - max(10, (cr.h - 32 - vf.get_height()) // 2)
-        fg = pal["err"] if self.result == "Error" else pal["val"]
-        ui.text(surf, shown, cr.right - 14 - vw, max(cr.y + 28, vy), fg, vf)
-
-        self.form.draw(surf)
+    def paste(self):
+        text = (clipboard.get() or "").strip().replace("*", "×").replace("/", "÷")
+        base = self.base if self.mode == 2 else None
+        try:
+            E.tokens(text, base)
+        except E.CalcError:
+            self.error = "El portapapeles no es una expresión"
+            return self.redraw()
+        if self.mode == 3:
+            try:
+                float(text)
+                self.amount = text[:15]
+            except ValueError:
+                self.error = "El portapapeles no es un número"
+        else:
+            self.expr = (("" if self.done else self.expr) + text)[:120]
+            self.done = False
+        self.redraw()
 
     def event(self, ev, pos):
         if ev.type == pygame.KEYDOWN:
+            k = ev.key
             if ui.ctrl(ev):
-                if ev.key == pygame.K_c:
-                    self._copy_result()
-                    return True
-                if ev.key == pygame.K_v:
-                    return self._paste_number()
-                return False
-
-            btn = None
-            if ev.key == pygame.K_RETURN or ev.key == getattr(pygame, "K_KP_ENTER", -1):
-                btn = "="
-            elif ev.key == pygame.K_BACKSPACE:
-                btn = "⌫"
-            elif ev.key in (pygame.K_ESCAPE, pygame.K_DELETE):
-                btn = "C"
-            elif ev.unicode:
-                ch = ev.unicode
-                if ch in "0123456789+-*/%=.," or ch in ("c", "C"):
-                    btn = _KEY_NORMALIZE.get(ch, ch)
-            if btn is None:
-                btn = _KP_MAP.get(ev.key)
-
-            if btn is not None:
-                self.press(btn)
-                if btn in self._buttons:
-                    self._flash_key = btn
-                    self._flash_at = time.ticks_ms()
+                if k == pygame.K_c:
+                    self.copy()
+                elif k == pygame.K_v:
+                    self.paste()
+                elif k == pygame.K_h and self.mode != 3:
+                    self.toggle_history()
+                else:
+                    return False
                 return True
-            return False
-
+            if k in (pygame.K_RETURN, getattr(pygame, "K_KP_ENTER", pygame.K_RETURN)):
+                self.press("=")
+            elif k == pygame.K_BACKSPACE:
+                self.press("⌫")
+            elif k == pygame.K_ESCAPE or k == getattr(pygame, "K_DELETE", -1):
+                if self.showing_history:
+                    self.toggle_history()
+                else:
+                    self.press("C")
+            else:
+                c = ev.unicode
+                c = {"*": "×", "x": "×", "/": "÷", ",": "."}.get(c, c)
+                if c == "=":
+                    self.press("=")
+                elif c and self.mode == 2:
+                    u = c.upper()
+                    if u in "0123456789ABCDEF"[:self.base]:
+                        self.press("C " if u == "C" else u)
+                    elif c in "+-×÷()":
+                        self.press(c)
+                    elif c in "&|<>":
+                        self.press({"&": "AND", "|": "OR", "<": "<<", ">": ">>"}[c])
+                    else:
+                        return False
+                elif c and c in "0123456789.+-×÷^!%()e":
+                    self.press(c)
+                elif c == "p":
+                    self.press("pi")
+                else:
+                    return False
+            return True
         return self.form.event(ev, pos)
+
+    # ---- drawing ----
+    def draw(self, surf):
+        surf.fill(T.WIN_BG)
+        c = self.card
+        ui.box(surf, c, T.FIELD, T.FIELD_BORDER, 12)
+        if self.mode == 3:
+            units = E.UNITS[self.family][1]
+            self.line(surf, "%s %s =" % (self.amount or "0", units[self.a][0]), c.y + 10, ui.font(13), T.MUTED)
+            self.line(surf, "%s %s" % (self.converted(), units[self.b][0]), c.y + 32, None, T.TEXT)
+            ui.text(surf, "De", c.x + 4, c.bottom + 3, T.MUTED, ui.font(11, True))
+            ui.text(surf, "A", c.centerx + 7, c.bottom + 3, T.MUTED, ui.font(11, True))
+        else:
+            self.line(surf, self.above, c.y + 34, ui.font(13), T.MUTED)
+            shown = self.expr or "0"
+            self.line(surf, shown, c.bottom - 70, None, T.TEXT)
+            if self.error:
+                self.line(surf, self.error, c.bottom - 18, ui.font(12), T.RED)
+            elif not self.done and self.expr:
+                v = self.value()
+                if v is not None:
+                    self.line(surf, "= " + (E.in_base(v, self.base) if self.mode == 2 else E.fmt(v)),
+                              c.bottom - 18, ui.font(12), T.MUTED)
+        self.form.draw(surf)
+        if self.showing_history and not self.history:
+            ui.text(surf, "Todavía no hay operaciones", self.hist.rect.centerx, self.hist.rect.y + 30, T.MUTED,
+                    center=True)
+
+    def line(self, surf, text, y, f, color):
+        """Right-aligned in the display, the biggest font that fits, else its end."""
+        if not text:
+            return
+        c = self.card
+        room = c.w - 24
+        if f is None:
+            for size in (44, 32, 24, 18):
+                f = ui.font(size, True)
+                if ui.width(text, f) <= room:
+                    break
+        while len(text) > 2 and ui.width(text, f) > room:
+            text = "…" + text[2:]
+        ui.text(surf, text, c.right - 12 - ui.width(text, f), y, color, f)
+
+
+class _BaseRow(ui.Widget):
+    """The value in one base; a click types in that base."""
+
+    def __init__(self, rect, app, name, base):
+        ui.Widget.__init__(self, rect)
+        self.app, self.name, self.base = app, name, base
+
+    def draw(self, surf):
+        on = self.app.base == self.base
+        if on:
+            ui.box(surf, self.rect, T.SELECT, None, 6)
+        v = self.app.value()
+        s = E.in_base(v if v is not None else 0, self.base)
+        f = ui.font(13, mono=True)
+        ui.text(surf, self.name, self.rect.x + 8, self.rect.y + 3, T.ACCENT if on else T.MUTED, ui.font(11, True))
+        while len(s) > 2 and ui.width(s, f) > self.rect.w - 60:
+            s = "…" + s[2:]
+        ui.text(surf, s, self.rect.x + 48, self.rect.y + 3, T.TEXT, f)
+
+    def event(self, ev, pos):
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and ui.inside(self.rect, pos):
+            self.app.set_base(self.base)
+            return True
+        return False
