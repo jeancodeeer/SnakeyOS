@@ -54,6 +54,11 @@ def _add(ev):
     _queue.append(ev)
 
 
+_queue = []
+_blocked = set()
+_attached = False
+_next_custom = C.USEREVENT + 1
+MAX = 256
 ctrl_c_is_key = False        # the desktop sets it: Ctrl+C reaches the windows (copy, stop)
 
 
