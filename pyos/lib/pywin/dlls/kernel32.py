@@ -898,7 +898,7 @@ def DeleteCriticalSection(p, cs):
 
 @dll(1)
 def InitializeSRWLock(p, lock):
-    mem.put64(lock, 0)
+    p.putp(lock, 0)
 
 
 dll.alias("AcquireSRWLockExclusive", "EnterCriticalSection")
@@ -912,7 +912,7 @@ dll.alias("TryAcquireSRWLockExclusive", "TryEnterCriticalSection")
 
 @dll(1)
 def InitializeConditionVariable(p, cv):
-    mem.put64(cv, 0)
+    p.putp(cv, 0)
 
 
 def _sleep_cv(p, cv, lock, ms):
@@ -992,8 +992,8 @@ dll.alias("FlsFree", "TlsFree")
 
 @dll(4)
 def InitOnceExecuteOnce(p, once, fn, param, ctx):
-    if not mem.u64(once):
-        mem.put64(once, 1)
+    if not p.getp(once):
+        p.putp(once, 1)
         p.call(fn, once, param, ctx)
     return 1
 
@@ -1477,7 +1477,7 @@ def RtlUnwind(p, frame, ip, record, value):
 def RtlLookupFunctionEntry(p, pc, base_out, history):
     entry = seh.lookup(p, pc)
     if entry and base_out:
-        mem.put64(base_out, p.base)
+        p.putp(base_out, p.base)
     return entry or 0
 
 
@@ -1485,9 +1485,9 @@ def RtlLookupFunctionEntry(p, pc, base_out, history):
 def RtlVirtualUnwind(p, kind, base, pc, entry, ctx, data_out, frame_out, pointers):
     handler, data, frame = seh.virtual_unwind(p, kind, pc, entry, ctx)
     if data_out:
-        mem.put64(data_out, data)
+        p.putp(data_out, data)
     if frame_out:
-        mem.put64(frame_out, frame)
+        p.putp(frame_out, frame)
     return handler
 
 
@@ -1507,7 +1507,7 @@ def FormatMessageA(p, flags, source, msg_id, lang, buf, size, args):
     if flags & 0x100:                                  # FORMAT_MESSAGE_ALLOCATE_BUFFER
         block = p.heap.alloc(len(text) + 1)
         mem.put_cstr(block, text)
-        mem.put64(buf, block)
+        p.putp(buf, block)
     elif size:
         mem.put_cstr(buf, text[:size - 1])
     return len(text)

@@ -179,7 +179,7 @@ def GetFullPathNameW(p, name, size, buf, filepart):
         return len(full) + 1
     mem.put_wstr(buf, full)
     if filepart:
-        mem.put64(filepart, buf + 2 * (full.rfind("\\") + 1))
+        p.putp(filepart, buf + 2 * (full.rfind("\\") + 1))
     return len(full)
 
 

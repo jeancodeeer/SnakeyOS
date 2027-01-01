@@ -496,7 +496,7 @@ def FormatMessageW(p, flags, source, msg_id, lang, buf, size, args):
     if flags & 0x100:                                       # FORMAT_MESSAGE_ALLOCATE_BUFFER
         block = p.heap.alloc(2 * len(text) + 2)
         mem.put_wstr(block, text)
-        mem.put64(buf, block)
+        p.putp(buf, block)
     elif size:
         mem.put_wstr(buf, text[:size - 1])
     return len(text)

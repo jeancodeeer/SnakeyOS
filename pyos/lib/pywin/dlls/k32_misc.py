@@ -100,7 +100,7 @@ def QueueUserAPC(p, fn, thread, data):
 def DuplicateHandle(p, src_proc, src, dst_proc, out, access, inherit, options):
     obj = p.handles.get(src)
     if out:
-        mem.put64(out, p.new_handle(obj) if obj is not None else src)
+        p.putp(out, p.new_handle(obj) if obj is not None else src)
     return 1
 
 
@@ -133,11 +133,11 @@ def GetModuleHandleExW(p, flags, name, out):
         for lib in p.libraries.values():
             if lib.base <= addr < lib.base + lib.image.size:
                 base = lib.base
-        mem.put64(out, base)
+        p.putp(out, base)
         return 1
     from pywin.dlls import kernel32
     h = kernel32.GetModuleHandleW(p, name)
-    mem.put64(out, h)
+    p.putp(out, h)
     return 1 if h else 0
 
 
@@ -149,7 +149,7 @@ def RtlPcToFileHeader(p, pc, base_out):
     for lib in p.libraries.values():
         if lib.base <= pc < lib.base + lib.image.size:
             base = lib.base
-    mem.put64(base_out, base)
+    p.putp(base_out, base)
     return base
 
 
@@ -208,24 +208,24 @@ def TrySubmitThreadpoolCallback(p, fn, context, environ):
 
 @dll(4)
 def InitOnceBeginInitialize(p, once, flags, pending, context):
-    done = mem.u64(once) == 2
+    done = p.getp(once) == 2
     mem.put32(pending, 0 if done else 1)
     if not done:
-        mem.put64(once, 1)
+        p.putp(once, 1)
     if context:
-        mem.put64(context, 0)
+        p.putp(context, 0)
     return 1
 
 
 @dll(3)
 def InitOnceComplete(p, once, flags, context):
-    mem.put64(once, 2)
+    p.putp(once, 2)
     return 1
 
 
 @dll(1)
 def InitOnceInitialize(p, once):
-    mem.put64(once, 0)
+    p.putp(once, 0)
 
 
 # ---- .ini files (GetPrivateProfileString...): sections of key=value lines ----
