@@ -6,13 +6,13 @@
 import math
 import time
 import pygame
-from desktop import theme as T, ui, glass
+from desktop import theme as T, ui, glass, soft
 
 DARK = (14, 16, 24)
 WHITE = (240, 242, 248)
 SOFT = (150, 156, 172)
 RED = (255, 140, 130)
-DAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+DAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
           "noviembre", "diciembre")
 AVATAR_COLORS = ((90, 130, 240), (230, 110, 90), (70, 180, 130), (180, 110, 220), (240, 170, 60), (60, 170, 200))
@@ -77,9 +77,9 @@ def _boot_frame(screen, label, t, fade=0.0, progress=None):
     if progress is not None:
         bw = 220
         bx, by = w // 2 - bw // 2, h // 2 + 64
-        pygame.draw.rect(screen, (38, 42, 56), (bx, by, bw, 6), 0, 3)
+        ui.box(screen, (bx, by, bw, 6), (38, 42, 56), None, 3)
         fw = max(6, int(bw * max(0.0, min(1.0, progress))))
-        pygame.draw.rect(screen, (230, 236, 248), (bx, by, fw, 6), 0, 3)
+        ui.box(screen, (bx, by, fw, 6), (230, 236, 248), None, 3)
     else:
         _dots(screen, w // 2, h // 2 + 90, t)
     ui.text(screen, label, w // 2, h // 2 + 124, SOFT, ui.font(13), center=True)
@@ -122,8 +122,8 @@ def _backdrop(screen):
         from desktop import wm
         if getattr(wm, "_cached_wallpaper", None) is None:
             wm._cached_wallpaper = wm.wallpaper()
-        _back = pygame.Surface((w, h))
-        _back.blit(wm._cached_wallpaper, (0, 0))
+        small = soft.shrink(wm._cached_wallpaper, w // 8, h // 8, 3)
+        _back = soft.piece(soft.blur(small, 3), (0, 0, w, h), (w, h))
         _cover(_back, 0.42)
     screen.blit(_back, (0, 0))
     t = time.localtime()
@@ -138,16 +138,19 @@ def _card(screen, rect):
     if panel is None:
         if len(_card_cache) > 8:
             _card_cache.clear()
-        panel = glass.panel(rect.w, rect.h, 20, 190, tint=(22, 26, 38), border=True)
+        panel = glass.panel(rect.w, rect.h, 20, 252, tint=(24, 29, 44), border=True)
         _card_cache[key] = panel
-    screen.blit(glass.shadow(rect.w, rect.h, 20, 12), (rect.x - 12, rect.y - 12))
+    glass.drop_shadow(screen, rect.x, rect.y, rect.w, rect.h, 20, 24, dy=8)
     screen.blit(panel, rect.topleft)
 
 
 def avatar(screen, name, center, radius):
     color = AVATAR_COLORS[sum(name.encode()) % len(AVATAR_COLORS)]
-    pygame.draw.circle(screen, (255, 255, 255), center, radius + 2)
-    pygame.draw.circle(screen, color, center, radius)
+    disc = _card_cache.get((color, radius))
+    if disc is None:
+        disc = soft.disc(radius + 2, color, (255, 255, 255, 255))
+        _card_cache[(color, radius)] = disc
+    screen.blit(disc, (center[0] - radius - 2, center[1] - radius - 2))
     f = ui.font(max(12, radius), bold=True)
     ui.text(screen, name[:1].upper(), center[0], center[1] - f.get_height() // 2, WHITE, f, center=True)
 
@@ -179,14 +182,14 @@ def first_run(screen):
     form = ui.Form()
     name = form.add(ui.Field((card.x + 40, card.y + 120, card.w - 80, 34), "", placeholder="Tu nombre (ej. ana)"))
     pw = form.add(ui.Field((card.x + 40, card.y + 166, card.w - 80, 34), "", password=True,
-                           placeholder="Contrasena (opcional)"))
+                           placeholder="Contraseña (opcional)"))
     name.focus = True
     state = {"done": None, "message": ""}
 
     def create(_=None):
         n = name.text.strip().lower().replace(" ", "")
         if not n or not all(c.isalpha() or c.isdigit() or c in "-_." for c in n):
-            state["message"] = "Escribe un nombre (letras y numeros)"
+            state["message"] = "Escribe un nombre (letras y números)"
             _sfx("error")
             return
         try:
@@ -209,9 +212,9 @@ def first_run(screen):
         _card(screen, card)
         ui.text(screen, "Te damos la bienvenida a SnakeyOS", card.centerx, card.y + 30, WHITE, ui.font(20, bold=True),
                 center=True)
-        ui.text(screen, "Crea tu cuenta para empezar. Podras anadir mas", card.centerx, card.y + 66, SOFT,
+        ui.text(screen, "Crea tu cuenta para empezar. Podrás añadir más", card.centerx, card.y + 66, SOFT,
                 ui.font(13), center=True)
-        ui.text(screen, "usuarios despues en Configuracion > Usuarios.", card.centerx, card.y + 86, SOFT,
+        ui.text(screen, "usuarios después en Configuración > Usuarios.", card.centerx, card.y + 86, SOFT,
                 ui.font(13), center=True)
         form.draw(screen)
         if state["message"]:
@@ -231,7 +234,7 @@ def choose_user(screen, only=None, locked=False):
     card = pygame.Rect(w // 2 - 180, h // 2 - 130, 360, 300)
     form = ui.Form()
     pw = form.add(ui.Field((card.x + 50, card.y + 168, card.w - 100, 36), "", password=True,
-                           placeholder="Contrasena"))
+                           placeholder="Contraseña"))
     go = form.add(ui.Button((card.x + 50, card.y + 216, card.w - 100, 38), "Entrar", None, primary=True))
     _power_buttons(form, w, h)
 
@@ -246,7 +249,7 @@ def choose_user(screen, only=None, locked=False):
             state["done"] = name
         except users.PermissionError:
             _sfx("error")
-            state["message"] = "Contrasena incorrecta. Intentalo de nuevo."
+            state["message"] = "Contraseña incorrecta. Inténtalo de nuevo."
             state["shake"] = _ms()
             pw.set("")
 
@@ -292,7 +295,7 @@ def choose_user(screen, only=None, locked=False):
         avatar(screen, name, (box.centerx, box.y + 70), 44)
         ui.text(screen, name, box.centerx, box.y + 124, WHITE, ui.font(20, bold=True), center=True)
         if not needs_password():
-            ui.text(screen, "sin contrasena", box.centerx, box.y + 176, SOFT, ui.font(13), center=True)
+            ui.text(screen, "Sin contraseña", box.centerx, box.y + 176, SOFT, ui.font(13), center=True)
         for widget in form.widgets[:2]:
             widget.rect.x = box.x + 50
         form.draw(screen)
