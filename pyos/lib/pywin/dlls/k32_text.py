@@ -496,7 +496,7 @@ def FormatMessageW(p, flags, source, msg_id, lang, buf, size, args):
     if flags & 0x100:                                       # FORMAT_MESSAGE_ALLOCATE_BUFFER
         block = p.heap.alloc(2 * len(text) + 2)
         mem.put_wstr(block, text)
-        mem.put64(buf, block)
+        p.putp(buf, block)
     elif size:
         mem.put_wstr(buf, text[:size - 1])
     return len(text)
@@ -505,7 +505,7 @@ def FormatMessageW(p, flags, source, msg_id, lang, buf, size, args):
 @dll(3)
 def ExpandEnvironmentStringsW(p, src, dst, size):
     from pywin import winpaths
-    text = winpaths.expand(mem.wstr(src) or "")
+    text = winpaths.expand(mem.wstr(src) or "", p.environment())
     if size > len(text):
         mem.put_wstr(dst, text)
     return len(text) + 1
@@ -514,7 +514,7 @@ def ExpandEnvironmentStringsW(p, src, dst, size):
 @dll(3)
 def ExpandEnvironmentStringsA(p, src, dst, size):
     from pywin import winpaths
-    text = winpaths.expand(mem.cstr(src) or "")
+    text = winpaths.expand(mem.cstr(src) or "", p.environment())
     if size > len(text):
         mem.put_cstr(dst, text)
     return len(text) + 1
@@ -522,8 +522,7 @@ def ExpandEnvironmentStringsA(p, src, dst, size):
 
 @dll(3)
 def GetEnvironmentVariableW(p, name, buf, size):
-    from pywin import winpaths
-    value = winpaths.environment().get((mem.wstr(name) or "").upper())
+    value = p.environment().get((mem.wstr(name) or "").upper())
     if value is None:
         p.last_error = 203                                  # ERROR_ENVVAR_NOT_FOUND
         return 0

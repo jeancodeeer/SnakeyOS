@@ -88,7 +88,7 @@ def _open(p, h, sub, out, create):
             reg[path] = {}
             real = path
             _save(p)
-    mem.put64(out, p.new_handle(Key(real)))
+    p.putp(out, p.new_handle(Key(real)))
     return ERROR_SUCCESS
 
 
@@ -287,7 +287,7 @@ def _user():
 # security functions programs call "just in case": all is allowed here
 @dll(3)
 def OpenProcessToken(p, process, access, out):
-    mem.put64(out, p.new_handle(Key("token")))
+    p.putp(out, p.new_handle(Key("token")))
     return 1
 
 
@@ -300,7 +300,7 @@ def GetTokenInformation(p, token, kind, info, size, needed):
 
 @dll(3)
 def CryptAcquireContextA(p, out, container, provider):
-    mem.put64(out, 1)
+    p.putp(out, 1)
     return 1
 
 
@@ -428,7 +428,7 @@ def RegGetValueW(p, h, sub, name, flags, kind, data, size):
     if sub:
         out = p.heap.alloc(8)
         r = RegOpenKeyExW(p, h, sub, 0, 0, out)
-        opened = handle = mem.u64(out)
+        opened = handle = p.getp(out)
         p.heap.free(out)
         if r != ERROR_SUCCESS:
             return r
@@ -459,7 +459,7 @@ class CryptHash:
 
 @dll(5)
 def CryptAcquireContextW(p, out, container, provider, kind, flags):
-    mem.put64(out, 1)
+    p.putp(out, 1)
     return 1
 
 
@@ -468,7 +468,7 @@ def CryptCreateHash(p, prov, algid, key, flags, out):
     if algid not in CALG:
         p.last_error = 0x80090008                            # NTE_BAD_ALGID
         return 0
-    mem.put64(out, p.new_handle(CryptHash(algid)))
+    p.putp(out, p.new_handle(CryptHash(algid)))
     return 1
 
 
@@ -521,7 +521,7 @@ def AllocateAndInitializeSid(p, authority, count, s0, s1, s2, s3, s4, s5, s6, s7
     mem.write(sid + 2, mem.read(authority, 6))
     for k, v in enumerate((s0, s1, s2, s3, s4, s5, s6, s7)[:count]):
         mem.put32(sid + 8 + 4 * k, v)
-    mem.put64(out, sid)
+    p.putp(out, sid)
     return 1
 
 
@@ -553,7 +553,7 @@ def ConvertStringSecurityDescriptorToSecurityDescriptorW(p, text, revision, out,
     sd = p.heap.alloc(40)                                    # an empty descriptor: no rules
     mem.zero(sd, 40)
     mem.put8(sd, 1)
-    mem.put64(out, sd)
+    p.putp(out, sd)
     if size:
         mem.put32(size, 40)
     return 1

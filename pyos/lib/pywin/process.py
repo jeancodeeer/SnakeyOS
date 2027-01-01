@@ -21,13 +21,11 @@ import _thread
 import _kernel
 import time
 from kernel import mm
-from pywin import cpu, mem, pe, dlls, seh
+from pywin import abi, aspace, cpu, mem, pe, dlls, seh
 from pywin.heap import Heap
 from pywin.cpu import RAX, RCX, RDX, R8, R9, RSP
 
-GS_BASE = 0xC0000101
 STACK = 1 << 20
-_native = _thread.allocate_lock()     # one program on the CPU at a time (GS is per CPU)
 
 
 class Exit(Exception):
@@ -46,33 +44,58 @@ class ThreadExit(Exception):
         self.code = code
 
 
+class Missing(Exception):
+    """The program called something PyWin does not have, and cannot go on."""
+
+
+class _RegisterArgs:
+    """x64 variadic arguments that are still in registers and on the stack."""
+
+    def __init__(self, p, i):
+        self.p, self.i = p, i
+
+    def int(self, bits=None):
+        v = self.p.arg(self.i)
+        self.i += 1
+        return v
+
+    def double(self):
+        v = struct.unpack("<d", struct.pack("<Q", self.int()))[0]
+        return v
+
+
 class Thread:
     """One thread of the program: registers, stack and TEB of its own."""
     STILL_ACTIVE = 0x103
 
     def __init__(self, p, tid, stack_size=STACK):
         self.id = tid
-        self.regs = cpu.Registers(p.heap)
         self.pages = max(16, (stack_size + 4095) // 4096)
         self.stack = mm.alloc_contiguous(self.pages)
+        p.space.map(self.stack, self.pages * 4096)
         top = self.stack + self.pages * 4096
-        self.regs.set(RSP, top - 64)
         self.code = Thread.STILL_ACTIVE
         self.done = False
         teb = self.teb = p.heap.alloc(0x2000)
-        mem.put64(teb + 0x08, top)                           # stack top
-        mem.put64(teb + 0x10, self.stack)                    # stack bottom
-        mem.put64(teb + 0x30, teb)                           # pointer to itself
-        mem.put64(teb + 0x40, 4)                             # process id
-        mem.put64(teb + 0x48, tid)                           # thread id
-        mem.put64(teb + 0x60, p.peb)
+        self.regs = cpu.Registers(p.space, teb, p.bits)
+        self.regs.set(RSP, top - 64)
+        self.slots, self.nargs = (), 0               # x86: where the current call's arguments are
+        if p.killed:
+            self.regs.kill()
+        if p.bits == 64:
+            fields = ((0x08, top), (0x10, self.stack), (0x30, teb), (0x40, 4), (0x48, tid), (0x60, p.peb))
+        else:                        # FS:[0] is the chain of exception handlers: empty
+            fields = ((0, 0xFFFFFFFF), (4, top), (8, self.stack), (0x18, teb), (0x20, 4), (0x24, tid),
+                      (0x30, p.peb))
+        for at, value in fields:                     # stack, self, process and thread ids, PEB
+            p.putp(teb + at, value)
         if p.tls_template:                                   # this thread's copy of the TLS data
             start, size, fill = p.tls_template
             block = p.heap.alloc(size + fill + 16)
             mem.write(block, mem.read(start, size))
             slots = p.heap.alloc(64 * 8)
-            mem.put64(slots, block)
-            mem.put64(teb + 0x58, slots)
+            p.putp(slots, block)
+            p.putp(teb + (0x58 if p.bits == 64 else 0x2C), slots)
 
     def wait(self, ms=None):
         """Wait until the thread ends (or ms pass). True if it ended."""
@@ -161,8 +184,13 @@ class Process:
         self.cwd = cwd or (path.rsplit("/", 1)[0] or "/")
         self.argv = [to_windows(path)] + [str(a) for a in args]
         self.ui = ui or Console()
-        self.heap = Heap()
-        self.code = cpu.Switch()
+        self.low = []               # fixed addresses this program holds
+        self.bits = self.image.bits
+        self.ptr = self.bits // 8
+        self.space = aspace.AddressSpace()
+        self.heap = Heap(self.space.map)
+        self.code = cpu.Switch(self.space, self.bits)
+        self._killed = False        # set by the desktop to stop the program
         self.threads = {}           # Python thread id -> Thread
         self.all_threads = []
         self.next_tid = 8
@@ -173,12 +201,11 @@ class Process:
         self.calls = {}             # "dll!function" -> how many times the program called it
         self.recent = []            # the last Windows functions called (to see where a program is)
         self.spent = {}             # "dll!function" -> microseconds spent in it (Python side)
-        self.timing = [0, 0, 0, 0]  # microseconds: waiting for the native lock, in native code,
+        self.timing = [0, 0, 0, 0]  # microseconds: (unused), in native code,
         #                             sleeping to share the CPU, in _dispatch (all of it)
         self.next_handle = 0x100
         self.last_error = 0
         self.exit_code = None
-        self.killed = False         # set by the desktop to stop the program
         self.last_yield = 0
         self.warned = set()
         self.state = {}             # each DLL keeps its own things here
@@ -189,17 +216,28 @@ class Process:
         self._load()
 
     # ---- loading ----
-    @staticmethod
-    def _place(img):
+    @property
+    def killed(self):
+        return self._killed
+
+    @killed.setter
+    def killed(self, value):
+        self._killed = value
+        if value:                                    # also stop threads that are just computing
+            for t in self.all_threads:
+                t.regs.kill()
+
+    def _place(self, img):
         """Memory for an image: (address it runs at, physical address, pages)."""
         pages = (img.size + 4095) // 4096
-        phys = mm.alloc_contiguous(pages)
         if img.can_move():
-            base = phys
+            base = phys = mm.alloc_contiguous(pages)
         else:                                       # it must sit at its own address
-            base = img.image_base
-            for k in range(pages):
-                mm.map_page(base + k * 4096, phys + k * 4096)
+            base = phys = img.image_base
+            if not aspace.claim_low(base, img.size):
+                raise pe.BadExe("este programa solo funciona en la dirección %#x y no está libre" % base)
+            self.low.append(base)
+        self.space.map(base, pages * 4096)
         img.load(base)
         img.data = b""                              # the file's bytes are in place now: free them
         more_heap(16 << 20 if img.size > (4 << 20) else 4 << 20)   # a big program has a big window tree
@@ -208,9 +246,9 @@ class Process:
     def _load(self):
         img = self.image
         self.base, self.phys, self.image_pages = self._place(img)
-        self.peb = self.heap.alloc(0x400)
-        mem.put64(self.peb + 0x10, self.base)                # the program's address
-        mem.put64(self.peb + 0x30, 0x11110000)               # "process heap" handle
+        self.peb = self.heap.alloc(0x800)
+        self.putp(self.peb + (0x10 if self.bits == 64 else 0x08), self.base)     # the program's address
+        self.putp(self.peb + (0x30 if self.bits == 64 else 0x18), 0x11110000)    # "process heap" handle
         tls = self.image.tls(self.base)
         self.tls_template, self.tls_callbacks = None, 0
         if tls:
@@ -220,7 +258,7 @@ class Process:
                 mem.put32(index_at, 0)
         self.main = self.new_thread()
         for dll, name, slot in img.imports(self.base):
-            mem.put64(slot, self.resolve(dll, name))
+            self.putp(slot, self.resolve(dll, name))
 
     def new_thread(self, stack_size=STACK):
         t = Thread(self, self.next_tid, stack_size or STACK)
@@ -258,7 +296,11 @@ class Process:
                 self.killed = True
             except Exception as e:
                 self.ui.write("\nPyWin: un hilo se ha detenido: %s\n" % self.explain(e))
-                t.code = 0xC0000005
+                t.code = e.status() if isinstance(e, cpu.GuestFault) else 0xC0000005
+                if isinstance(e, cpu.GuestFault):          # as on Windows: the whole program dies
+                    if self.exit_request is None:
+                        self.exit_request = t.code
+                    self.killed = True
             finally:
                 t.done = True
                 self.threads.pop(_thread.get_ident(), None)
@@ -271,13 +313,20 @@ class Process:
 
     def _tls_callbacks(self, reason):
         at = self.tls_callbacks
-        while at and mem.u64(at):
-            self.call(mem.u64(at), self.base, reason, 0)
-            at += 8
+        while at and self.getp(at):
+            self.call(self.getp(at), self.base, reason, 0)
+            at += self.ptr
 
-    def _thunk(self, fn, nargs, label):
-        n, addr = self.code.new_thunk()
-        self.handlers[n] = (fn, nargs, label)
+    def _thunk(self, fn, nargs, label, x86=None, cdecl=False):
+        """An address the program can call for fn(p, ...); see abi.py."""
+        layout, pop, wide = None, 0, False
+        if self.bits == 32:
+            sig, _, ret = (x86 or "w" * nargs).partition(":")
+            layout, wide = (abi.offsets(sig), abi.slots(sig), sig), ret == "q"
+            if not cdecl:
+                pop = 4 * layout[1]
+        n, addr = self.code.new_thunk(pop)
+        self.handlers[n] = (fn, nargs, label, layout, wide)
         return n, addr
 
     def resolve(self, dll, name):
@@ -296,13 +345,15 @@ class Process:
                 if addr:
                     self.bound[key] = addr
                     return addr
-        if found is None:
-            addr = self._thunk(None, 0, "%s!%s" % key)[1]
+        if found is None:                                 # calling it says so (see _dispatch)
+            addr = self._thunk(None, 0, "%s!%s" % key, cdecl=key[0] == "msvcrt")[1]
         elif found[0] == "data":                          # a variable, not a function
             addr = self.heap.alloc(max(16, found[1]))
             mem.put64(addr, found[2])
         else:
-            addr = self._thunk(found[0], found[1], "%s!%s" % key)[1]
+            m = dlls.module(dll)
+            x86, cdecl = m.x86.get(name, (None, False))
+            addr = self._thunk(found[0], found[1], "%s!%s" % key, x86, cdecl or m.cdecl)[1]
         self.bound[key] = addr
         return addr
 
@@ -342,12 +393,15 @@ class Process:
         if path is None:
             return None
         img = pe.Image(pe.read_file(path))
+        if img.bits != self.bits:
+            self.warn("%s es de %d bits y el programa de %d" % (path, img.bits, self.bits))
+            return None
         base, phys, pages = self._place(img)
         lib = Module(key, path, img, base, phys, pages)
         self.libraries[key] = lib                        # before its imports: DLLs may need each other
         lib.exports = img.exports(base)
         for dll, fname, slot in img.imports(base):
-            mem.put64(slot, self.resolve(dll, fname))
+            self.putp(slot, self.resolve(dll, fname))
         self.load_order.append(lib)                      # after the DLLs it needs
         if init_now:
             self.init_libraries()
@@ -391,7 +445,7 @@ class Process:
         except Exception as e:
             self.ui.write("\nPyWin: el programa se ha detenido: %s\n" % self.explain(e))
             self.log_exception(e)
-            code = 0xC0000005
+            code = e.status() if isinstance(e, cpu.GuestFault) else 0xC0000005
         finally:
             self.main.done = True
             self.killed = True                               # the other threads stop too
@@ -419,6 +473,7 @@ class Process:
         args = getattr(e, "args", ())
         if len(args) >= 3 and isinstance(args[2], int):
             rip = args[2]
+            e = args[0]
             where = ("en %s+%#x" % (self.path.rsplit("/", 1)[-1], rip - self.base)
                      if self.base <= rip < self.base + self.image.size else "en %#x" % rip)
             return "%s %s" % (e, where)
@@ -426,20 +481,14 @@ class Process:
 
     def _native(self):
         """Run the program until it calls a thunk; returns that thunk's number."""
-        t = self.thread()
-        t0 = time.ticks_us()
-        with _native:
-            t1 = time.ticks_us()
-            self.code.use(t.regs)
-            old = _kernel.rdmsr(GS_BASE)
-            _kernel.wrmsr(GS_BASE, t.teb)
-            try:
-                return _kernel.call(self.code.base)
-            finally:
-                _kernel.wrmsr(GS_BASE, old)
-                t2 = time.ticks_us()
-                self.timing[0] += time.ticks_diff(t1, t0)          # waiting for another thread
-                self.timing[1] += time.ticks_diff(t2, t1)          # running the program's own code
+        t1 = time.ticks_us()
+        try:
+            n = self.code.run(self.thread().regs)
+        finally:
+            self.timing[1] += time.ticks_diff(time.ticks_us(), t1)   # running the program's own code
+        if n is None:
+            raise Exit(self.exit_request if self.exit_request is not None else 1)
+        return n
 
     def call(self, addr, *args):
         """Call a function inside the program and return what it returns.
@@ -452,21 +501,28 @@ class Process:
         s = self.regs
         saved = s.save()
         rsp = (s.get(RSP) - 256) & ~15                       # below whatever is on the stack
-        extra = args[4:]
-        frame = ((rsp - 8 - 32 - 8 * len(extra)) & ~15) - 8  # 8 mod 16, as after a `call`
-        mem.put64(frame, self.code.thunk_base + self._ret * cpu.THUNK_SIZE)     # where it returns
-        for k, v in enumerate(extra):
-            mem.put64(frame + 0x28 + 8 * k, v)
-        mem.put64(frame - 8, addr)                           # `enter` ends with ret -> addr
-        s.set(RSP, frame - 8)
-        for reg, v in zip((RCX, RDX, R8, R9), args):
-            s.set(reg, v)
+        back = self.code.thunk_base + self._ret * cpu.THUNK_SIZE     # where it returns
+        if self.bits == 64:
+            extra = args[4:]
+            frame = ((rsp - 8 - 32 - 8 * len(extra)) & ~15) - 8  # 8 mod 16, as after a `call`
+            mem.put64(frame, back)
+            for k, v in enumerate(extra):
+                mem.put64(frame + 0x28 + 8 * k, v)
+            for reg, v in zip((RCX, RDX, R8, R9), args):
+                s.set(reg, v)
+        else:                                                # every argument on the stack
+            frame = ((rsp - 4 * len(args)) & ~15) - 4
+            mem.put32(frame, back)
+            for k, v in enumerate(args):
+                mem.put32(frame + 4 + 4 * k, v)
+        s.set(RSP, frame)
+        s.put(cpu.RIP, addr)
         try:
             while True:
                 try:
                     n = self._native()
                     if n == self._ret:
-                        return s.get(RAX)
+                        return s.get(RAX) & (0xFFFFFFFF if self.bits == 32 else 0xFFFFFFFFFFFFFFFF)
                     t0 = time.ticks_us()
                     self._dispatch(n)
                     self.timing[3] += time.ticks_diff(time.ticks_us(), t0)
@@ -481,54 +537,127 @@ class Process:
         if self.killed:
             raise Exit(self.exit_request if self.exit_request is not None else 1)
         self._share_cpu()
-        fn, nargs, label = self.handlers[n]
+        fn, nargs, label, layout, wide = self.handlers[n]
         self.calls[label] = self.calls.get(label, 0) + 1        # for `stats()`: what the program uses most
         recent = self.recent
         recent.append(label)
         if len(recent) > 64:
             del recent[:32]
-        s = self.regs
+        t = self.thread()
+        s = t.regs
+        if layout is not None:
+            t.slots, t.nargs = layout, nargs
         if _trace_on():
             _debug("%s(%s)" % (label, ", ".join(_show(self.arg(i)) for i in range(min(nargs, 6)))))
         t0 = time.ticks_us()
         if fn is None:
+            if self.bits == 32 and not label.startswith("msvcrt!"):
+                # without knowing its arguments the stack cannot be put right
+                raise Missing("PyWin no tiene la función %s, que este programa de 32 bits necesita" % label)
             self.warn("falta %s (devuelve 0)" % label)
             result = 0
-        else:
+        elif self.bits == 64:
             result = fn(self, *[self.arg(i) for i in range(nargs)])
+        else:
+            result = fn(self, *self._args32())
         self.spent[label] = self.spent.get(label, 0) + time.ticks_diff(time.ticks_us(), t0)
         if isinstance(result, float):
+            if self.bits == 32:
+                abi.x87_push(s.ctx + cpu.FXSAVE, result)
+                return
             s.set_double(0, result)
             result = 0
-        s.set(RAX, int(result or 0))     # `enter` then returns to the program's call
+        result = int(result or 0)
+        if self.bits == 32:
+            if wide:
+                s.set(RDX, (result >> 32) & 0xFFFFFFFF)
+            result &= 0xFFFFFFFF
+        s.set(RAX, result)               # the thunk's `ret` goes back to the program
 
     def _share_cpu(self):
-        """Program code keeps Python's turn while it runs. Every 25 ms of it,
-        sleep a moment at a Windows call so the desktop (and the mouse and
-        the keyboard) can get on with their work."""
-        import time
+        """Program code is preempted like any thread; this only lets the
+        desktop run sooner when a program calls Windows in a tight loop."""
         now = time.ticks_ms()
         if time.ticks_diff(now, self.last_yield) >= 25:
             t0 = time.ticks_us()
-            time.sleep_ms(6)
+            time.sleep_ms(1)
             self.last_yield = time.ticks_ms()
             self.timing[2] += time.ticks_diff(time.ticks_us(), t0)
 
     # ---- helpers for the DLLs ----
+    def _args32(self):
+        t = self.thread()
+        at = t.regs.get(RSP) + 4
+        offs, _, sig = t.slots
+        return [mem.u64(at + o) if c == "q" else mem.u32(at + o) for o, c in zip(offs, sig)]
+
+    def _arg_at(self, i):
+        """x86: the stack address of argument i; past the declared ones, the variadic ones."""
+        t = self.thread()
+        offs, total, _ = t.slots
+        o = offs[i] if i < len(offs) else 4 * (total + i - t.nargs)
+        return t.regs.get(RSP) + 4 + o
+
+    def getp(self, addr):
+        """A pointer-size value of the program's memory."""
+        return mem.u64(addr) if self.ptr == 8 else mem.u32(addr)
+
+    def putp(self, addr, v):
+        if self.ptr == 8:
+            mem.put64(addr, v)
+        else:
+            mem.put32(addr, v)
+
+    def environment(self):
+        """This program's environment variables (names in upper case)."""
+        env = self.state.get("environment")
+        if env is None:
+            from pywin import winpaths
+            env = self.state["environment"] = winpaths.environment()
+            env["PROCESSOR_ARCHITECTURE"] = "AMD64" if self.bits == 64 else "x86"
+        return env
+
+    def signed(self, v):
+        bit = 1 << (self.bits - 1)
+        return ((v & (2 * bit - 1)) ^ bit) - bit
+
+    def handle(self, v):
+        """A handle argument, with x86's pseudo-handles widened to their 64-bit values."""
+        if self.bits == 32 and v >= 0xFFFFFFF0:
+            return v | 0xFFFFFFFF00000000
+        return v
+
+    def va(self, va_list):
+        return abi.VaList(self, va_list)
+
+    def varargs(self, i):
+        """The variadic arguments from argument i on, as a VaList."""
+        if self.bits == 32:
+            return abi.VaList(self, self._arg_at(i))
+        return _RegisterArgs(self, i)
+
     def arg(self, i):
-        """Argument i of the Windows call being handled (Windows x64 rules)."""
+        """Argument i of the Windows call being handled."""
+        if self.bits == 32:
+            at = self._arg_at(i)
+            sig = self.thread().slots[2]
+            return mem.u64(at) if i < len(sig) and sig[i] == "q" else mem.u32(at)
         if i < 4:
             return self.regs.get((RCX, RDX, R8, R9)[i])
         return mem.u64(self.regs.get(RSP) + 8 + 8 * i)
 
     def arg_double(self, i):
         """Argument i when it is a double: in XMM i, or on the stack after the 4th."""
+        if self.bits == 32:
+            return struct.unpack("<d", mem.read(self._arg_at(i), 8))[0]
         if i < 4:
             return self.regs.get_double(i)
         return struct.unpack("<d", mem.read(self.regs.get(RSP) + 8 + 8 * i, 8))[0]
 
     def arg_float(self, i):
         """Argument i when it is a float (32 bits)."""
+        if self.bits == 32:
+            return struct.unpack("<f", mem.read(self._arg_at(i), 4))[0]
         if i < 4:
             return self.regs.get_float(i)
         return struct.unpack("<f", mem.read(self.regs.get(RSP) + 8 + 8 * i, 4))[0]
@@ -578,17 +707,23 @@ class Process:
                 obj.close()
             except Exception:
                 pass
+        self.code, code = None, self.code
+        running = [t for t in self.all_threads if not t.done]
+        if running:          # still inside a Windows call: its memory must not be reused
+            self.warn("%d hilos no terminaron; su memoria no se libera" % len(running))
+            return
         self.heap.destroy()
-        self.code.free()
-        self.code = None
+        code.free()
         for t in self.all_threads:
             mm.free_contiguous(t.stack, t.pages)
+            t.regs.free()
         for base, phys, pages in [(self.base, self.phys, self.image_pages)] + \
                 [(m.base, m.phys, m.pages) for m in self.libraries.values()]:
-            if base != phys:
-                for k in range(pages):
-                    mm.unmap_page(base + k * 4096)
-            mm.free_contiguous(phys, pages)
+            if base in self.low:
+                aspace.release_low(base)
+            else:
+                mm.free_contiguous(phys, pages)
+        self.space.free()
 
 
 def _show(v):

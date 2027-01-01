@@ -11,9 +11,10 @@ struct Thread {
     tls: u64,
     ticks: u64,
     switches: u64,
+    guest: u64,
 }
 
-const EMPTY: Thread = Thread { sp: 0, top: 0, tls: 0, ticks: 0, switches: 0 };
+const EMPTY: Thread = Thread { sp: 0, top: 0, tls: 0, ticks: 0, switches: 0, guest: 0 };
 static mut THREADS: [Thread; MAX_THREADS] = [EMPTY; MAX_THREADS];
 static mut CURRENT: usize = 0;
 static mut LIVE_MASK: u32 = 1;
@@ -132,8 +133,15 @@ unsafe fn switch_to(next: usize) {
     t[next].switches += 1;
     CURRENT = next;
     SLICE_LEFT = SLICE;
+    #[cfg(target_arch = "x86_64")]
+    crate::guest::on_switch(t[next].guest);
     rk_switch_stacks(&mut t[cur].sp, t[next].sp);
+    #[cfg(target_arch = "x86_64")]
+    crate::guest::on_switch(t[cur].guest);
 }
+
+/// The guest context (guest.rs) the current thread is running, or 0.
+pub unsafe fn set_guest(ctx: u64) { table()[CURRENT].guest = ctx; }
 
 pub unsafe fn reset(main_stack_top: u64) {
     let t = table();
@@ -205,7 +213,7 @@ pub unsafe fn rk_thread_create(entry: u64, arg: u64, stack: u64, size: u64) -> i
         frame.add(11).write(thread_trampoline as *const () as u64);
         frame
     };
-    table()[i] = Thread { sp: frame as u64, top, tls: 0, ticks: 0, switches: 0 };
+    table()[i] = Thread { sp: frame as u64, top, tls: 0, ticks: 0, switches: 0, guest: 0 };
     let bit = 1u32 << i;
     LIVE_MASK |= bit;
     RUNNABLE_MASK |= bit;

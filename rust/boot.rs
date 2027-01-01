@@ -92,6 +92,7 @@ long_mode:
     movw %ax, boot_gdt_tss+2
     shrq $16, %rax
     movb %al, boot_gdt_tss+4
+    movb %ah, boot_gdt_tss+7             /* base bits 24..31 */
     movw $0x18, %ax
     ltr %ax
     movl %ebp, %edi
@@ -108,8 +109,11 @@ boot_gdt:
 boot_gdt_tss:                           /* 0x18: TSS; its address is set at boot */
     .quad 0x0000890000000067
     .quad 0
+    .quad 0x00CFFA000000FFFF            /* 0x28: guest 32-bit code      */
+    .quad 0x00CFF2000000FFFF            /* 0x30: guest data             */
+    .quad 0x00AFFA000000FFFF            /* 0x38: guest 64-bit code      */
 boot_gdt_ptr:
-    .word 39
+    .word 63
     .long boot_gdt
     .long 0
 
@@ -140,8 +144,12 @@ boot_tss:   .skip 104
 isr_common:
     pushq %rax
     pushq %rcx
-    movq 56(%rsp), %rax                 /* the interrupted %rsp         */
-    subq $200, %rax                     /* red zone + 7 words + %rax, %rcx */
+    cmpq $0x08, 40(%rsp)                /* a guest's %rsp is never used */
+    je 3f
+    movq guest_kstack(%rip), %rax
+    jmp 4f
+3:  movq 56(%rsp), %rax                 /* the interrupted %rsp         */
+4:  subq $200, %rax                     /* red zone + 7 words + %rax, %rcx */
     andq $-16, %rax
     movq 0(%rsp), %rcx
     movq %rcx, 0(%rax)                  /* %rcx                         */

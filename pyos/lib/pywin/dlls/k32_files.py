@@ -179,7 +179,7 @@ def GetFullPathNameW(p, name, size, buf, filepart):
         return len(full) + 1
     mem.put_wstr(buf, full)
     if filepart:
-        mem.put64(filepart, buf + 2 * (full.rfind("\\") + 1))
+        p.putp(filepart, buf + 2 * (full.rfind("\\") + 1))
     return len(full)
 
 
@@ -295,18 +295,22 @@ class Search:
         pass
 
 
-def _fill_find_data(out, folder, name):
+def _fill_find_data(out, folder, name, wide):
+    """WIN32_FIND_DATAW is 592 bytes, the A structure 320."""
     try:
         st = os.stat(folder.rstrip("/") + "/" + name)
     except OSError:
         st = (0x8000, 0, 0, 0, 0, 0, 0, 0, 0)
     ft = filetime(st[8])
-    mem.zero(out, 592)
+    mem.zero(out, 592 if wide else 320)
     mem.write(out, struct.pack("<IQQQII", _attrs(st), ft, ft, ft, 0, st[6] & 0xFFFFFFFF))
-    mem.put_wstr(out + 44, name[:259])
+    if wide:
+        mem.put_wstr(out + 44, name[:259])
+    else:
+        mem.write(out + 44, name.encode()[:259] + b"\0")
 
 
-def _find_first(p, pattern, out):
+def _find_first(p, pattern, out, wide=True):
     try:
         host = p.host_path(pattern)
     except OSError:
@@ -327,7 +331,7 @@ def _find_first(p, pattern, out):
     if not names:
         p.last_error = ERROR_FILE_NOT_FOUND
         return INVALID
-    _fill_find_data(out, folder, names[0])
+    _fill_find_data(out, folder, names[0], wide)
     return p.new_handle(Search(folder, names[1:]))
 
 
@@ -338,12 +342,7 @@ def FindFirstFileW(p, pattern, out):
 
 @dll(2)
 def FindFirstFileA(p, pattern, out):
-    h = _find_first(p, mem.cstr(pattern), out)
-    if h != INVALID:                                      # the A structure has a byte name
-        name = mem.wstr(out + 44)
-        mem.zero(out + 44, 260)
-        mem.put_cstr(out + 44, name[:259])
-    return h
+    return _find_first(p, mem.cstr(pattern), out, False)
 
 
 @dll(6)
@@ -356,7 +355,16 @@ def FindNextFileW(p, h, out):
     s = p.handles.get(h)
     if not isinstance(s, Search) or not s.names:
         return _fail(p, ERROR_NO_MORE_FILES)
-    _fill_find_data(out, s.folder, s.names.pop(0))
+    _fill_find_data(out, s.folder, s.names.pop(0), True)
+    return 1
+
+
+@dll(2)
+def FindNextFileA(p, h, out):
+    s = p.handles.get(h)
+    if not isinstance(s, Search) or not s.names:
+        return _fail(p, ERROR_NO_MORE_FILES)
+    _fill_find_data(out, s.folder, s.names.pop(0), False)
     return 1
 
 

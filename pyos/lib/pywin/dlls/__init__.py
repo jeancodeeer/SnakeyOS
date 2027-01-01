@@ -19,10 +19,14 @@ class Dll:
         self.name = name
         self.functions = {}       # name -> (python function, number of arguments)
         self.variables = {}       # name -> (size in bytes, first value)
+        self.x86 = {}             # name -> (32-bit signature or None, cdecl); see pywin/abi.py
+        self.cdecl = name in ("msvcrt", "ntdll_c")
 
-    def __call__(self, nargs=0, name=None):
+    def __call__(self, nargs=0, name=None, x86=None, cdecl=False):
         def add(fn):
             self.functions[name or fn.__name__] = (fn, nargs)
+            if x86 or cdecl:
+                self.x86[name or fn.__name__] = (x86, cdecl)
             return fn
         return add
 
@@ -31,6 +35,8 @@ class Dll:
 
     def alias(self, new, old):
         self.functions[new] = self.functions[old]
+        if old in self.x86:
+            self.x86[new] = self.x86[old]
 
 
 # DLL names that are served by another one

@@ -1,4 +1,4 @@
-# The Windows .exe format (PE32+, 64-bit), read in Python.
+# The Windows .exe format (PE32 and PE32+: x86 and x64), read in Python.
 #
 #   img = pe.Image(open("hola.exe", "rb").read())
 #   img.entry, img.image_base, img.size, img.sections, img.console
@@ -58,17 +58,24 @@ class Image:
         machine, nsections = struct.unpack_from("<HH", data, pe + 4)
         opt_size, self.characteristics = struct.unpack_from("<HH", data, pe + 20)
         opt = pe + 24
-        if machine != 0x8664 or struct.unpack_from("<H", data, opt)[0] != 0x20B:
-            raise BadExe("only 64-bit (x64) programs are supported")
+        magic = struct.unpack_from("<H", data, opt)[0]
+        if (machine, magic) == (0x8664, 0x20B):
+            self.bits = 64
+        elif (machine, magic) == (0x14C, 0x10B):
+            self.bits = 32
+        else:
+            raise BadExe("solo se admiten programas x86 y x64 (este es para la máquina %#x)" % machine)
         self.entry = struct.unpack_from("<I", data, opt + 16)[0]
-        self.image_base = struct.unpack_from("<Q", data, opt + 24)[0]
+        wide = self.bits == 64
+        self.image_base = struct.unpack_from("<Q" if wide else "<I", data, opt + (24 if wide else 28))[0]
         self.size = struct.unpack_from("<I", data, opt + 56)[0]
         self.header_size = struct.unpack_from("<I", data, opt + 60)[0]
         self.subsystem = struct.unpack_from("<H", data, opt + 68)[0]
         self.console = self.subsystem == 3            # 2 = windows (GUI), 3 = console
         self.is_dll = bool(self.characteristics & 0x2000)
-        count = struct.unpack_from("<I", data, opt + 108)[0]
-        self.dirs = [struct.unpack_from("<II", data, opt + 112 + 8 * i) for i in range(min(count, 16))]
+        at = opt + (108 if wide else 92)
+        count = struct.unpack_from("<I", data, at)[0]
+        self.dirs = [struct.unpack_from("<II", data, at + 4 + 8 * i) for i in range(min(count, 16))]
         first = opt + opt_size
         if not 0 < self.size <= MAX_IMAGE or nsections > MAX_SECTIONS or first + 40 * nsections > len(data):
             raise BadExe("damaged header (sizes out of range)")
@@ -140,20 +147,22 @@ class Image:
         if not size:
             return out
         d = rva
+        n = self.bits // 8
+        get = mem.u64 if n == 8 else mem.u32
         while self.inside(d, 20) and mem.u32(base + d + 12) and len(out) < MAX_NAMES:
             names, slots = mem.u32(base + d), mem.u32(base + d + 16)
             dll = self._text(base, mem.u32(base + d + 12)).lower()
             names = names or slots
             k = 0
-            while self.inside(names + 8 * k, 8) and self.inside(slots + 8 * k, 8) and len(out) < MAX_NAMES:
-                entry = mem.u64(base + names + 8 * k)
+            while self.inside(names + n * k, n) and self.inside(slots + n * k, n) and len(out) < MAX_NAMES:
+                entry = get(base + names + n * k)
                 if not entry:
                     break
-                if entry >> 63:
+                if entry >> (self.bits - 1):
                     name = "#%d" % (entry & 0xFFFF)             # imported by number
                 else:
                     name = self._text(base, (entry & 0x7FFFFFFF) + 2)
-                out.append((dll, name, base + slots + 8 * k))
+                out.append((dll, name, base + slots + n * k))
                 k += 1
             d += 20
         return out
@@ -207,13 +216,21 @@ class Image:
         """imports(), read straight from the file (for a look before running it)."""
         import uctypes
         buf = self._unpacked()
-        return self.imports(uctypes.addressof(buf))
+        region = mem.allow(uctypes.addressof(buf), len(buf))       # our own buffer
+        try:
+            return self.imports(uctypes.addressof(buf))
+        finally:
+            mem.disallow(region)
 
     def file_exports(self):
         """The names a DLL file offers, without loading it."""
         import uctypes
         buf = self._unpacked()
-        return set(self.exports(uctypes.addressof(buf)))
+        region = mem.allow(uctypes.addressof(buf), len(buf))
+        try:
+            return set(self.exports(uctypes.addressof(buf)))
+        finally:
+            mem.disallow(region)
 
     def resource(self, base, kind, name):
         """(address, size) of a resource (a menu, a dialog, strings...) or None.
@@ -274,4 +291,6 @@ class Image:
         if not size or not self.inside(rva, 40):
             return None
         d = base + rva
+        if self.bits == 32:
+            return mem.u32(d), mem.u32(d + 4), mem.u32(d + 8), mem.u32(d + 12), mem.u32(d + 16)
         return mem.u64(d), mem.u64(d + 8), mem.u64(d + 16), mem.u64(d + 24), mem.u32(d + 32)
