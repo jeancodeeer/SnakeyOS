@@ -123,6 +123,13 @@ def main():
                   "    r = wm.wm.launch('recortes').app\n"
                   "    r.start('screen'); r.pending = 0; r.tick(1)\n"
                   "    import os; ok['recortes'] = r.path is not None and os.stat(r.path)[6] > 3000000\n"
+                  "    sh = wm.wm.launch('terminal').app.s.shell\n"
+                  "    o = sh.output('cd /tmp; echo hola > t1.sh; cat t1.sh | tr a-z A-Z; ls t1.*')\n"
+                  "    ok['terminal'] = o == 'HOLA\\nt1.sh\\n' and sh.run('rm -r /lib') == 1\n"
+                  "    open('/disk/t.py', 'w').close()\n"
+                  "    w = wm.wm.launch('editor', '/disk/t.py'); a = w.app; a._insert('def f():\\n    pass')\n"
+                  "    a.draw(w.surf); ok['editor'] = a._do_undo() and a.lines == [''] and a._do_undo(True) and len(a.lines) == 2\n"
+                  "    a.modified = False\n"
                   "    result.append(ok)\n"
                   "wm.SCRIPT.append((23000, use_apps))\n"
                   "wm.SCRIPT.append((26000, lambda: setattr(wm.wm, 'running', False)))\n" % port)
@@ -151,7 +158,7 @@ def main():
         out = m.cmd("[l for l in log.lines() if 'desktop:' in l]")
         check("no app raised an error", out.strip().endswith("[]"), out)
         out = m.cmd("result[1] if len(result) > 1 else None")
-        for app in ("bloc", "escritor", "solitario", "calendario", "recortes"):
+        for app in ("bloc", "escritor", "solitario", "calendario", "recortes", "terminal", "editor"):
             check("%s works (not only opens)" % app, "'%s': True" % app in out, out)
         out = m.cmd("len(opened), [n for n, ok in opened if not ok]")
         check("... all of them (built in and the .py apps in /apps)", "[])" in out and int(out.split("(")[-1].split(",")[0]) >= 25, out)
