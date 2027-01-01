@@ -5,7 +5,7 @@ import pygame
 from urllib.parse import urljoin, urlsplit, urlencode, quote_plus
 from browser import html, css, layout
 
-USER_AGENT = "SnakeyOS-Navegador/1.0 (PyKernel; Python; sin JavaScript)"
+USER_AGENT = "SnakeyOS-Navegador/1.0 (PyKernel; Python)"
 # what page scripts read in navigator.userAgent: the usual shape, so their browser checks
 # (regular expressions written for real browsers) behave
 JS_USER_AGENT = "Mozilla/5.0 (X11; SnakeyOS x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 SnakeyOS/1.0"
@@ -24,51 +24,24 @@ def font():
     return _font
 
 
-ABOUT = {
-    "about:home": """<html><head><title>Inicio</title><style>
-body { font-family: sans-serif; margin: 24px; background: #f4f6fa }
-h1 { color: #1d3d78 } .box { background: white; border: 1px solid #c8d0e0; padding: 12px; margin-bottom: 16px }
-a { color: #2456b8 }
-</style></head><body>
-<h1>SnakeyOS Navegador</h1>
-<form action="https://www.google.com/search" method="get" class="box"><b>Google</b>
-<input type="text" name="q" size="40"> <input type="submit" value="Buscar"></form>
-<form action="https://www.youtube.com/results" method="get" class="box"><b>YouTube</b>
-<input type="text" name="search_query" size="40"> <input type="submit" value="Buscar videos"></form>
-<p>Escribe en la barra de direcciones para buscar en Google. HTML, CSS, imagenes (PNG, BMP, GIF, JPEG),
-formularios, pestanas, marcadores, historial y descargas. No ejecuta JavaScript: Google y YouTube se muestran
-en una version sencilla hecha por el navegador (los videos no se reproducen).</p>
-<div class="box"><b>Sitios:</b><ul>
-<li><a href="https://www.google.com/">Google</a> - <a href="https://www.youtube.com/">YouTube</a></li>
-<li><a href="https://example.com/">example.com</a></li>
-<li><a href="https://en.wikipedia.org/wiki/Python_(programming_language)">Wikipedia: Python</a></li>
-<li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo Lite (busqueda sin JavaScript)</a></li>
-<li><a href="https://text.npr.org/">NPR solo texto</a></li>
-<li><a href="https://lite.cnn.com/">CNN Lite</a></li>
-<li><a href="file:///lib/browser/README.html">Como funciona este navegador</a></li>
-</ul></div>
-<div class="box"><b>Atajos:</b> Ctrl+L barra de direcciones, Ctrl+T pestana nueva, Ctrl+W cerrar pestana,
-Ctrl+D marcador, Ctrl+F buscar, Ctrl+U ver codigo, Alt+Izq atras, F5 recargar, Inicio/Fin, RePag/AvPag.</div>
-<p><a href="about:bookmarks">Marcadores</a> - <a href="about:history">Historial</a></p>
-</body></html>""",
-}
+class Cancelled(Exception):
+    """The user pressed Stop."""
 
 
 class Response:
-    def __init__(self, url, status, ctype, body, error=None):
+    def __init__(self, url, status, ctype, body, error=None, tls=None):
         self.url, self.status, self.ctype, self.body, self.error = url, status, ctype, body, error
+        self.tls = tls              # HTTPS: {"version", "cipher", "cert", "verified"}
 
 
-def fetch(url, data=None, method="GET", extra_headers=None):
+def fetch(url, data=None, method="GET", extra_headers=None, progress=None):
     """Bytes of a URL: http, https, file, about, data."""
     if url.startswith("about:"):
-        if url in ABOUT:
-            return Response(url, 200, "text/html", ABOUT[url].encode())
         from browser import store
         page = store.about_page(url)
         if page:
             return Response(url, 200, "text/html", page.encode())
-        return Response(url, 404, "text/html", b"<h1>No existe</h1>")
+        return Response(url, 404, "text/html", b"<title>No existe</title><h1>No existe</h1>")
     if url.startswith("data:"):
         import binascii
         head, _, payload = url[5:].partition(",")
@@ -109,6 +82,7 @@ def fetch(url, data=None, method="GET", extra_headers=None):
             if k.lower() not in ("host", "content-length", "cookie", "connection"):
                 headers[k] = v
     req = request.Request(url, data, headers, method)
+    req.progress = progress
     try:
         r = request.urlopen(req, timeout=30)
         body = r.read()
@@ -125,12 +99,15 @@ def fetch(url, data=None, method="GET", extra_headers=None):
                     return fetch(url, data, method)
                 finally:
                     fetch.retrying = False
-        return Response(final, r.status, (r.getheader("content-type") or "text/html"), body[:MAX_BYTES])
+        return Response(final, r.status, (r.getheader("content-type") or "text/html"), body[:MAX_BYTES],
+                        tls=getattr(r, "tls", None))
     except request.HTTPError as e:
         return Response(url, e.code, (e.headers.get("content-type") if e.headers else "text/html") or "text/html",
                         e.read() or ("<h1>Error %d</h1>" % e.code).encode())
+    except Cancelled:
+        raise
     except Exception as e:
-        msg = "<h1>No se pudo cargar la pagina</h1><p>%s</p><p><code>%s</code></p>" % (url, html_escape(repr(e)))
+        msg = "<h1>No se pudo cargar la página</h1><p>%s</p><p><code>%s</code></p>" % (url, html_escape(repr(e)))
         return Response(url, 0, "text/html", msg.encode(), repr(e))
 
 
@@ -193,6 +170,12 @@ class Page:
         self.navigate_to = None            # a script asked to go to this URL
         self.pending_submit = None         # a script submitted this form
         self.alert = None                  # a script's alert() text, to show
+        self.progress = 0.05               # 0..1 while loading, for the address bar
+        self.cancelled = False
+        self.net_error = None              # why the server could not be reached
+        self.tls = None
+        self.download = None               # the file this address was saved to
+        self.zoom = 1.0                    # text zoom
         self.scroll_request = None         # a script asked to scroll here (scrollIntoView)
 
     def resolve(self, href):
@@ -218,11 +201,34 @@ class Page:
         except Exception:
             pass
 
+    def cancel(self):
+        """Stop loading: what has arrived stays."""
+        self.cancelled = True
+        self.loading = False
+        self.status = "detenido"
+        if self.doc is None:
+            self.doc = html.parse("<title>Detenido</title><p>Se detuvo la carga de esta página.</p>")
+            self.sheets = []
+            self.relayout()
+        self._changed()
+
+    def _progress(self, done, total):
+        if self.cancelled:
+            raise Cancelled()
+        if total:
+            self.progress = 0.1 + 0.5 * min(1.0, done / total)
+
     def _load(self, data, method):
         try:
-            r = fetch(self.url, data, method)
+            r = fetch(self.url, data, method, progress=self._progress)
+            if self.cancelled:
+                return
             self.url = r.url
             self.error = r.error
+            self.tls = r.tls
+            self.progress = 0.65
+            if r.status == 0:
+                self.net_error = r.error or "error de red"
             ctype = r.ctype.lower()
             if ctype.startswith("image/"):
                 self._show_image(r)
@@ -254,13 +260,19 @@ class Page:
                 self.title = " ".join(t.text_content().split())[:80] or self.url
             else:
                 self.title = self.url
+            self.progress = 0.75
             self.collect_sheets()
+            if self.cancelled:
+                return
             self.relayout()
+            self.progress = 0.9
             self.status = "listo"
             self.loading = False
             self._changed()
             self._run_scripts()
             self._load_images()
+        except Cancelled:
+            pass
         except Exception as e:
             import sys
             sys.print_exception(e)
@@ -383,13 +395,28 @@ class Page:
             os.mkdir(folder)
         except OSError:
             pass
+        name = "".join(c for c in name if c not in '/\\:*?"<>|')[-80:] or "descarga"
+        stem, dot, ext = name.rpartition(".")
+        if not dot:
+            stem, ext = name, ""
+        n, path = 1, folder + "/" + name
+        while True:                                    # never over a file that is there
+            try:
+                os.stat(path)
+            except OSError:
+                break
+            n += 1
+            path = "%s/%s (%d)%s%s" % (folder, stem, n, dot, ext)
         try:
-            with open(folder + "/" + name, "wb") as f:
+            with open(path, "wb") as f:
                 f.write(r.body)
-            msg = "Guardado en %s/%s (%d bytes, %s)" % (folder, name, len(r.body), r.ctype)
+            msg = "Guardado en %s (%d bytes)" % (path, len(r.body))
+            self.download = path
+            from browser import store
+            store.add_download(path.rsplit("/", 1)[-1], path, len(r.body), r.url)
         except OSError as e:
             msg = "No se pudo guardar: %s" % e
-        self.doc = html.parse("<h1>Descarga</h1><p>%s</p>" % html_escape(msg))
+        self.doc = html.parse('<h1>Descarga</h1><p>%s</p><p><a href="about:downloads">Ver las descargas</a></p>' % html_escape(msg))
         self.sheets = []
         self.title = name
         self.relayout()
@@ -412,6 +439,8 @@ class Page:
         from imaging import load
         changed = 0
         for i, url in enumerate(seen[:40]):
+            if self.cancelled:
+                break
             self.status = "imagenes %d/%d" % (i + 1, len(seen))
             self._changed()
             try:
@@ -441,6 +470,7 @@ class Page:
         if self.doc is None:
             return
         css.compute(self.doc, self.sheets, self.width)
+        layout.zoom = self.zoom
         self.layout = layout.Layout(self, self.width).run(self.doc)
         self.forms = list(self.doc.iter("form"))
 
@@ -512,7 +542,7 @@ class Page:
         return action.split("?")[0] + "?" + query, None, "GET"
 
     # ---- painting ----
-    def paint(self, surf, scroll, area, focus=None, find=None):
+    def paint(self, surf, scroll, area, focus=None, marks=None):
         """Draw the page into surf at area (x, y, w, h), scrolled by `scroll` px."""
         ax, ay, aw, ah = area
         lay = self.layout
@@ -535,14 +565,15 @@ class Page:
                     _fill(surf, bg, x, y, it.w, it.h, area)
                 if y < ay or y + it.h > ay + ah + 16:
                     continue
+                if marks:                                  # found words and the selection
+                    for x0, x1, col in marks.get(id(it), ()):
+                        _fill(surf, col, ax + x0, y, x1 - x0, it.h, area)
                 img = _render(it.data, it.color, sc)
                 surf.blit(img, (x, y))
                 if under or (it.href and False):
                     _fill(surf, it.color, x, y + it.h - 2, it.w, 1, area)
                 if strike:
                     _fill(surf, it.color, x, y + it.h // 2, it.w, 1, area)
-                if find and find.lower() in it.data.lower():
-                    pygame.draw.rect(surf, (255, 200, 0), (x - 1, y - 1, it.w + 2, it.h + 2), 2)
             elif k == "image":
                 img = self.images.get(it.data)
                 if img is None and it.data.startswith("svg:") and it.data not in self.images:
@@ -589,17 +620,23 @@ class Page:
         if node.tag == "button" or kind in ("submit", "button", "reset"):
             label = node.text_content().strip() if node.tag == "button" else node.attrs.get(
                 "value", "Enviar" if kind == "submit" else "Boton")
-            pygame.draw.rect(surf, (225, 228, 234), (x, y, it.w, it.h))
-            pygame.draw.rect(surf, (140, 146, 156), (x, y, it.w, it.h), 1)
-            surf.blit(_render(" ".join(label.split()), (20, 20, 20)), (x + 12, y + 5))
+            pygame.draw.rect(surf, (238, 240, 244), (x, y, it.w, it.h), 0, 5)
+            pygame.draw.rect(surf, (184, 190, 200), (x, y, it.w, it.h), 1, 5)
+            img = _render(" ".join(label.split()), (20, 20, 20))
+            surf.blit(img, (x + max(4, (it.w - img.get_width()) // 2), y + (it.h - img.get_height()) // 2))
         elif kind in ("checkbox", "radio"):
-            pygame.draw.rect(surf, (255, 255, 255), (x, y, 14, 14))
-            pygame.draw.rect(surf, (120, 120, 120), (x, y, 14, 14), 1)
+            r = 7 if kind == "radio" else 3
+            pygame.draw.rect(surf, (52, 110, 220) if st["checked"] else (255, 255, 255), (x, y, 14, 14), 0, r)
+            pygame.draw.rect(surf, (52, 110, 220) if st["checked"] else (150, 156, 168), (x, y, 14, 14), 1, r)
             if st["checked"]:
-                pygame.draw.rect(surf, (40, 90, 200), (x + 3, y + 3, 8, 8))
+                if kind == "radio":
+                    pygame.draw.circle(surf, (255, 255, 255), (x + 7, y + 7), 3)
+                else:
+                    pygame.draw.lines(surf, (255, 255, 255), False, [(x + 3, y + 7), (x + 6, y + 10), (x + 11, y + 4)], 2)
         else:
-            pygame.draw.rect(surf, (255, 255, 255), (x, y, it.w, it.h))
-            pygame.draw.rect(surf, (40, 100, 220) if focus is node else (150, 150, 160), (x, y, it.w, it.h), 1)
+            pygame.draw.rect(surf, (255, 255, 255), (x, y, it.w, it.h), 0, 5)
+            pygame.draw.rect(surf, (40, 100, 220) if focus is node else (184, 190, 200), (x, y, it.w, it.h),
+                             2 if focus is node else 1, 5)
             value = st["value"]
             if kind == "password":
                 value = "*" * len(value)

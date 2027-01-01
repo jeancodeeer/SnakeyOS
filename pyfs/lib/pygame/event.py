@@ -66,15 +66,20 @@ def _on_key(code, ext, down):
     if down and code == 0x10 and not ext and key._ctrl():      # Ctrl+Q
         _add(Event(C.QUIT))
         return True
-    if down and code == 0x2E and not ext and key._ctrl():      # Ctrl+C: interrupt
-        return True
+    copy = False
+    if code == 0x2E and not ext and key._ctrl():      # Ctrl+C: interrupt, but "copy" on the desktop
+        import sys
+        d = sys.modules.get("desktop.wm")
+        if down and not getattr(getattr(d, "wm", None), "running", False):
+            return True
+        copy = True
     text = key._unicode(code, ext) if down else ""
     attrs = {"key": k, "mod": key.get_mods(), "scancode": code | (0x80 if ext else 0),
              "unicode": text}
     _add(Event(C.KEYDOWN if down else C.KEYUP, attrs))
     if down and text and ord(text[0]) >= 32 and text != "\x7f":
         _add(Event(C.TEXTINPUT, text=text))
-    return True
+    return "app" if copy else True                    # "app": no KeyboardInterrupt
 
 
 def _on_mouse(dx, dy, buttons):

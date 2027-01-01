@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>El Diario de Prueba</title><style>
+:root { --red: #c4161c; --ink: #121212; --muted: #666; --line: #dfdfdf }
+* { box-sizing: border-box; margin: 0; padding: 0 }
+body { font: 16px/1.45 Georgia, serif; color: var(--ink); background: #fff }
+a { color: inherit; text-decoration: none } img { max-width: 100%; display: block }
+.top { background: var(--ink); color: #fff; font: 12px sans-serif } .wrap { max-width: 1100px; margin: 0 auto; padding: 0 16px }
+.top .wrap { display: flex; justify-content: space-between; padding-top: 6px; padding-bottom: 6px }
+.brand { text-align: center; padding: 18px 0 12px; font-size: 40px; font-weight: 700; letter-spacing: -1px }
+nav.main { border-top: 1px solid var(--line); border-bottom: 3px double var(--ink); position: sticky; top: 0; background: #fff } nav.main ul { display: flex; justify-content: center; list-style: none; gap: 22px; padding: 10px 0; font: bold 13px sans-serif; text-transform: uppercase }
+nav .live { color: var(--red) }
+.grid { display: grid; grid-template-columns: 2fr 1fr; gap: 28px; padding: 24px 0 }
+.hero h2 { font-size: 32px; line-height: 1.15; margin: 12px 0 8px } .hero p { color: #444 } .hero img { width: 100%; height: 300px; object-fit: cover }
+.kicker { color: var(--red); font: bold 12px sans-serif; text-transform: uppercase; letter-spacing: .5px } .by { font: 12px sans-serif; color: var(--muted); margin-top: 10px }
+.side article { border-bottom: 1px solid var(--line); padding: 12px 0 } .side article:first-child { padding-top: 0 } .side h3 { font-size: 18px; line-height: 1.25; margin: 4px 0 } .side article:last-child { border-bottom: 0 }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px; padding: 20px 0; border-top: 1px solid var(--ink) }
+.card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.12); background: #fff } .card img { width: 100%; height: 130px; object-fit: cover } .card div { padding: 12px } .card h4 { font-size: 17px; line-height: 1.25; margin: 6px 0 } .card p { font-size: 14px; color: #555 }
+.tag { display: inline-block; background: var(--red); color: #fff; font: bold 11px sans-serif; padding: 3px 8px; border-radius: 10px }
+.news { background: #f3f0e9; padding: 24px; text-align: center; margin: 20px 0 } .news form { display: flex; justify-content: center; gap: 8px; margin-top: 12px } .news input { padding: 8px 12px; border: 1px solid #bbb; border-radius: 4px; width: 260px; font-size: 14px } .news button { background: var(--red); color: #fff; border: 0; padding: 8px 18px; border-radius: 4px; font-weight: bold; font-size: 14px }
+footer { background: #222; color: #bbb; font: 13px/1.8 sans-serif; padding: 24px 0 } footer .wrap { display: flex; gap: 40px } footer h5 { color: #fff; font-size: 14px } footer div div { flex: 1 }
+@media (max-width: 760px) { .grid { grid-template-columns: 1fr } }
+</style></head><body>
+<div class="top"><div class="wrap"><span>Jueves, 31 de diciembre</span><span><a href="#">Suscríbete</a> · <a href="#">Iniciar sesión</a></span></div></div>
+<div class="wrap"><div class="brand">El Diario de Prueba</div></div>
+<nav class="main"><ul><li class="live"><a href="#">Directo</a></li><li><a href="#">España</a></li><li><a href="#">Internacional</a></li><li><a href="#">Economía</a></li><li><a href="#">Ciencia</a></li><li><a href="#">Cultura</a></li><li><a href="#">Deportes</a></li></ul></nav>
+<div class="wrap"><section class="grid"><article class="hero"><img src="img/ciudad.png" alt="Ciudad"><div><span class="kicker">Ciencia</span><h2><a href="docs.html">Un sistema operativo escrito en Python arranca sin nada debajo</a></h2><p>Los autores aseguran que el núcleo es mínimo y que todo lo demás, desde los controladores hasta el navegador, se puede leer y cambiar en marcha.</p><p class="by">Por <b>Redacción</b> · hace 2 horas</p></div></article>
+<aside class="side"><article><span class="kicker">Economía</span><h3><a href="#">Los precios de la energía bajan por tercer mes consecutivo</a></h3><p class="by">hace 3 horas</p></article><article><span class="kicker">Internacional</span><h3><a href="#">Acuerdo para proteger los océanos tras diez años de negociaciones</a></h3><p class="by">hace 4 horas</p></article><article><span class="kicker">Cultura</span><h3><a href="#">El museo reabre con una exposición de fotografía</a></h3><p class="by">hace 5 horas</p></article></aside></section>
+<section class="cards"><article class="card"><img src="img/ciudad.png" alt=""><div><span class="tag">Deportes</span><h4>La final se jugará en marzo</h4><p>El comité confirma la sede y el horario del partido.</p></div></article><article class="card"><img src="img/foto.png" alt=""><div><span class="tag">Viajes</span><h4>Diez pueblos para una escapada de invierno</h4><p>Rutas cortas, buena comida y pocas prisas.</p></div></article><article class="card"><img src="img/ciudad.png" alt=""><div><span class="tag">Tecnología</span><h4>Qué hay detrás de una página web</h4><p>Cómo se convierte el código en lo que ves.</p></div></article></section>
+<section class="news"><h3>Recibe lo más importante cada mañana</h3><form action="news.html"><input type="email" name="email" placeholder="tu@correo.es"><button type="submit">Apuntarme</button></form></section></div>
+<footer><div class="wrap"><div><h5>El Diario</h5><p>Quiénes somos</p><p>Contacto</p></div><div><h5>Secciones</h5><p>España</p><p>Ciencia</p></div><div><h5>Legal</h5><p>Privacidad</p><p>Cookies</p></div></div></footer>
+</body></html>

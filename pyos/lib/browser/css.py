@@ -24,42 +24,60 @@ COLORS = {
     "magenta": (255, 0, 255), "orangered": (255, 69, 0), "darkorange": (255, 140, 0),
 }
 
-INHERITED = {"color", "font-size", "font-weight", "font-style", "text-align", "white-space", "list-style-type",
-             "text-decoration", "visibility", "line-height", "text-transform", "cursor"}
+INHERITED = ("color", "font-size", "font-weight", "font-style", "font-family", "text-align", "white-space",
+             "list-style-type", "list-style-position", "visibility", "line-height", "text-transform", "cursor",
+             "letter-spacing", "border-collapse", "border-spacing", "word-break", "overflow-wrap", "--deco")
 
 UA = """
 html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, pre, blockquote, form, table, header, footer,
 nav, section, article, aside, main, figure, figcaption, address, hr, fieldset, details, summary, center,
-legend, hgroup, menu, dir, noscript, search { display: block }
+legend, hgroup, menu, dir, noscript, search, optgroup { display: block }
 head, script, style, title, meta, link, base, template, noembed, iframe, object, embed, canvas, video,
-audio, map, area, param, source, track, datalist, dialog, [hidden], input[type=hidden] { display: none }
+audio, map, area, param, source, track, datalist, dialog, rp, [hidden], input[type=hidden] { display: none }
+dialog[open] { display: block; border: 1px solid; padding: 1em; background: white }
 li { display: list-item }
-table { display: table; border-spacing: 2px }
-tr { display: table-row } td, th { display: table-cell; padding: 2px }
+table { display: table; border-spacing: 2px; text-indent: 0 }
+tr { display: table-row } td, th { display: table-cell; padding: 1px; vertical-align: middle }
 th { font-weight: bold; text-align: center }
 thead, tbody, tfoot { display: table-row-group }
 caption { display: block; text-align: center }
-body { margin: 8px; color: black; background-color: white }
-p, dl, blockquote, figure, pre, ul, ol, form { margin-top: 1em; margin-bottom: 1em }
+body { margin: 8px; color: black }
+p, dl, blockquote, figure, pre, ul, ol, menu, dir { margin-top: 1em; margin-bottom: 1em }
 h1 { font-size: 2em; font-weight: bold; margin-top: 0.67em; margin-bottom: 0.67em }
 h2 { font-size: 1.5em; font-weight: bold; margin-top: 0.83em; margin-bottom: 0.83em }
 h3 { font-size: 1.17em; font-weight: bold; margin-top: 1em; margin-bottom: 1em }
-h4, h5, h6 { font-weight: bold; margin-top: 1.33em; margin-bottom: 1.33em }
-ul, ol, menu, dir { padding-left: 40px } dd { margin-left: 40px } blockquote { margin-left: 40px; margin-right: 40px }
-ul { list-style-type: disc } ol { list-style-type: decimal } ul ul { list-style-type: circle }
-b, strong, dt { font-weight: bold } i, em, cite, var, dfn, address { font-style: italic }
+h4 { font-weight: bold; margin-top: 1.33em; margin-bottom: 1.33em }
+h5 { font-size: 0.83em; font-weight: bold; margin-top: 1.67em; margin-bottom: 1.67em }
+h6 { font-size: 0.67em; font-weight: bold; margin-top: 2.33em; margin-bottom: 2.33em }
+ul, ol, menu, dir { padding-left: 40px } dd { margin-left: 40px }
+blockquote, figure { margin-left: 40px; margin-right: 40px }
+ul { list-style-type: disc } ol { list-style-type: decimal } ul ul, ol ul { list-style-type: circle }
+ul ul, ul ol, ol ul, ol ol { margin-top: 0; margin-bottom: 0 } ul ul ul, ol ul ul { list-style-type: square }
+b, strong { font-weight: bold } i, em, cite, var, dfn, address { font-style: italic }
 u, ins { text-decoration: underline } s, strike, del { text-decoration: line-through }
-a { color: #0645ad; text-decoration: underline }
-pre, code, kbd, samp, tt { font-family: monospace } pre { white-space: pre }
-hr { border-top-width: 1px; border-color: gray; margin-top: 0.5em; margin-bottom: 0.5em }
-center { text-align: center }
-small, sub, sup { font-size: 0.83em } big { font-size: 1.17em }
-mark { background-color: yellow }
-button, input, select, textarea { display: inline-block }
-img, svg { display: inline-block }
+a[href] { color: #0645ad; text-decoration: underline }
+pre, code, kbd, samp, tt { font-family: monospace; font-size: 13px } pre code, pre samp { font-size: 1em }
+pre { white-space: pre }
+hr { border-top: 1px solid #a0a0a0; margin-top: 0.5em; margin-bottom: 0.5em }
+center { text-align: center } nobr { white-space: nowrap }
+small { font-size: 0.83em } big { font-size: 1.17em }
+sub, sup { font-size: 0.83em } sub { vertical-align: sub } sup { vertical-align: super }
+mark { background-color: yellow; color: black }
+fieldset { border: 1px solid #b0b0b8; padding: 6px 12px 10px; margin: 0 2px }
+button, input, select, textarea { display: inline-block; font-family: sans-serif; font-size: 13px; color: #18181c;
+  font-weight: normal; font-style: normal; text-align: left; line-height: normal; letter-spacing: 0;
+  text-transform: none; box-sizing: border-box; background-color: white; border: 1px solid #8b8b98;
+  border-radius: 3px; padding: 4px 6px }
+textarea { white-space: pre-wrap; vertical-align: text-bottom; font-family: monospace }
+select { padding-right: 22px }
+button, input[type=submit], input[type=button], input[type=reset] { background-color: #ececf0; text-align: center;
+  padding: 4px 12px; white-space: nowrap }
+input[type=checkbox], input[type=radio] { width: 13px; height: 13px; padding: 0; margin: 3px 4px }
+input[type=image] { padding: 0; border: 0; background: none }
+img, svg { display: inline-block } picture, source { display: inline }
 details:not([open]) > :not(summary) { display: none }
-summary { display: list-item; list-style-type: disclosure-closed }
-br { display: inline }
+summary { display: list-item; list-style-type: disclosure-closed; list-style-position: inside }
+br { display: inline } ruby rt { font-size: 0.6em }
 """
 
 
@@ -109,10 +127,40 @@ def tokens(value):
 
 
 def color(value):
-    try:
-        return _color(value)
-    except (ValueError, IndexError):
-        return None
+    """A CSS colour as (r, g, b), 'transparent', or None. See-through ones as they look on white."""
+    c = color4(value)
+    if isinstance(c, tuple) and len(c) == 4:
+        a = c[3]
+        return tuple((x * a + 255 * (255 - a)) // 255 for x in c[:3])
+    return c
+
+
+_colors = {}
+
+
+def color4(value):
+    """The same, but a see-through colour keeps its alpha: (r, g, b, a), a in 0..255."""
+    c = _colors.get(value, 0)
+    if c == 0:
+        try:
+            c = _color(value)
+        except (ValueError, IndexError):
+            c = None
+        if len(_colors) > 2000:
+            _colors.clear()
+        _colors[value] = c
+    return c
+
+
+def _alpha(text):
+    return float(text[:-1]) / 100 if text.endswith("%") else float(text)
+
+
+def _with_alpha(rgb, a):
+    if a < 0.01:
+        return "transparent"
+    rgb = tuple(max(0, min(255, int(c))) for c in rgb)
+    return rgb if a > 0.99 else rgb + (int(a * 255),)
 
 
 def _color(value):
@@ -123,21 +171,17 @@ def _color(value):
         h = v[1:]
         try:
             if len(h) in (3, 4):
-                return tuple(int(c * 2, 16) for c in h[:3])
+                h = "".join(c * 2 for c in h)
             if len(h) in (6, 8):
-                return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+                rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+                return _with_alpha(rgb, int(h[6:], 16) / 255) if len(h) == 8 else rgb
         except ValueError:
             return None
     if v.startswith(("rgb(", "rgba(")):
         inner = v[v.index("(") + 1:v.rindex(")")].replace("/", " ").replace(",", " ").split()
         try:
             rgb = [int(float(x[:-1]) * 2.55) if x.endswith("%") else int(float(x)) for x in inner[:3]]
-            if len(inner) > 3:
-                a = float(inner[3][:-1]) / 100 if inner[3].endswith("%") else float(inner[3])
-                if a < 0.05:
-                    return "transparent"
-                rgb = [int(c * a + 255 * (1 - a)) for c in rgb]
-            return tuple(max(0, min(255, c)) for c in rgb)
+            return _with_alpha(rgb, _alpha(inner[3]) if len(inner) > 3 else 1)
         except (ValueError, IndexError):
             return None
     if v.startswith(("hsl(", "hsla(")):
@@ -146,7 +190,7 @@ def _color(value):
             h = float(inner[0].replace("deg", "")) / 360
             s = float(inner[1].rstrip("%")) / 100
             l = float(inner[2].rstrip("%")) / 100
-            return _hsl(h, s, l)
+            return _with_alpha(_hsl(h, s, l), _alpha(inner[3]) if len(inner) > 3 else 1)
         except (ValueError, IndexError):
             return None
     if v.startswith(("oklch(", "oklab(")):
@@ -165,6 +209,11 @@ def _color(value):
             return None
     if v == "transparent":
         return "transparent"
+    if v.startswith("color-mix("):                       # the first colour: near enough
+        for w in split_top(v[10:-1], ","):
+            c = _color(w.split()[0]) if not w.strip().startswith("in ") else None
+            if c is not None:
+                return c
     return None
 
 
@@ -204,6 +253,8 @@ def _hsl(h, s, l):
 
 
 VW, VH = 1000, 700               # the viewport (the browser window), for vw and vh
+REM = 16                         # the root element's font size
+DARK = False                     # prefers-color-scheme: the desktop's theme
 
 
 def length(value, font_size=16, relative_to=None):
@@ -214,16 +265,19 @@ def length(value, font_size=16, relative_to=None):
     if v in ("0", "auto"):
         return 0 if v == "0" else None
     if v.endswith(")") and v.startswith(("calc(", "min(", "max(", "clamp(", "-webkit-calc(")):
+        if relative_to is None and "%" in v:
+            return ("fn", v, font_size)                  # worked out when the box around it is known: resolve()
         return _math(v, font_size, relative_to)
     try:
         if v.endswith("px"):
-            return int(float(v[:-2]))
+            f = float(v[:-2])
+            return 1 if 0 < f < 1 else int(f)
         if v.endswith("rem"):
-            return int(float(v[:-3]) * 16)
+            return int(float(v[:-3]) * REM + 0.01)
         if v.endswith("em"):
-            return int(float(v[:-2]) * font_size)
+            return int(float(v[:-2]) * font_size + 0.01)
         if v.endswith("ex") or v.endswith("ch"):
-            return int(float(v[:-2]) * 8)
+            return int(float(v[:-2]) * font_size * 0.5)
         if v.endswith("pt"):
             return int(float(v[:-2]) * 4 / 3)
         if v.endswith(("vw", "dvw", "svw", "lvw")):
@@ -241,6 +295,18 @@ def length(value, font_size=16, relative_to=None):
         return int(float(v))
     except ValueError:
         return None
+
+
+def resolve(v, base):
+    """A converted length (_convert) in pixels, now that what percentages refer to is known."""
+    if isinstance(v, int):
+        return v
+    if isinstance(v, tuple):
+        if v[0] == "%":
+            return int(v[1] * base / 100)
+        if v[0] == "fn":
+            return _math(v[1], v[2], base)
+    return None
 
 
 def _math(v, font_size, relative_to):
@@ -377,7 +443,7 @@ def _strip_comments(text):
 
 def parse_declarations(text):
     decls = []
-    for part in text.split(";"):
+    for part in (split_top(text, ";") if "url(" in text or '"' in text else text.split(";")):
         if ":" not in part:
             continue
         name, value = part.split(":", 1)
@@ -402,6 +468,19 @@ def _sides(values):
     return values[:4]
 
 
+_BORDER_STYLES = ("none", "hidden", "solid", "dotted", "dashed", "double", "groove", "ridge", "inset", "outset")
+_THICK = {"thin": "1px", "medium": "3px", "thick": "5px"}
+_FONT_SIZES = {"xx-small": 9, "x-small": 10, "small": 13, "medium": 16, "large": 18, "x-large": 24, "xx-large": 32,
+               "xxx-large": 48, "smaller": -1, "larger": -2}
+_LOGICAL = {}
+for _box in ("margin", "padding"):
+    for _a, _b in (("inline-start", "left"), ("inline-end", "right"), ("block-start", "top"), ("block-end", "bottom")):
+        _LOGICAL["%s-%s" % (_box, _a)] = "%s-%s" % (_box, _b)
+_LOGICAL.update({"inline-size": "width", "block-size": "height", "max-inline-size": "max-width", "word-wrap": "overflow-wrap",
+                 "min-inline-size": "min-width", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
+                 "-webkit-box-shadow": "box-shadow", "text-decoration-line": "text-decoration"})
+
+
 def expand(name, value):
     """Shorthands -> longhands."""
     if "var(" in value and not name.startswith("--"):
@@ -410,62 +489,111 @@ def expand(name, value):
         t, r, b, l = _sides(tokens(value) or ["0"])
         return [(name + "-top", t), (name + "-right", r), (name + "-bottom", b), (name + "-left", l)]
     if name in ("border", "border-top", "border-bottom", "border-left", "border-right"):
-        out = []
         sides = ("top", "right", "bottom", "left") if name == "border" else (name[7:],)
-        width, col = None, None
+        width, col, style = None, "currentcolor", None
         for word in tokens(value):
-            if color(word) is not None:
+            low = word.lower()
+            if low in _BORDER_STYLES:
+                style = low
+            elif low in _THICK or length(low) is not None:
+                width = _THICK.get(low, low)
+            elif low == "currentcolor" or color4(low) is not None:
                 col = word
-            elif word in ("thin", "medium", "thick") or length(word) is not None:
-                width = {"thin": "1px", "medium": "3px", "thick": "5px"}.get(word, word)
-            elif word == "none":
-                width = "0"
-        for side in sides:
-            if width is not None:
-                out.append(("border-%s-width" % side, width))
-            if col is not None:
-                out.append(("border-color", col))
-        if "solid" in value or "dotted" in value or "dashed" in value:
-            if width is None:
-                for side in sides:
-                    out.append(("border-%s-width" % side, "1px"))
-        return out
-    if name == "border-width":
-        t, r, b, l = _sides(tokens(value) or ["0"])
-        return [("border-top-width", t), ("border-right-width", r), ("border-bottom-width", b), ("border-left-width", l)]
-    if name in ("background", "background-image"):
-        for word in tokens(value):
-            c = color(word)
-            if c is not None:
-                return [("background-color", word)]
-            if "gradient(" in word:                 # a gradient: its first colour, roughly
-                for inner in tokens(word[word.index("(") + 1:-1]):
-                    if color(inner) not in (None, "transparent"):
-                        return [("background-color", inner)]
-        if name == "background-image":
-            return []
-        if value.strip() in ("none", "transparent"):
-            return [("background-color", "transparent")]
-        return []
-    if name == "font":
+        if style in (None, "none", "hidden"):
+            width = "0"                                  # no style: no line, whatever its width
         out = []
-        for word in value.split():
-            if word in ("bold", "bolder", "700", "800", "900"):
-                out.append(("font-weight", "bold"))
-            elif word == "italic":
-                out.append(("font-style", "italic"))
-            elif length(word.split("/")[0]) is not None and not word[0].isalpha():
-                out.append(("font-size", word.split("/")[0]))
+        for side in sides:
+            out.append(("border-%s-width" % side, "3px" if width is None else width))
+            out.append(("border-%s-color" % side, col))
         return out
+    if name in ("border-width", "border-color", "border-style"):
+        what = name[7:]
+        vals = _sides(tokens(value) or ["0"])
+        if what == "style":                              # only 'none' matters here: the line goes
+            return [("border-%s-width" % k, "0") for k, v in zip(("top", "right", "bottom", "left"), vals)
+                    if v in ("none", "hidden")]
+        return [("border-%s-%s" % (k, what), _THICK.get(v, v)) for k, v in zip(("top", "right", "bottom", "left"), vals)]
+    if name in ("border-inline", "border-block"):
+        return []
+    if name in ("margin-inline", "margin-block", "padding-inline", "padding-block"):
+        base, axis = name.split("-")
+        p = tokens(value) or ["0"]
+        one, two = ("left", "right") if axis == "inline" else ("top", "bottom")
+        return [(base + "-" + one, p[0]), (base + "-" + two, p[-1])]
+    if name in _LOGICAL:
+        return [(_LOGICAL[name], value)]
+    if name == "inset":
+        return list(zip(("top", "right", "bottom", "left"), _sides(tokens(value) or ["auto"])))
+    if name == "border-radius":
+        t, r, b, l = _sides(tokens(value.split("/")[0]) or ["0"])
+        return [("border-top-left-radius", t), ("border-top-right-radius", r), ("border-bottom-right-radius", b),
+                ("border-bottom-left-radius", l)]
+    if name in ("background", "background-image"):
+        layers = split_top(value, ",")
+        out = {}
+        col = None
+        for layer in layers:
+            words = [w for w in split_top(layer.replace("/", " / ") if "url(" not in layer else layer, " ") if w]
+            pos, size, after = [], [], False
+            for w in words:
+                low = w.lower()
+                if "gradient(" in low or low.startswith("url("):
+                    out.setdefault("background-image", w)
+                elif w == "/":
+                    after = True
+                elif low in ("no-repeat", "repeat", "repeat-x", "repeat-y", "space", "round"):
+                    out.setdefault("background-repeat", low)
+                elif low in ("fixed", "scroll", "local", "border-box", "padding-box", "content-box", "none", "text"):
+                    if low == "text":
+                        out["background-clip"] = "text"
+                elif color4(low) is not None:
+                    col = w
+                elif after:
+                    size.append(low)
+                else:
+                    pos.append(low)
+            if pos:
+                out.setdefault("background-position", " ".join(pos))
+            if size:
+                out.setdefault("background-size", " ".join(size))
+        if name == "background":
+            out.setdefault("background-image", "none")
+            out["background-color"] = col or "transparent"
+            out.setdefault("background-repeat", "repeat")
+            out.setdefault("background-position", "0 0")
+            out.setdefault("background-size", "auto")
+        else:
+            out = {"background-image": out.get("background-image", "none")}
+        return list(out.items())
+    if name == "font":
+        out = {"font-weight": "normal", "font-style": "normal", "line-height": "normal"}
+        words = split_top(value, " ")
+        for i, word in enumerate(words):
+            low = word.lower()
+            if low in ("bold", "bolder") or (low.isdigit() and len(low) == 3):
+                out["font-weight"] = low
+            elif low in ("italic", "oblique"):
+                out["font-style"] = low
+            elif low and (low[0].isdigit() or low[0] == "." or low.startswith(("calc(", "clamp(")) or low in _FONT_SIZES):
+                size, _, lh = low.partition("/")
+                out["font-size"] = size
+                if lh:
+                    out["line-height"] = lh
+                rest = " ".join(words[i + 1:])
+                if rest.startswith("/"):                # 'font: 16px / 1.5 serif'
+                    bits = rest[1:].split(None, 1)
+                    out["line-height"], rest = bits[0], (bits[1] if len(bits) > 1 else "")
+                if rest.strip():
+                    out["font-family"] = rest.strip()
+                break
+        return list(out.items()) if "font-size" in out or value == "inherit" else []
     if name == "list-style":
         for word in value.split():
             if word in ("none", "disc", "circle", "square", "decimal", "lower-alpha", "upper-alpha", "lower-roman",
                         "upper-roman"):
                 return [("list-style-type", word)]
         return []
-    if name == "text-decoration-line":
-        return [("text-decoration", value)]
-    if name == "gap":
+    if name in ("gap", "grid-gap"):
         parts = tokens(value)
         return [("row-gap", parts[0]), ("column-gap", parts[-1])]
     if name == "flex":
@@ -487,25 +615,46 @@ def expand(name, value):
             out.append(("flex-wrap" if "wrap" in w else "flex-direction", w))
         return out
     if name == "place-items":
-        return [("align-items", value.split()[0])]
-    if name == "grid-column" or name == "grid-area":
-        return [("grid-column", value)]
+        return [("align-items", value.split()[0]), ("justify-items", value.split()[-1])]
+    if name == "place-content":
+        return [("align-content", value.split()[0]), ("justify-content", value.split()[-1])]
+    if name == "place-self":
+        return [("align-self", value.split()[0]), ("justify-self", value.split()[-1])]
+    if name in ("grid-template", "grid"):
+        rows, _, cols = value.partition("/")
+        if '"' in rows or "'" in rows:
+            return [("grid-template-areas", " ".join('"%s"' % p for p in rows.replace("'", '"').split('"')[1::2])),
+                    ("grid-template-columns", cols.strip() or "none")]
+        return [("grid-template-rows", rows.strip()), ("grid-template-columns", cols.strip() or "none")]
+    if name == "grid-area":
+        p = [x.strip() for x in value.split("/")]
+        if len(p) == 1:
+            return [("grid-area", value)]
+        out = [("grid-row", p[0] + (" / " + p[2] if len(p) > 2 else ""))]
+        out.append(("grid-column", p[1] + (" / " + p[3] if len(p) > 3 else "")))
+        return out
+    if name in ("grid-column-start", "grid-row-start"):
+        return [(name[:-6], value), (name, value)]
+    if name == "overflow":
+        w = value.split() or ["visible"]
+        return [("overflow", w[0]), ("overflow-y", w[-1])]
     return [(name, value)]
 
 
 # pseudo-classes and pseudo-elements this browser is never in (no hover, no focus...) or
 # never draws: a rule about them is dropped when the sheet is read
-NEVER = ("hover", "focus", "active", "before", "after", "visited", "checked", "disabled", "target", "placeholder",
+NEVER = ("hover", "focus", "active", "visited", "target", "placeholder",
          "selection", "-", "file-selector-button", "backdrop", "host", "marker", "first-line", "first-letter",
          "cue", "part(", "slotted(", "spelling-error", "grammar-error", "view-transition", "autofill",
-         "invalid", "user-invalid", "fullscreen", "modal", "popover-open", "open", "indeterminate", "read-write",
+         "invalid", "user-invalid", "fullscreen", "modal", "popover-open", "indeterminate", "read-write",
          "default", "in-range", "out-of-range", "target-text", "picture-in-picture", "playing", "paused")
 
 
 class Rule:
-    __slots__ = ("selector", "decls", "spec", "order", "need", "trivial", "vars")
+    __slots__ = ("selector", "decls", "spec", "order", "need", "trivial", "vars", "media")
 
-    def __init__(self, selector, decls, spec, order):
+    def __init__(self, selector, decls, spec, order, media=None):
+        self.media = media                               # the @media block it is in, when that depends on the window
         self.selector, self.decls, self.spec, self.order = selector, decls, spec, order
         self.vars = any(n[:2] == "--" or "var(" in v for n, v, _ in decls)   # custom properties in it
         # ".x", "p" or "#y" alone: every element the index offers for it matches, no need to check
@@ -694,9 +843,19 @@ def _specificity(compounds):
     return (a, b, c)
 
 
+class Media:
+    """An @media block whose condition depends on the window's size. Its rules are
+    read the first time it holds."""
+
+    def __init__(self, query, parent, text, order):
+        self.query, self.parent, self.text, self.order = query, parent, text, order
+        self.ok = False
+
+
 class StyleSheet:
     def __init__(self):
-        self.rules = []
+        self.media, self.now, self.at = [], None, None
+        self.pseudo = {}                 # "before"/"after" -> StyleSheet with those rules
         self.by_id, self.by_class, self.by_tag, self.universal = {}, {}, {}, []
         self.by_attr = {}
         self.multi = False               # a rule is indexed under more than one key
@@ -708,6 +867,21 @@ class StyleSheet:
             text = text.encode("utf-8")
         text = _strip_comments(text)
         self._parse_block(text, viewport_w)
+        self.at = None
+        self.update(viewport_w)
+
+    def update(self, vw):
+        """The window is vw wide now: which @media blocks hold."""
+        if self.at == (vw, VH):
+            return
+        self.at = (vw, VH)
+        for m in self.media:                             # grows while it is walked: blocks inside blocks
+            m.ok = (m.parent is None or m.parent.ok) and _media_ok(m.query, vw)
+            if m.ok and m.text is not None:
+                text, m.text = m.text, None
+                saved, self.order, self.now = self.order, m.order, m
+                self._parse_block(text, vw)
+                self.order, self.now = saved, None
 
     def _parse_block(self, text, vw):
         i, n = 0, len(text)
@@ -725,8 +899,15 @@ class StyleSheet:
                 end = _match_brace(text, brace)
                 inner = text[brace + 1:end]
                 low = head.lower()
-                if low.startswith("@media") and _media_ok(low[6:], vw):
-                    self._parse_block(inner, vw)
+                if low.startswith("@media"):
+                    q = low[6:]
+                    if "width" in q or "height" in q or "orientation" in q:
+                        self.media.append(Media(q, self.now, inner, self.order))
+                        self.order += inner.count(b"{") + inner.count(b",")      # room for its rules, in their place
+                    elif _media_ok(q, vw):
+                        self._parse_block(inner, vw)
+                elif low.startswith("@supports") and low[9:].strip().startswith("not"):
+                    pass
                 elif low.startswith(("@supports", "@layer", "@container", "@scope", "@document", "@starting-style")) \
                         and not low.startswith("@starting-style"):
                     self._parse_block(inner, vw)        # Tailwind 4 puts every rule inside @layer
@@ -748,12 +929,27 @@ class StyleSheet:
                     if not compounds:
                         continue
                     # pseudo-elements and states we never are in: skip
-                    last_pseudos = compounds[0][4]
-                    if any(isinstance(p, str) and p.startswith(NEVER) for p in last_pseudos):
+                    skip, box = False, None
+                    if ":" in sel:
+                        for comp in compounds:
+                            for p in comp[4]:
+                                if isinstance(p, str) and p.startswith(NEVER):
+                                    skip = True
+                        last = compounds[0][4]
+                        if last and last[-1] in ("before", "after"):
+                            box = last.pop()             # a box of its own: rules kept apart
+                        if any(p in ("before", "after") for p in last):
+                            skip = True
+                    if skip:
                         continue
                     self.order += 1
-                    rule = Rule((compounds, combs), decls, _specificity(compounds), self.order)
-                    self._index(rule, compounds[0])
+                    rule = Rule((compounds, combs), decls, _specificity(compounds), self.order, self.now)
+                    where = self
+                    if box:
+                        where = self.pseudo.get(box)
+                        if where is None:
+                            where = self.pseudo[box] = StyleSheet()
+                    where._index(rule, compounds[0])
             i = close + 1
 
     def _index(self, rule, key):
@@ -872,6 +1068,10 @@ def _media_feature(f, vw):
     k, v = f.split(":", 1)
     k, v = k.strip(), v.strip()
     px = length(v) if k.endswith(("width", "height")) else None
+    if isinstance(px, int) and v.endswith("px") and "." in v and k.startswith("max"):
+        px = int(float(v[:-2]))                         # 'max-width: 639.98px'
+    elif v.endswith("em") and px is not None:
+        px = int(float(v.rstrip("rem")) * 16)           # em in a query is always the first size, 16 px
     if k in ("max-width", "max-device-width"):
         return isinstance(px, int) and vw <= px
     if k in ("min-width", "min-device-width"):
@@ -883,7 +1083,7 @@ def _media_feature(f, vw):
     if k == "min-height":
         return isinstance(px, int) and VH >= px
     if k == "prefers-color-scheme":
-        return v == "light"
+        return v == ("dark" if DARK else "light")
     if k == "prefers-reduced-motion":
         return v == "reduce"                            # nothing moves here
     if k in ("prefers-contrast", "forced-colors", "inverted-colors"):
@@ -977,7 +1177,10 @@ def _compound_matches(node, comp):
             elif not hit:
                 return False
             continue
-        if p in ("link", "any-link"):
+        if p in ("checked", "disabled", "enabled", "open"):
+            if ((p if p != "enabled" else "disabled") in node.attrs) == (p == "enabled"):
+                return False
+        elif p in ("link", "any-link"):
             if node.tag != "a" or "href" not in node.attrs:
                 return False
         elif p == "first-child":
@@ -1083,7 +1286,7 @@ def ua_sheet():
 
 ROOT_STYLE = {"display": "block", "color": (0, 0, 0), "font-size": 16, "font-weight": "normal",
               "font-style": "normal", "text-align": "left", "white-space": "normal", "list-style-type": "disc",
-              "text-decoration": "none", "visibility": "visible", "text-transform": "none"}
+              "visibility": "visible", "text-transform": "none"}
 
 
 def _keys(node):
@@ -1100,6 +1303,13 @@ _NO_VARS = {}
 # converted values, shared by every element: pages repeat the same declarations thousands of times
 _VALUES = {}
 _MISSING, _SKIP, _INHERIT, _RESET, _CURRENT = object(), object(), object(), object(), object()
+_COLOR_PROPS = ("color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
+                "border-left-color", "outline-color", "text-decoration-color")
+_DISPLAYS = ("none", "block", "inline", "inline-block", "list-item", "flex", "inline-flex", "grid", "inline-grid", "table",
+             "inline-table", "table-row", "table-cell", "table-row-group", "table-header-group", "table-footer-group",
+             "table-column", "table-column-group", "table-caption", "flow-root", "contents")
+_KEEP_CASE = ("background-image", "content", "grid-template-areas", "grid-area", "grid-row", "grid-column", "font-family",
+              "grid-template-columns")
 
 
 def _convert(name, value, fs):
@@ -1109,36 +1319,275 @@ def _convert(name, value, fs):
     if low == "inherit":
         return _INHERIT
     if low in ("initial", "unset", "revert", "revert-layer"):
-        return _RESET
-    if name in ("color", "background-color", "border-color"):
+        return _INHERIT if low == "unset" and name in INHERITED else _RESET
+    if name in _COLOR_PROPS:
         if low == "currentcolor":
             return _CURRENT
-        c = color(v)
+        c = color4(v) if name != "color" else color(v)
         return _SKIP if c is None else c
     if name in LENGTH_PROPS:
         if low == "auto":
             return "auto"
+        if low in ("none", "normal"):
+            return _RESET if low == "none" else 0
         px = length(v, fs)
         return _SKIP if px is None else px
     if name == "font-weight":
         return "bold" if low in ("bold", "bolder", "600", "700", "800", "900") else "normal"
+    if name == "line-height":                            # px, or ("x", 1.5): times the size of the text
+        if low == "normal":
+            return "normal"
+        try:
+            return ("x", float(low))
+        except ValueError:
+            px = length(v, fs, fs)
+            return _SKIP if px is None else px
+    if name == "letter-spacing":
+        if low == "normal":
+            return 0
+        try:                                             # in quarters of a pixel: 0.5px shows
+            px = float(low[:-2]) * (fs if low.endswith("em") and not low.endswith("rem") else REM if low.endswith("rem") else 1)
+            return int(px * 4) / 4
+        except ValueError:
+            return _SKIP
+    if name == "display":
+        if low == "-webkit-box" or low == "flow":
+            return "block"
+        return low if low in _DISPLAYS else _SKIP
+    if name == "position":
+        return low if low in ("static", "relative", "absolute", "fixed", "sticky") else _SKIP
+    if name == "z-index" or name == "order":
+        try:
+            return int(low)
+        except ValueError:
+            return "auto"
+    if name == "box-shadow":
+        return _shadow(v, fs)
+    if name in _KEEP_CASE:
+        return v
     return low
+
+
+def _shadow(v, fs):
+    """box-shadow -> [(x, y, blur, spread, colour)...]: the ones outside the box."""
+    out = []
+    for one in split_top(v, ","):
+        nums, col = [], (0, 0, 0)
+        for w in tokens(one):
+            px = length(w, fs)
+            if isinstance(px, int):
+                nums.append(px)
+            elif w == "inset":
+                nums = None
+                break
+            else:
+                c = color4(w)
+                if c is not None:
+                    col = c
+        if nums and len(nums) >= 2 and col != "transparent":
+            out.append((nums[0], nums[1], nums[2] if len(nums) > 2 else 0, nums[3] if len(nums) > 3 else 0, col))
+    return out[:3] or "none"
+
+
 # properties whose values are lengths (pixels)
-LENGTH_PROPS = set(["width", "max-width", "min-width", "height", "text-indent", "line-height", "gap", "min-height",
-                    "max-height", "border-spacing", "column-gap", "row-gap", "flex-basis"] +
+LENGTH_PROPS = set(["width", "max-width", "min-width", "height", "text-indent", "min-height",
+                    "max-height", "border-spacing", "column-gap", "row-gap", "flex-basis", "top", "left", "right", "bottom"] +
                    [a + "-" + b for a in ("margin", "padding") for b in ("top", "right", "bottom", "left")] +
-                   ["border-%s-width" % b for b in ("top", "right", "bottom", "left")])
+                   ["border-%s-width" % b for b in ("top", "right", "bottom", "left")] +
+                   ["border-%s-radius" % b for b in ("top-left", "top-right", "bottom-right", "bottom-left")])
+
+
+def _matched(sheets, node, above):
+    """[(rank, specificity, order, declarations)] that apply to node, weakest first."""
+    out, uses_vars = [], False
+    rank = 0
+    for sheet in sheets:
+        for rule in sheet.candidates(node):
+            media = rule.media
+            if media is not None and not media.ok:
+                continue
+            ok = True
+            for k in rule.need:
+                if k not in above:
+                    ok = False
+                    break
+            if ok and (rule.trivial or matches(node, rule.selector)):
+                out.append((1 if rank else 0, rule.spec, rank, rule.order, rule.decls))
+                if rule.vars:
+                    uses_vars = True
+        rank += 1
+    if len(out) > 1:
+        out.sort(key=_rank)                              # never compares the declarations
+    return out, uses_vars
+
+
+def _rank(m):
+    return m[:4]
+
+
+def _style(node, parent_style, inherited, matched, uses_vars, inline):
+    """The computed style from the declarations that apply."""
+    declared, important = {}, None
+    for m in matched:
+        for name, value, imp in m[4]:
+            if imp:
+                if important is None:
+                    important = {}
+                important[name] = value
+            else:
+                declared[name] = value
+    if inline:
+        if "var(" in inline or "--" in inline:
+            uses_vars = True
+        for name, value, imp in parse_declarations(inline):
+            if imp or not (important and name in important):
+                declared[name] = value
+                if imp and important:
+                    important.pop(name, None)
+    if important:
+        declared.update(important)
+    if node.attrs:
+        _presentational(node, declared)
+    style = dict(inherited)
+    # custom properties (--name): inherited, and used through var()
+    variables = parent_style.get("--", _NO_VARS)
+    if uses_vars:
+        own = [(n, v) for n, v in declared.items() if n[:2] == "--"]
+        if own:
+            variables = dict(variables)
+            for n, v in own:
+                variables[n] = v.strip()                 # first all of them: they may use each other in any order
+            for n, v in own:
+                if "var(" in v:
+                    old = variables.pop(n)
+                    variables[n] = substitute(old, variables)
+        fixed = {}
+        for n, v in declared.items():
+            if n[:2] == "--":
+                continue
+            if "var(" in v:
+                for n2, v2 in expand(n, substitute(v, variables)):
+                    fixed[n2] = v2
+            else:
+                fixed[n] = v
+        declared = fixed
+    style["--"] = variables
+    fs = parent_style.get("font-size", 16)
+    v = declared.pop("font-size", None)
+    if v is not None:
+        v = v.strip().lower()
+        px = _FONT_SIZES.get(v)
+        if px is None:
+            px = length(v, fs, fs)
+        elif px < 0:
+            px = int(fs * (0.83 if px == -1 else 1.2))
+        if isinstance(px, int) and px >= 0:
+            style["font-size"] = fs = px
+    cache = _VALUES
+    later = None
+    for name, value in declared.items():
+        key = (name, value, fs)
+        got = cache.get(key, _MISSING)
+        if got is _MISSING:
+            got = _convert(name, value, fs)
+            if len(cache) > 20000:                       # a bounded cache
+                cache.clear()
+            cache[key] = got
+        if got is _SKIP:
+            continue
+        if got is _INHERIT:
+            if name in parent_style:
+                style[name] = parent_style[name]
+        elif got is _RESET:
+            style.pop(name, None)
+        elif got is _CURRENT:
+            if later is None:
+                later = []
+            later.append(name)                           # the text's colour may come after
+        else:
+            style[name] = got
+    if later:
+        c = style.get("color", (0, 0, 0))
+        for name in later:
+            style[name] = parent_style.get("color", c) if name == "color" else c
+    if style.get("background-clip") == "text" or style.get("-webkit-background-clip") == "text":
+        bg = style.pop("background-color", None)         # gradient text: the gradient's colour, no box
+        img = style.pop("background-image", "")
+        if "gradient(" in img:
+            for w in tokens(img[img.index("(") + 1:-1]):
+                c = color(w)
+                if isinstance(c, tuple):
+                    bg = c
+                    break
+        if isinstance(bg, tuple):
+            style["color"] = bg[:3]
+    fill = style.get("-webkit-text-fill-color")
+    if fill and fill not in ("transparent", "currentcolor", "inherit"):
+        c = color(fill)
+        if isinstance(c, tuple):
+            style["color"] = c
+    deco = style.get("text-decoration")
+    if deco is not None:                                 # drawn under everything inside too
+        bits = deco.split()
+        style["--deco"] = 0 if "none" in bits else ((inherited.get("--deco") or 0) |
+                                                    (1 if "underline" in bits else 0) | (2 if "line-through" in bits else 0))
+    d = style.get("display")
+    if d is None:
+        style["display"] = d = "inline"
+    if d == "inline" and (style.get("float") in ("left", "right") or style.get("position") in ("absolute", "fixed")):
+        style["display"] = "block"
+    return style
+
+
+def _content(value, node):
+    """The text of a 'content' property; None when there is no box."""
+    if value in (None, "none", "normal"):
+        return None
+    out = ""
+    for w in split_top(value, " "):
+        w = w.strip()
+        if w[:1] in ("'", '"'):
+            t, i = "", 1
+            while i < len(w) - 1:                        # escapes: "\\2192"
+                if w[i] == "\\":
+                    j = i + 1
+                    while j < len(w) - 1 and j - i < 7 and w[j] in "0123456789abcdefABCDEF":
+                        j += 1
+                    if j > i + 1:
+                        code = int(w[i + 1:j], 16)
+                        t += chr(code) if 0 < code < 0x110000 and not 0xE000 <= code < 0xF900 else ""   # no icon fonts
+                        i = j + 1 if w[j] == " " else j
+                        continue
+                    i += 1
+                t += w[i]
+                i += 1
+            out += t
+        elif w.startswith("attr("):
+            out += node.attrs.get(w[5:-1].strip(), "")
+        elif w == "/":
+            break
+    return out
 
 
 def compute(root, sheets, viewport_w=1000):
-    """Set node.style (a dict) for every element under root."""
-    global VW
+    """Set node.style (a dict) for every element under root, and node.box: its
+    ::before and ::after as nodes, when a rule makes them."""
+    from browser.html import Node
+    global VW, REM
     VW = viewport_w
-    ua = ua_sheet()
-    stack = [(root, ROOT_STYLE)]
+    REM = 16
+    for sh in sheets:
+        sh.update(viewport_w)
+    all_sheets = [ua_sheet()] + list(sheets)
+    pseudo = []
+    for which in ("before", "after"):
+        have = [sh.pseudo[which] for sh in sheets if which in sh.pseudo]
+        if have:
+            pseudo.append((which, [_EMPTY] + have))
+    stack = [(root, ROOT_STYLE, None)]
     above = {}                       # tags/classes/ids of the current node's ancestors -> count
     while stack:
-        node, parent_style = stack.pop()
+        node, parent_style, inherited = stack.pop()
         if parent_style is None:     # leaving `node`: its keys stop being ancestors
             for k in _keys(node):
                 n = above[k] - 1
@@ -1147,122 +1596,58 @@ def compute(root, sheets, viewport_w=1000):
                 else:
                     del above[k]
             continue
-        if node.tag is None:
+        tag = node.tag
+        if tag is None:
             continue
-        if node.tag == "document":
+        if tag == "document":
             node.style = dict(ROOT_STYLE)
             for c in reversed(node.children):
-                stack.append((c, node.style))
+                stack.append((c, node.style, dict((k, ROOT_STYLE[k]) for k in INHERITED if k in ROOT_STYLE)))
             continue
-        matched = []
-        uses_vars = False
-        for sheet_rank, sheet in ((0, ua), ) + tuple((1, s) for s in sheets):
-            for rule in sheet.candidates(node):
-                need = rule.need
-                if need:
-                    ok = True
-                    for k in need:
-                        if k not in above:
-                            ok = False
-                            break
-                    if not ok:
-                        continue
-                if rule.trivial or matches(node, rule.selector):
-                    matched.append((sheet_rank, rule.spec, rule.order, rule.decls))
-                    if rule.vars:
-                        uses_vars = True
-        if len(matched) > 1:
-            matched.sort()                      # (sheet, specificity, order): order is unique, so decls never compared
-        declared = {}
-        important = {}
-        for _, _, _, decls in matched:
-            for name, value, imp in decls:
-                (important if imp else declared)[name] = value
-        inline = node.attrs.get("style")
-        if inline:
-            if "var(" in inline or "--" in inline:
-                uses_vars = True
-            for name, value, imp in parse_declarations(inline):
-                (important if imp else declared)[name] = value
-        declared.update(important)
-        _presentational(node, declared)
-        style = {}
-        for k in INHERITED:
-            if k in parent_style:
-                style[k] = parent_style[k]
-        # custom properties (--name): inherited, and used through var()
-        variables = parent_style.get("--", _NO_VARS)
-        own = [(n, v) for n, v in declared.items() if n[:2] == "--"] if uses_vars else None
-        if own:
-            variables = dict(variables)
-            for n, v in own:
-                variables[n] = substitute(v.strip(), variables) if "var(" in v else v.strip()
-        style["--"] = variables
-        if uses_vars:
-            fixed = {}
-            for n, v in declared.items():
-                if n.startswith("--"):
-                    continue
-                if "var(" in v:
-                    for n2, v2 in expand(n, substitute(v, variables)):
-                        fixed[n2] = v2
-                else:
-                    fixed[n] = v
-            declared = fixed
-        fs = parent_style.get("font-size", 16)
-        if "font-size" in declared:
-            v = declared["font-size"].strip().lower()
-            named = {"xx-small": 9, "x-small": 10, "small": 13, "medium": 16, "large": 18, "x-large": 24,
-                     "xx-large": 32, "smaller": int(fs * 0.83), "larger": int(fs * 1.2)}
-            px = named.get(v)
-            if px is None:
-                px = length(v, fs, fs)
-            if isinstance(px, int) and px > 0:
-                style["font-size"] = px
-        fs = style.get("font-size", fs)
-        cache = _VALUES
-        for name, value in declared.items():
-            if name == "font-size":
-                continue
-            key = (name, value, fs)
-            got = cache.get(key, _MISSING)
-            if got is _MISSING:
-                got = _convert(name, value, fs)
-                if len(cache) > 20000:              # a bounded cache
-                    cache.clear()
-                cache[key] = got
-            if got is _SKIP:
-                continue
-            if got is _INHERIT:
-                if name in parent_style:
-                    style[name] = parent_style[name]
-            elif got is _RESET:
-                style.pop(name, None)
-            elif got is _CURRENT:
-                c = style.get("color", parent_style.get("color"))
-                if c is not None:
-                    style[name] = c
-            else:
-                style[name] = got
-        if style.get("background-clip") == "text" or style.get("-webkit-background-clip") == "text":
-            bg = style.pop("background-color", None)        # gradient text: the gradient's colour, no box
-            if isinstance(bg, tuple):
-                style["color"] = bg
-        fill = style.get("-webkit-text-fill-color")
-        if fill and fill not in ("transparent", "currentcolor", "inherit"):
-            c = color(fill)
-            if isinstance(c, tuple):
-                style["color"] = c
-        style.setdefault("display", "inline")
-        if node.attrs.get("hidden") is not None:
+        if inherited is None:                            # a piece of a tree, styled on its own
+            inherited = dict((k, parent_style[k]) for k in INHERITED if k in parent_style)
+        matched, uses_vars = _matched(all_sheets, node, above)
+        style = _style(node, parent_style, inherited, matched, uses_vars, node.attrs.get("style"))
+        if "hidden" in node.attrs and style["display"] != "none" and node.attrs["hidden"] != "until-found":
             style["display"] = "none"
         node.style = style
-        if style["display"] != "none" and node.children:
-            stack.append((node, None))
-            for k in _keys(node):
-                above[k] = above.get(k, 0) + 1
-            for c in reversed(node.children):
-                stack.append((c, style))
+        node.box = None
+        if tag == "html":
+            REM = style.get("font-size", 16)
+        if style["display"] != "none":
+            if not node.children and not pseudo:
+                continue
+            down = {}                                    # what the children inherit
+            for k in INHERITED:
+                if k in style:
+                    down[k] = style[k]
+            for which, those in pseudo:
+                m, uv = _matched(those, node, above)
+                if m:
+                    st = _style(_NOBODY, style, down, m, uv, None)
+                    text = _content(st.get("content"), node)
+                    if text is not None and st["display"] != "none":
+                        box = Node("::" + which, {}, node)
+                        box.style = st
+                        if text:
+                            box.children.append(Node(None, None, box, text))
+                        node.box = node.box or [None, None]
+                        node.box[0 if which == "before" else 1] = box
+            if node.children:
+                stack.append((node, None, None))
+                for k in _keys(node):
+                    above[k] = above.get(k, 0) + 1
+                for c in reversed(node.children):
+                    if c.tag is not None:
+                        stack.append((c, style, down))
+
+
+class _Nobody:
+    attrs, tag = {}, "::"
+
+
+_NOBODY = _Nobody()
+_EMPTY = StyleSheet()
 
 
 def _presentational(node, declared):
@@ -1279,17 +1664,31 @@ def _presentational(node, declared):
                 declared.setdefault("font-size", "%dpx" % (10, 13, 16, 18, 24, 32, 48)[max(0, min(6, n - 1))])
             except ValueError:
                 pass
-    if "align" in a and node.tag in ("p", "div", "h1", "h2", "h3", "h4", "td", "th", "tr", "center"):
-        declared.setdefault("text-align", a["align"].lower())
-    if "width" in a and node.tag in ("table", "td", "th", "img", "hr"):
-        w = a["width"]
-        declared.setdefault("width", w if w.endswith("%") else w + "px")
-    if "height" in a and node.tag in ("img",):
-        declared.setdefault("height", a["height"] + "px" if a["height"].isdigit() else a["height"])
-    if node.tag == "table" and a.get("border", "0") not in ("0", ""):
-        declared.setdefault("border-top-width", "1px")
-        declared.setdefault("border-bottom-width", "1px")
-        declared.setdefault("border-left-width", "1px")
-        declared.setdefault("border-right-width", "1px")
+    if "align" in a:
+        al = a["align"].lower()
+        if node.tag in ("p", "div", "h1", "h2", "h3", "h4", "td", "th", "tr", "center"):
+            declared.setdefault("text-align", al)
+        elif node.tag in ("img", "table") and al in ("left", "right"):
+            declared.setdefault("float", al)
+        elif node.tag == "table" and al == "center":
+            declared.setdefault("margin-left", "auto")
+            declared.setdefault("margin-right", "auto")
+    if "valign" in a and node.tag in ("td", "th", "tr"):
+        declared["vertical-align"] = a["valign"].lower()
+    if "nowrap" in a and node.tag in ("td", "th"):
+        declared.setdefault("white-space", "nowrap")
+    if node.tag == "table":
+        if "cellspacing" in a and a["cellspacing"].isdigit():
+            declared["border-spacing"] = a["cellspacing"] + "px"
+    if "width" in a and node.tag in ("table", "td", "th", "img", "hr", "col"):
+        w = a["width"].strip().rstrip("px")
+        if w.replace(".", "", 1).rstrip("%").isdigit():
+            declared.setdefault("width", w if w.endswith("%") else w + "px")
+    if "height" in a and node.tag in ("img", "td", "th", "tr") and a["height"].isdigit():
+        declared.setdefault("height", a["height"] + "px")
+    if node.tag == "table" and a.get("border", "0") != "0":
+        for side in ("top", "right", "bottom", "left"):
+            declared.setdefault("border-%s-width" % side, "1px")
+            declared.setdefault("border-%s-color" % side, "#808080")
     if node.tag == "body" and "text" in a:
         declared.setdefault("color", a["text"])
