@@ -59,7 +59,8 @@ void mpk_heap_free(void *ptr);
 #define MICROPY_FATFS_ENABLE_LFN            (1)
 #define MICROPY_FATFS_LFN_CODE_PAGE         437
 #define MICROPY_FATFS_RPATH                 (2)
-#define MICROPY_FATFS_NORTC                 (1)
+#define MICROPY_FATFS_NORTC                 (0)     // get_fattime() is in rust/port.rs
+#define MICROPY_EPOCH_IS_1970               (1)     // as pyfs/lib/time.py counts
 
 // Things that are implemented in Python instead (see pyfs/lib).
 #define MICROPY_PY_TIME                     (0)

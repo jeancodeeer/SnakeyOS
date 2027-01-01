@@ -142,7 +142,7 @@ def main():
             m.cmd("exec(%r)" % code, 60)
             got = value(m, "(round(p.clock(), 1), p.vi, p.playing)")
             check("player: about two seconds played, pictures in step", isinstance(got, tuple)
-                  and 1.4 <= got[0] <= 2.6 and abs(got[1] - got[0] * 25) <= 15 and got[2])
+                  and 1.4 <= got[0] <= 2.6 and abs(got[1] - got[0] * 25) <= 15 and got[2], got)
             m.cmd("p.pause(); p.seek(2.5)", 60)
             got = value(m, "(round(p.clock(), 1), p.vi)")
             check("player: jumping to 2.5 s", got == (2.5, 62), got)

@@ -137,9 +137,9 @@ def environment():
             "OS": "Windows_NT", "PROCESSOR_ARCHITECTURE": "AMD64", "NUMBER_OF_PROCESSORS": "1"}
 
 
-def expand(text):
+def expand(text, env=None):
     """%VARIABLE% -> its value (unknown ones stay as they are, as on Windows)."""
-    env = environment()
+    env = environment() if env is None else env
     out = []
     i = 0
     while i < len(text):

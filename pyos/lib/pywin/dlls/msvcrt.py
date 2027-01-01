@@ -14,6 +14,10 @@ def _i32(v):
     return v - (1 << 32) if v >> 31 else v
 
 
+def _fsize(p):
+    return FILE_SIZE if p.ptr == 8 else 32       # sizeof(FILE)
+
+
 def _i64(v):
     return v - (1 << 64) if v >> 63 else v
 
@@ -110,8 +114,8 @@ def _files(p):
     if "files" not in p.state:
         iob = p.bound.get(("msvcrt", "_iob")) or p.heap.alloc(FILE_SIZE * 3)
         p.state["iob"] = iob
-        p.state["files"] = {iob: Stream(p, "in"), iob + FILE_SIZE: Stream(p, "out"),
-                            iob + 2 * FILE_SIZE: Stream(p, "out")}
+        n = _fsize(p)
+        p.state["files"] = {iob: Stream(p, "in"), iob + n: Stream(p, "out"), iob + 2 * n: Stream(p, "out")}
     return p.state["files"]
 
 
@@ -128,7 +132,7 @@ def __iob_func(p):
 @dll(1)
 def __acrt_iob_func(p, n):
     _files(p)
-    return p.state["iob"] + FILE_SIZE * n
+    return p.state["iob"] + _fsize(p) * n
 
 
 @dll(2)
@@ -157,7 +161,7 @@ def _open(p, name, mode):
 @dll(3)
 def fopen_s(p, out, name, mode):
     fp = fopen(p, name, mode)
-    mem.put64(out, fp)
+    p.putp(out, fp)
     return 0 if fp else 2
 
 
@@ -230,7 +234,7 @@ def putchar(p, c):
 
 
 def _out(p, data):
-    _files(p)[p.state["iob"] + FILE_SIZE].write(data)
+    _files(p)[p.state["iob"] + _fsize(p)].write(data)
 
 
 @dll(1)
@@ -309,15 +313,23 @@ def clearerr(p, fp):
 
 @dll(3)
 def fseek(p, fp, offset, whence):
+    return _seek(p, fp, _i32(offset), whence)
+
+
+@dll(3, x86="wqw")
+def _fseeki64(p, fp, offset, whence):
+    return _seek(p, fp, _i64(offset), whence)
+
+
+def _seek(p, fp, offset, whence):
     s = _stream(p, fp)
     if not s or not s.f:
         return -1
-    s.f.seek(_i32(offset), whence)
+    s.f.seek(offset, whence)
     s.eof = False
     return 0
 
 
-dll.alias("_fseeki64", "fseek")
 
 
 @dll(1)
@@ -326,7 +338,9 @@ def ftell(p, fp):
     return s.f.tell() if s and s.f else 0
 
 
-dll.alias("_ftelli64", "ftell")
+@dll(1, x86="w:q")
+def _ftelli64(p, fp):
+    return ftell(p, fp)
 
 
 @dll(1)
@@ -346,7 +360,7 @@ def setbuf(p, fp, buf):
 
 @dll(1)
 def _fileno(p, fp):
-    return (fp - p.state.get("iob", 0)) // FILE_SIZE if fp in _files(p) else 3
+    return (fp - p.state.get("iob", 0)) // _fsize(p) if fp in _files(p) else 3
 
 
 @dll(2)
@@ -464,12 +478,12 @@ dll.alias("_vsnprintf", "vsnprintf")
 
 
 # The Universal CRT (programs made with Visual Studio) sends every printf here.
-@dll(5)
+@dll(5, x86="qwwww")
 def __stdio_common_vfprintf(p, options, fp, fmt, locale, va):
     return vfprintf(p, fp, fmt, va)
 
 
-@dll(6)
+@dll(6, x86="qwwwww")
 def __stdio_common_vsprintf(p, options, buf, n, fmt, locale, va):
     data = _fmt(p, fmt, va=va)
     if buf:
@@ -540,7 +554,7 @@ def sscanf(p, src, fmt):
 dll.alias("sscanf_s", "sscanf")
 
 
-@dll(5)
+@dll(5, x86="qwwww")
 def __stdio_common_vsscanf(p, options, src, n, fmt, locale):
     va = p.arg(5)
     text = mem.cstr(src) if _i64(n) < 0 else _text(mem.read(src, n))
@@ -548,7 +562,7 @@ def __stdio_common_vsscanf(p, options, src, n, fmt, locale):
     return count & 0xFFFFFFFF
 
 
-@dll(4)
+@dll(4, x86="qwww")
 def __stdio_common_vfscanf(p, options, fp, fmt, locale):
     return _scan_stream(p, _stream(p, fp), mem.cbytes(fmt), cformat.Args(p, va_list=p.arg(4)))
 
@@ -861,23 +875,35 @@ def atoi(p, s):
 
 
 dll.alias("atol", "atoi")
-dll.alias("_atoi64", "atoi")
-dll.alias("atoll", "atoi")
+
+@dll(1, x86="w:q")
+def _atoi64(p, s):
+    return atoi(p, s)
+
+
+dll.alias("atoll", "_atoi64")
+
 
 
 @dll(3)
 def strtol(p, s, end, base):
     v, used = _parse_int(mem.cstr(s), base)
     if end:
-        mem.put64(end, s + used)
+        p.putp(end, s + used)
     return v
 
 
 dll.alias("strtoul", "strtol")
-dll.alias("strtoll", "strtol")
-dll.alias("strtoull", "strtol")
-dll.alias("_strtoi64", "strtol")
-dll.alias("_strtoui64", "strtol")
+
+
+@dll(3, x86="www:q")
+def _strtoi64(p, s, end, base):
+    return strtol(p, s, end, base)
+
+
+dll.alias("strtoll", "_strtoi64")
+dll.alias("strtoull", "_strtoi64")
+dll.alias("_strtoui64", "_strtoi64")
 
 
 def _parse_float(text):
@@ -902,7 +928,7 @@ def atof(p, s):
 def strtod(p, s, end):
     v, used = _parse_float(mem.cstr(s))
     if end:
-        mem.put64(end, s + used)
+        p.putp(end, s + used)
     return v
 
 
@@ -933,7 +959,7 @@ def abs_(p, v):
 dll.alias("labs", "abs")
 
 
-@dll(1)
+@dll(1, x86="q:q")
 def llabs(p, v):
     v = _i64(v)
     return -v if v < 0 else v
@@ -941,12 +967,19 @@ def llabs(p, v):
 
 # ---- maths (doubles travel in the XMM registers) ----
 
+def _d(p, i):
+    """Double argument i of a function that takes only doubles."""
+    if p.bits == 64:
+        return p.arg_double(i)
+    return struct.unpack("<d", mem.read(p.regs.get(4) + 4 + 8 * i, 8))[0]
+
+
 def _math1(fn):
-    return lambda p: fn(p.arg_double(0))
+    return lambda p: fn(_d(p, 0))
 
 
 def _math2(fn):
-    return lambda p: fn(p.arg_double(0), p.arg_double(1))
+    return lambda p: fn(_d(p, 0), _d(p, 1))
 
 
 for _name, _fn in (("sqrt", math.sqrt), ("sin", math.sin), ("cos", math.cos), ("tan", math.tan),
@@ -955,11 +988,11 @@ for _name, _fn in (("sqrt", math.sqrt), ("sin", math.sin), ("cos", math.cos), ("
                    ("fabs", math.fabs), ("sinh", math.sinh), ("cosh", math.cosh), ("tanh", math.tanh),
                    ("round", lambda x: float(math.floor(x + 0.5)) if x >= 0 else float(-math.floor(-x + 0.5))),
                    ("trunc", lambda x: float(int(x)))):
-    dll.functions[_name] = ((lambda f: lambda p: float(f(p.arg_double(0))))(_fn), 0)
+    dll.functions[_name] = ((lambda f: lambda p: float(f(_d(p, 0))))(_fn), 0)
 
 for _name, _fn in (("pow", math.pow), ("atan2", math.atan2), ("fmod", math.fmod),
                    ("hypot", lambda a, b: math.sqrt(a * a + b * b))):
-    dll.functions[_name] = ((lambda f: lambda p: float(f(p.arg_double(0), p.arg_double(1))))(_fn), 0)
+    dll.functions[_name] = ((lambda f: lambda p: float(f(_d(p, 0), _d(p, 1))))(_fn), 0)
 
 
 @dll(0)
@@ -1017,12 +1050,17 @@ def bsearch(p, key, base, n, size, compare):
 @dll(1, "time")
 def time_(p, out):
     t = _now()
-    if out:
-        mem.put64(out, t)
+    if out:                              # msvcrt's plain time() is 32 bits on x86
+        p.putp(out, t)
     return t
 
 
-dll.alias("_time64", "time")
+@dll(1, x86="w:q")
+def _time64(p, out):
+    t = _now()
+    if out:
+        mem.put64(out, t)
+    return t
 
 
 def _now():
@@ -1051,11 +1089,18 @@ def _tm(p, seconds):
 
 @dll(1)
 def localtime(p, t):
-    return _tm(p, mem.u64(t))
+    return _tm(p, p.getp(t))
 
 
 dll.alias("gmtime", "localtime")
-dll.alias("_localtime64", "localtime")
+
+
+@dll(1)
+def _localtime64(p, t):
+    return _tm(p, mem.u64(t))
+
+
+dll.alias("_gmtime64", "_localtime64")
 
 
 @dll(1)
@@ -1077,8 +1122,8 @@ def ctime(p, t):
 @dll(5)
 def __getmainargs(p, argc, argv, envp, wildcard, info):
     mem.put32(argc, len(p.argv))
-    mem.put64(argv, _argv(p))
-    mem.put64(envp, _env(p))
+    p.putp(argv, _argv(p))
+    p.putp(envp, _env(p))
     return 0
 
 
@@ -1087,11 +1132,11 @@ dll.alias("__wgetmainargs", "__getmainargs")
 
 def _argv(p):
     if "argv" not in p.state:
-        table = p.heap.alloc(8 * (len(p.argv) + 1))
+        table = p.heap.alloc(p.ptr * (len(p.argv) + 1))
         for k, a in enumerate(p.argv):
             s = p.heap.alloc(len(a.encode()) + 1)
             mem.put_cstr(s, a)
-            mem.put64(table + 8 * k, s)
+            p.putp(table + p.ptr * k, s)
         p.state["argv"] = table
     return p.state["argv"]
 
@@ -1114,7 +1159,7 @@ def __p___argc(p):
 def __p___argv(p):
     if "argvp" not in p.state:
         p.state["argvp"] = p.heap.alloc(8)
-        mem.put64(p.state["argvp"], _argv(p))
+        p.putp(p.state["argvp"], _argv(p))
     return p.state["argvp"]
 
 
@@ -1150,21 +1195,21 @@ dll.alias("_unlock_file", "_configure_narrow_argv")
 def _initterm(p, start, end):
     """Call each function in a table: the C and C++ initialisers."""
     while start < end:
-        fn = mem.u64(start)
+        fn = p.getp(start)
         if fn:
             p.call(fn)
-        start += 8
+        start += p.ptr
 
 
 @dll(2)
 def _initterm_e(p, start, end):
     while start < end:
-        fn = mem.u64(start)
+        fn = p.getp(start)
         if fn:
             r = _i32(p.call(fn))
             if r:
                 return r
-        start += 8
+        start += p.ptr
     return 0
 
 
@@ -1295,8 +1340,8 @@ def localeconv(p):
         dot = block + 128
         mem.put_cstr(dot, ".")
         for k in range(10):
-            mem.put64(block + 8 * k, dot + 2)          # empty strings
-        mem.put64(block, dot)
+            p.putp(block + p.ptr * k, dot + 2)         # empty strings
+        p.putp(block, dot)
         p.state["lconv"] = block
     return p.state["lconv"]
 
@@ -1368,16 +1413,16 @@ def _read(p, fd, buf, n):
 @dll(2)
 def _fdopen(p, fd, mode):
     _files(p)
-    return p.state["iob"] + FILE_SIZE * fd if fd < 3 else 0
+    return p.state["iob"] + _fsize(p) * fd if fd < 3 else 0
 
 
-@dll(3)
+@dll(3, x86="wqw:q")
 def _lseeki64(p, fd, offset, whence):
     s = _fd_stream(p, fd)
     return s.f.seek(_i64(offset), whence) if s and s.f else -1
 
 
-@dll(1)
+@dll(1, x86="w:q")
 def _filelengthi64(p, fd):
     s = _fd_stream(p, fd)
     if not s or not s.f:
@@ -1405,7 +1450,7 @@ def fgetpos(p, fp, pos):
 
 @dll(2)
 def fsetpos(p, fp, pos):
-    return fseek(p, fp, mem.u64(pos), 0)
+    return _seek(p, fp, mem.u64(pos), 0)
 
 
 @dll(1)

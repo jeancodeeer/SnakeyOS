@@ -17,8 +17,8 @@ MONTHS = [
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
     "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
 ]
-DAYS = ["Lun", "Mar", "Mie", "Jue", "Vie", "Sab", "Dom"]
-WEEKDAYS_FULL = ["Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado", "Domingo"]
+DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+WEEKDAYS_FULL = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 _SAKAMOTO = (0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4)
 
 AGENDA_ROW_H = 36
@@ -84,7 +84,7 @@ class App(Base):
 
         self.form = ui.Form()
         self.field = self.form.add(
-            ui.Field((0, 0, 180, 32), "", self.add, placeholder="Anadir evento")
+            ui.Field((0, 0, 180, 32), "", self.add, placeholder="Añadir evento")
         )
         self.add_btn = self.form.add(
             ui.Button((0, 0, 34, 32), "+", lambda: self.add(self.field.text), primary=True)
@@ -163,11 +163,11 @@ class App(Base):
             os.mkdir("/disk/Documentos")
         except OSError:
             pass
+        from office import files
         try:
-            with open(PATH, "w") as f:
-                json.dump(self.events, f)
-        except OSError:
-            pass
+            files.write(PATH, json.dumps(self.events))      # never leaves a half-written file
+        except OSError as e:
+            ui.toast("no se pudo guardar el calendario: %s" % e)
 
     def add(self, text):
         clean = str(text).strip()
@@ -593,7 +593,7 @@ class App(Base):
                 f_hint = ui.font(12)
                 ey = lr.centery - (f_empty.get_height() + f_hint.get_height() + 4) // 2
                 ui.text(surf, "Sin eventos", lr.centerx, ey, T.MUTED, f_empty, max_w=lr.w - 12, center=True)
-                ui.text(surf, "Escribe abajo para anadir uno", lr.centerx, ey + f_empty.get_height() + 4, T.MUTED, f_hint, max_w=lr.w - 12, center=True)
+                ui.text(surf, "Escribe abajo para añadir uno", lr.centerx, ey + f_empty.get_height() + 4, T.MUTED, f_hint, max_w=lr.w - 12, center=True)
         else:
             f_row = ui.font(13)
             for idx, ev_text, row_r, del_r in self._agenda_row_rects(items):
@@ -635,7 +635,7 @@ class App(Base):
                 sb_y = lr.y + 2 + (track_h - sb_h) * self.agenda_top // max(1, len(items) - self._agenda_vis)
                 pygame.draw.rect(surf, T.MUTED, (lr.right - 5, sb_y, 4, sb_h), 0, 2)
 
-        # Inline composer ("Anadir evento" Field + "+" Button)
+        # Inline composer ("Añadir evento" Field + "+" Button)
         self.form.draw(surf)
 
     def _update_hover(self, pos):

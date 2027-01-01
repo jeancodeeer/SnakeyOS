@@ -21,7 +21,7 @@ THEMES = [  # background, title colour, text colour, accent
     ((240, 248, 240), (20, 110, 70), (40, 60, 50), (60, 170, 110)),
     ((255, 244, 230), (180, 70, 30), (70, 50, 40), (240, 130, 40)),
 ]
-THEME_NAMES = ("Clasico", "Noche", "Bosque", "Terracota")
+THEME_NAMES = ("Clásico", "Noche", "Bosque", "Terracota")
 THUMB_W = 150
 DEFAULT = "/disk/Documentos/presentacion.pptx"
 
@@ -182,13 +182,14 @@ class _ToolPill(ui.Widget):
 
 class App(Base):
     title = "Presentaciones"
+    _closing = False
     size = (840, 540)
 
     def __init__(self, win, path=None):
         Base.__init__(self, win)
         self.path = path or DEFAULT
         self.slides = [
-            {"title": "Mi presentacion", "body": "Hecha en SnakeyOS\nCon Python y pygame"},
+            {"title": "Mi presentación", "body": "Hecha en SnakeyOS\nCon Python y pygame"},
             {"title": "Segunda diapositiva", "body": "Primer punto\nSegundo punto"},
         ]
         self.theme = 0
@@ -226,8 +227,8 @@ class App(Base):
                 ("Subir", lambda: self.shift(-1)),
                 ("Bajar", lambda: self.shift(1)),
             ]),
-            ("Presentacion", [
-                ("Iniciar presentacion (F5)", self.present),
+            ("Presentación", [
+                ("Iniciar presentación (F5)", self.present),
                 ("Cambiar tema", self.next_theme),
             ]),
         ], height=MENU_H)
@@ -482,9 +483,35 @@ class App(Base):
         _sfx("click")
 
     # ---- files ----
+    def guard(self, then):
+        """Run then() now, or after asking about unsaved changes."""
+        if not self.modified:
+            return then()
+        from office import shell
+
+        def save():
+            self.save()
+            if not self.modified:
+                then()
+        shell.ask_unsaved(self.path.rsplit("/", 1)[-1] if self.path else "presentación", save, then)
+
+    def close(self):
+        if self._closing or not self.modified:
+            return True
+
+        def leave():
+            self._closing = True
+            from desktop import wm
+            wm.wm.close(self.win)
+        self.guard(leave)
+        return False
+
     def new(self):
+        self.guard(self._new)
+
+    def _new(self):
         self._start_stage_fade()
-        self.slides = [{"title": "Titulo", "body": ""}]
+        self.slides = [{"title": "Título", "body": ""}]
         self.current, self.path = 0, DEFAULT
         self.editing = "title"
         self.modified = False
@@ -503,7 +530,7 @@ class App(Base):
                         "title": str(s.get("title", "")),
                         "body": str(s.get("body", "")),
                     })
-        return out or [{"title": "Sin titulo", "body": ""}]
+        return out or [{"title": "Sin título", "body": ""}]
 
     def open(self, path):
         from office import files, powerpoint
@@ -599,7 +626,7 @@ class App(Base):
             except (OSError, ValueError, KeyError, TypeError) as e:
                 ui.toast("no se pudo abrir: %s" % e)
 
-        ui.ask("Abrir", "Ruta de la presentacion:", self.path, chosen)
+        self.guard(lambda: ui.ask("Abrir", "Ruta de la presentación:", self.path, chosen))
 
     # ---- drawing a slide at any size ----
     def render(self, surf, rect, slide, editing=None):
@@ -624,7 +651,7 @@ class App(Base):
         caret_x, caret_y, caret_h = x, y, tf.get_height()
         if not title_str and editing == "title":
             ph_col = _mix(bg, title_c, 0.35)
-            ui.text(surf, "Titulo de la diapositiva", x, y, ph_col, tf, max_w=max_tw)
+            ui.text(surf, "Título de la diapositiva", x, y, ph_col, tf, max_w=max_tw)
             y += tf.get_height()
         else:
             for line in title_lines:
@@ -796,7 +823,7 @@ class App(Base):
         counter = "Diapositiva %d de %d" % (self.current + 1, len(self.slides))
         x += ui.text(surf, counter, x, ty, T.TEXT, sf) + 12
 
-        mode_lbl = "Titulo" if self.editing == "title" else "Texto"
+        mode_lbl = "Título" if self.editing == "title" else "Texto"
         mw = ui.width(mode_lbl, sf) + 14
         ui.box(surf, (x, sy + 4, mw, STATUS_H - 8), T.SELECT, None, 6)
         ui.text(surf, mode_lbl, x + mw // 2, ty, T.ACCENT if not glass.is_contrast() else T.TEXT, sf, center=True)

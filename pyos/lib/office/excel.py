@@ -1,276 +1,424 @@
-# Excel workbooks (.xlsx, Office Open XML) and CSV, for the Hoja app.
-#
-# The sheet is a dict {(column, row): text}, both counted from 0, where a
-# text starting with "=" is a formula in the Hoja's own syntax (Python):
-#   =A1*2   =sum(A1:A5)   =max(B1:B3)/2   =A1**2
-# In the .xlsx it becomes Excel's syntax (SUM, MAX, ^), with the value it
-# had when saved, so Excel and LibreOffice show it at once.
-#
-#   data = excel.to_xlsx(cells, value_of)      value_of(c, r) -> the computed value
-#   cells = excel.from_xlsx(data)
+# Excel workbooks (.xlsx) and CSV for the Hoja, in and out of the engine of
+# office/calc.py: several sheets, formulas, number formats, bold, italic,
+# colours, alignment, column widths and frozen rows. Charts, merged cells
+# and conditional formats are not kept.
 from office import zipper
+from office.calc import Book, Sheet, Err, col_name, parse_ref, tokens, moved, literal, show
 from office.xml import escape, events
 
-FUNCS = ("sum", "max", "min", "abs", "round", "average")
-
-CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
-<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-</Types>"""
-
-ROOT_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>"""
-
-WORKBOOK = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="%s" sheetId="1" r:id="rId1"/></sheets>
-<calcPr calcId="191029" fullCalcOnLoad="1"/>
-</workbook>"""
-
-WORKBOOK_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"""
-
-STYLES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
-<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>
-<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
-</styleSheet>"""
+HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+RNS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+# our number formats -> (Excel's format id, its code when it is not built in)
+NUM = {"int": (1, None), "dec": (2, None), "thousands": (4, None), "percent": (10, None),
+       "money": (164, '#,##0.00\\ "€"'), "date": (14, None)}
 
 
-def col_name(c):
-    """0 -> A, 25 -> Z, 26 -> AA"""
-    name = ""
-    c += 1
-    while c:
-        c, rest = divmod(c - 1, 26)
-        name = chr(65 + rest) + name
-    return name
+def _rgb(color):
+    return "FF%02X%02X%02X" % tuple(color[:3])
 
 
-def split_ref(ref):
-    """'B12' -> (1, 11)"""
-    i = 0
-    while i < len(ref) and ref[i].isalpha():
-        i += 1
-    c = 0
-    for ch in ref[:i].upper():
-        c = c * 26 + ord(ch) - 64
-    return c - 1, int(ref[i:]) - 1
+def _styles(used):
+    """styles.xml for these formats (tuples of sorted items); xf 0 is plain."""
+    fonts, fills, xfs = ['<font><sz val="11"/><name val="Calibri"/></font>'], [
+        '<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], [
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>']
+    for key in used:
+        f = dict(key)
+        font = "<font>%s%s<sz val=\"11\"/>%s<name val=\"Calibri\"/></font>" % (
+            "<b/>" if f.get("b") else "", "<i/>" if f.get("i") else "",
+            '<color rgb="%s"/>' % _rgb(f["fg"]) if f.get("fg") else "")
+        if font not in fonts:
+            fonts.append(font)
+        fill = 0
+        if f.get("bg"):
+            x = '<fill><patternFill patternType="solid"><fgColor rgb="%s"/></patternFill></fill>' % _rgb(f["bg"])
+            if x not in fills:
+                fills.append(x)
+            fill = fills.index(x)
+        al = {"l": "left", "c": "center", "r": "right"}.get(f.get("al"))
+        xfs.append('<xf numFmtId="%d" fontId="%d" fillId="%d" borderId="0" xfId="0" applyNumberFormat="1" '
+                   'applyFont="1" applyFill="1"%s' % (NUM.get(f.get("num"), (0, None))[0], fonts.index(font), fill,
+                   ' applyAlignment="1"><alignment horizontal="%s"/></xf>' % al if al else "/>"))
+    return (HEAD + '<styleSheet %s><numFmts count="1"><numFmt numFmtId="164" formatCode="%s"/></numFmts>'
+            '<fonts count="%d">%s</fonts><fills count="%d">%s</fills><borders count="1"><border/></borders>'
+            '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            '<cellXfs count="%d">%s</cellXfs></styleSheet>' % (NS, escape(NUM["money"][1]), len(fonts),
+                                                               "".join(fonts), len(fills), "".join(fills),
+                                                               len(xfs), "".join(xfs)))
 
 
-def _swap_words(formula, table):
-    """Replace whole words (not inside cell names) using table {old: new}."""
-    out, i, n = [], 0, len(formula)
-    while i < n:
-        if formula[i].isalpha():
-            j = i
-            while j < n and (formula[j].isalpha() or formula[j].isdigit() or formula[j] == "_"):
-                j += 1
-            word = formula[i:j]
-            out.append(table.get(word, word))
-            i = j
-        elif formula[i] == '"':                          # text in quotes stays as it is
-            j = formula.find('"', i + 1)
-            j = n if j < 0 else j + 1
-            out.append(formula[i:j])
-            i = j
-        else:
-            out.append(formula[i])
-            i += 1
+def to_excel_formula(raw):
+    """Our '=suma(A1;A3)' as Excel stores it: 'SUM(A1,A3)'."""
+    from office.calc import ALIASES
+    toks = tokens(raw[1:])
+    out = []
+    for k, (kind, s) in enumerate(toks):
+        if kind == "word" and k + 1 < len(toks) and toks[k + 1][1] == "(":
+            s = ALIASES.get(s.upper(), s.upper())
+        elif s == ";":
+            s = ","
+        elif s == "**":
+            s = "^"
+        out.append(s)
     return "".join(out)
 
 
-def to_excel_formula(expr):
-    """Hoja's '=sum(A1:A3)**2' -> Excel's 'SUM(A1:A3)^2' (without the '=')."""
-    expr = expr[1:] if expr.startswith("=") else expr
-    expr = expr.replace("**", "^")
-    return _swap_words(expr, {f: f.upper() for f in FUNCS})
-
-
-def from_excel_formula(formula):
-    """Excel's 'SUM(A1:A3)^2' -> Hoja's '=sum(A1:A3)**2'."""
-    f = formula.replace("^", "**").replace("$", "")
-    table = {}
-    for name in FUNCS:
-        table[name.upper()] = name
-    return "=" + _swap_words(f, table)
-
-
-def _number(text):
-    try:
-        return float(text) if any(ch in text for ch in ".eE") else int(text)
-    except ValueError:
-        return None
-
-
-def to_xlsx(cells, value_of=None, sheet="Hoja1"):
-    rows = {}
-    for (c, r), raw in cells.items():
-        if raw != "":
-            rows.setdefault(r, []).append((c, raw))
-    body = []
-    for r in sorted(rows):
-        out = []
-        for c, raw in sorted(rows[r]):
-            ref = "%s%d" % (col_name(c), r + 1)
-            if raw.startswith("="):
-                value = value_of(c, r) if value_of else None
-                f = "<f>%s</f>" % escape(to_excel_formula(raw))
-                if isinstance(value, bool) or not isinstance(value, (int, float)):
-                    shown = "" if value is None else str(value)
-                    out.append('<c r="%s" t="str">%s<v>%s</v></c>' % (ref, f, escape(shown)))
+def save(book):
+    """The bytes of an .xlsx with every sheet."""
+    used, files, sheets = [], {}, []
+    for n, sh in enumerate(book.sheets):
+        rows = {}
+        for p in set(sh.cells) | set(sh.fmt):
+            rows.setdefault(p[1], []).append(p[0])
+        body = []
+        for r in sorted(rows):
+            out = []
+            for c in sorted(rows[r]):
+                raw, f = sh.cells.get((c, r), ""), sh.fmt.get((c, r))
+                s = ""
+                if f:
+                    key = tuple(sorted(f.items()))
+                    if key not in used:
+                        used.append(key)
+                    s = ' s="%d"' % (used.index(key) + 1)
+                ref = '%s%d"%s' % (col_name(c), r + 1, s)
+                if raw.startswith("="):
+                    v = book.value(c, r, n)
+                    fx = "<f>%s</f>" % escape(to_excel_formula(raw))
+                    if isinstance(v, Err):
+                        out.append('<c r="%s t="e">%s<v>%s</v></c>' % (ref, fx, "#VALUE!" if v == "#CIRC!" else v))
+                    elif isinstance(v, bool):
+                        out.append('<c r="%s t="b">%s<v>%d</v></c>' % (ref, fx, v))
+                    elif isinstance(v, (int, float)):
+                        out.append('<c r="%s>%s<v>%s</v></c>' % (ref, fx, repr(v)))
+                    else:
+                        out.append('<c r="%s t="str">%s<v>%s</v></c>' % (ref, fx, escape(v)))
+                elif raw == "":
+                    out.append('<c r="%s/>' % ref)
+                elif not isinstance(literal(raw), str):
+                    out.append('<c r="%s><v>%s</v></c>' % (ref, repr(literal(raw))))
                 else:
-                    out.append('<c r="%s">%s<v>%s</v></c>' % (ref, f, repr(value)))
-            elif _number(raw) is not None:
-                out.append('<c r="%s"><v>%s</v></c>' % (ref, raw))
-            else:
-                out.append('<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (ref, escape(raw)))
-        body.append('<row r="%d">%s</row>' % (r + 1, "".join(out)))
-    sheet_xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-                 '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-                 '<sheetData>%s</sheetData></worksheet>' % "".join(body))
-    return zipper.write({
-        "[Content_Types].xml": CONTENT_TYPES,
-        "_rels/.rels": ROOT_RELS,
-        "xl/workbook.xml": WORKBOOK % escape(sheet),
-        "xl/_rels/workbook.xml.rels": WORKBOOK_RELS,
-        "xl/worksheets/sheet1.xml": sheet_xml,
-        "xl/styles.xml": STYLES,
-    })
+                    out.append('<c r="%s t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (ref, escape(raw)))
+            body.append('<row r="%d"%s>%s</row>' % (r + 1, ' hidden="1"' if r in sh.hidden else "", "".join(out)))
+        cols = "".join(['<col min="%d" max="%d" width="%.2f" customWidth="1"/>' % (c + 1, c + 1, w / 7)
+                        for c, w in sorted(sh.widths.items())])
+        pane = ""
+        if sh.freeze:
+            pane = ('<sheetViews><sheetView workbookViewId="0"><pane ySplit="%d" topLeftCell="A%d" '
+                    'activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' % (sh.freeze, sh.freeze + 1))
+        files["xl/worksheets/sheet%d.xml" % (n + 1)] = HEAD + "<worksheet %s>%s%s<sheetData>%s</sheetData></worksheet>" % (
+            NS, pane, "<cols>%s</cols>" % cols if cols else "", "".join(body))
+        sheets.append('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(sh.name), n + 1, n + 1))
+    count = len(book.sheets)
+    rels = "".join(['<Relationship Id="rId%d" Type="%sworksheet" Target="worksheets/sheet%d.xml"/>' % (k, REL, k)
+                    for k in range(1, count + 1)])
+    rels += '<Relationship Id="rId%d" Type="%sstyles" Target="styles.xml"/>' % (count + 1, REL)
+    types = "".join(['<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="%sworksheet+xml"/>' % (k, MIME)
+                     for k in range(1, count + 1)])
+    package = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">%s</Relationships>'
+    all_files = {
+        "[Content_Types].xml": HEAD + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="%ssheet.main+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="%sstyles+xml"/>%s</Types>' % (MIME, MIME, types),
+        "_rels/.rels": HEAD + package % ('<Relationship Id="rId1" Type="%sofficeDocument" '
+                                         'Target="xl/workbook.xml"/>' % REL),
+        "xl/workbook.xml": HEAD + "<workbook %s %s><sheets>%s</sheets></workbook>" % (NS, RNS, "".join(sheets)),
+        "xl/_rels/workbook.xml.rels": HEAD + package % rels,
+        "xl/styles.xml": _styles(used),
+    }
+    all_files.update(files)
+    return zipper.write(all_files)
 
 
-def _first_sheet(files):
-    """The path of the workbook's first sheet (from workbook.xml and its rels)."""
-    rid = None
-    for kind, name, attrs, _ in events(files.get("xl/workbook.xml", b"")):
-        if kind == "start" and name == "sheet":
-            rid = attrs.get("r:id")
-            break
-    for kind, name, attrs, _ in events(files.get("xl/_rels/workbook.xml.rels", b"")):
-        if kind == "start" and name == "Relationship" and attrs.get("Id") == rid:
-            target = attrs.get("Target", "")
-            return target.lstrip("/") if target.startswith("/") else "xl/" + target
-    return "xl/worksheets/sheet1.xml"
+# ---- reading ----
+
+def _color(a):
+    v = a.get("rgb")
+    if v and len(v) == 8:
+        return (int(v[2:4], 16), int(v[4:6], 16), int(v[6:8], 16))
+    return None
 
 
-def from_xlsx(data):
-    """{(c, r): text} of the first sheet: numbers, texts, and formulas as '=...'."""
-    files = zipper.read(data)
-    shared = []
-    if "xl/sharedStrings.xml" in files:
-        cur, inside = None, False
-        for kind, name, attrs, text in events(files["xl/sharedStrings.xml"]):
-            if kind == "start" and name == "si":
-                cur = ""
-            elif kind == "start" and name == "t":
-                inside = True
-            elif kind == "end" and name == "t":
-                inside = False
-            elif kind == "end" and name == "si":
-                shared.append(cur)
-            elif kind == "text" and inside and cur is not None:
-                cur += text
-    cells = {}
-    ref = kind_attr = None
-    value = formula = None
-    inside = None
-    for kind, name, attrs, text in events(files.get(_first_sheet(files), b"")):
+def _num_kind(num_id, code):
+    for kind, (n, _) in NUM.items():
+        if n == num_id and code is None:
+            return kind
+    if num_id in (15, 16, 17, 22):
+        return "date"
+    if num_id == 3:
+        return "thousands"
+    if num_id == 9:
+        return "percent"
+    if code:
+        low = code.lower()
+        if "%" in low:
+            return "percent"
+        if "€" in low or "$" in low and "[$-" not in low:
+            return "money"
+        if "y" in low or "d" in low:
+            return "date"
+        if "#,##" in low:
+            return "thousands"
+        if "0.0" in low:
+            return "dec"
+    return None
+
+
+def _read_styles(data):
+    """The format dict of every xf, in order."""
+    codes, fonts, fills, xfs = {}, [], [], []
+    section = None
+    for kind, name, a, _ in events(data or b""):
+        if kind == "end":
+            if name == section:
+                section = None
+            continue
+        if kind != "start":
+            continue
+        if name in ("fonts", "fills", "cellXfs"):
+            section = name
+        elif name == "numFmt":
+            codes[int(a.get("numFmtId", 0))] = a.get("formatCode", "")
+        elif section == "fonts":
+            if name == "font":
+                fonts.append({})
+            elif fonts and name in ("b", "i") and a.get("val", "1") not in ("0", "false"):
+                fonts[-1][name] = True
+            elif fonts and name == "color" and _color(a) not in (None, (0, 0, 0)):
+                fonts[-1]["fg"] = _color(a)
+        elif section == "fills":
+            if name == "fill":
+                fills.append({})
+            elif fills and name == "fgColor" and _color(a):
+                fills[-1]["bg"] = _color(a)
+        elif section == "cellXfs":
+            if name == "xf":
+                f = {}
+                k = int(a.get("fontId", 0))
+                if k < len(fonts):
+                    f.update(fonts[k])
+                k = int(a.get("fillId", 0))
+                if 1 < k < len(fills):
+                    f.update(fills[k])
+                num = int(a.get("numFmtId", 0))
+                num = _num_kind(num, codes.get(num))
+                if num:
+                    f["num"] = num
+                xfs.append(f)
+            elif name == "alignment" and xfs:
+                al = {"left": "l", "center": "c", "right": "r"}.get(a.get("horizontal"))
+                if al:
+                    xfs[-1]["al"] = al
+    return xfs
+
+
+def _read_sheet(data, sh, shared, xfs):
+    ref = kind_attr = style = None
+    value = formula = inside = None
+    masters, si = {}, None
+    for kind, name, a, text in events(data):
         if kind == "start":
             if name == "c":
-                ref, kind_attr = attrs.get("r"), attrs.get("t", "n")
+                ref, kind_attr, style = a.get("r"), a.get("t", "n"), a.get("s")
                 value = formula = None
-            elif name in ("v", "f", "t"):
-                inside = name
-                if name == "f":
-                    formula = ""
-                elif name == "v":
-                    value = ""
-                elif name == "t":
-                    value = (value or "")
+                si = None
+            elif name == "f":
+                inside, formula = "f", ""
+                if a.get("t") == "shared":
+                    si = a.get("si")
+            elif name in ("v", "t"):
+                inside, value = name, value or ""
+            elif name == "col" and a.get("customWidth") in ("1", "true"):
+                for c in range(int(a["min"]) - 1, min(int(a["max"]), 200)):
+                    sh.widths[c] = max(24, min(500, int(float(a.get("width", 10)) * 7)))
+            elif name == "pane" and a.get("state") == "frozen":
+                sh.freeze = min(20, int(float(a.get("ySplit", "0"))))
+            elif name == "row" and a.get("hidden") in ("1", "true"):
+                sh.hidden.add(int(a.get("r", "1")) - 1)
         elif kind == "end":
             if name in ("v", "f", "t"):
                 inside = None
             elif name == "c" and ref:
-                pos = split_ref(ref)
+                p = parse_ref(ref)[:2]
+                if si is not None:                      # Excel writes a filled formula only once
+                    if formula:
+                        masters[si] = (formula, p)
+                    elif si in masters:
+                        first, at = masters[si]
+                        formula = moved(first, p[0] - at[0], p[1] - at[1])
                 if formula:
-                    cells[pos] = from_excel_formula(formula)
+                    sh.cells[p] = "=" + formula.replace("_xlfn.", "")
                 elif value is not None:
                     if kind_attr == "s":
                         i = int(value)
-                        cells[pos] = shared[i] if i < len(shared) else ""
+                        sh.cells[p] = shared[i] if i < len(shared) else ""
                     elif kind_attr == "b":
-                        cells[pos] = "TRUE" if value == "1" else "FALSE"
-                    else:
-                        cells[pos] = value
+                        sh.cells[p] = "VERDADERO" if value == "1" else "FALSO"
+                    elif value:
+                        sh.cells[p] = value
+                if style and int(style) < len(xfs) and xfs[int(style)]:
+                    sh.fmt[p] = xfs[int(style)]
+                ref = None
         elif kind == "text" and inside:
             if inside == "f":
                 formula += text
             else:
                 value = (value or "") + text
-    return cells
 
 
-def to_csv(cells, value_of=None, sep=","):
-    if not cells:
-        return ""
-    cols = max(c for c, _ in cells) + 1
-    rows = max(r for _, r in cells) + 1
+def load(data):
+    """A Book from the bytes of an .xlsx."""
+    files = zipper.read(data)
+    shared = []
+    cur, inside = None, False
+    for kind, name, attrs, text in events(files.get("xl/sharedStrings.xml", b"")):
+        if kind == "start" and name == "si":
+            cur = ""
+        elif kind == "start" and name == "t":
+            inside = True
+        elif kind == "end" and name == "t":
+            inside = False
+        elif kind == "end" and name == "si":
+            shared.append(cur)
+        elif kind == "text" and inside and cur is not None:
+            cur += text
+    xfs = _read_styles(files.get("xl/styles.xml"))
+    targets = {}
+    for kind, name, a, _ in events(files.get("xl/_rels/workbook.xml.rels", b"")):
+        if kind == "start" and name == "Relationship":
+            t = a.get("Target", "")
+            targets[a.get("Id")] = t.lstrip("/") if t.startswith("/") else "xl/" + t
+    sheets = []
+    for kind, name, a, _ in events(files.get("xl/workbook.xml", b"")):
+        if kind == "start" and name == "sheet":
+            part = targets.get(a.get("r:id"))
+            if part in files:
+                sh = Sheet(a.get("name", "Hoja%d" % (len(sheets) + 1)))
+                _read_sheet(files[part], sh, shared, xfs)
+                sheets.append(sh)
+    if not sheets:
+        raise ValueError("el libro no tiene hojas")
+    return Book(sheets)
+
+
+# ---- CSV (one sheet) ----
+
+def to_csv(book, sheet=0, sep=","):
+    sh = book.sheets[sheet]
+    cols, rows = sh.used()
     lines = []
     for r in range(rows):
         row = []
         for c in range(cols):
-            raw = cells.get((c, r), "")
-            v = value_of(c, r) if (raw.startswith("=") and value_of) else raw
-            s = "" if v is None else (("%.10g" % v) if isinstance(v, float) else str(v))
+            raw = sh.cells.get((c, r), "")
+            s = show(book.value(c, r, sheet)) if raw.startswith("=") else raw
             if sep in s or '"' in s or "\n" in s:
                 s = '"' + s.replace('"', '""') + '"'
             row.append(s)
         lines.append(sep.join(row))
-    return "\r\n".join(lines) + "\r\n"
+    return "\r\n".join(lines) + "\r\n" if lines else ""
 
 
 def from_csv(text, sep=None):
-    """CSV as written by Excel: quotes for fields with commas; ';' is guessed too."""
+    """A Book from CSV; ';' and tab are guessed too, quoted fields may span lines."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     if sep is None:
         first = text.split("\n", 1)[0]
-        sep = ";" if first.count(";") > first.count(",") else ","
-    cells, r = {}, 0
-    for line in text.replace("\r\n", "\n").split("\n"):
-        if not line:
-            r += 1
-            continue
-        c, field, quoted, i = 0, "", False, 0
-        while i <= len(line):
-            ch = line[i] if i < len(line) else None
-            if quoted:
-                if ch == '"' and i + 1 < len(line) and line[i + 1] == '"':
-                    field += '"'
-                    i += 1
-                elif ch == '"':
-                    quoted = False
-                elif ch is not None:
-                    field += ch
-            elif ch == '"':
-                quoted = True
-            elif ch == sep or ch is None:
-                if field:
-                    cells[(c, r)] = field
-                c, field = c + 1, ""
-            else:
-                field += ch
+        sep = max((",", ";", "\t"), key=first.count)
+    sh = Sheet()
+    c = r = 0
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == '"':
+            out = []
             i += 1
-        r += 1
-    return cells
+            while i < n:
+                j = text.find('"', i)
+                if j < 0:
+                    j = n
+                out.append(text[i:j])
+                i = j + 1
+                if text[i:i + 1] == '"':
+                    out.append('"')
+                    i += 1
+                else:
+                    break
+            field = "".join(out)
+        else:
+            field = ""
+        j = i
+        while j < n and text[j] != sep and text[j] != "\n":
+            j += 1
+        field += text[i:j]
+        if field:
+            sh.cells[(c, r)] = field
+        if j < n and text[j] == sep:
+            c += 1
+        else:
+            c, r = 0, r + 1
+        i = j + 1
+    return Book([sh])
+
+
+def to_pdf(book, sheet=0, title="Hoja"):
+    """The sheet as a table (values as shown), on as many pages as it needs."""
+    from pyos.printing import PDF, _info
+    from office import word, pdfout
+    sh = book.sheets[sheet]
+    cols, rows = sh.used()
+    cols, rows = max(cols, 1), [r for r in range(max(rows, 1)) if r not in sh.hidden]
+    widths = [sh.widths.get(c, 96) * 0.7 for c in range(cols)]
+    wide = sum(widths) > 515
+    pw, ph = (842, 595) if wide else (595, 842)
+    groups, group, w = [], [], 0                     # columns that fit on one page
+    for c in range(cols):
+        if group and w + widths[c] > pw - 80:
+            groups.append(group)
+            group, w = [], 0
+        group.append(c)
+        w += widths[c]
+    groups.append(group)
+    pdf = PDF()
+    pages_obj = pdf.reserve()
+    ids = [pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>" % n)
+           for n in ("Helvetica", "Helvetica-Bold")]
+    kids, rh = [], 16
+    per_page = (ph - 80) // rh
+    for group in groups:
+        for first in range(0, len(rows), per_page):
+            out = bytearray(b"0.5 w\n")
+            y = ph - 40
+            for r in rows[first:first + per_page]:
+                x = 40
+                for c in group:
+                    f = sh.fmt.get((c, r)) or {}
+                    cw = widths[c]
+                    if f.get("bg"):
+                        out += b"%s rg %.1f %.1f %.1f %d re f\n" % (pdfout._color(f["bg"]), x, y - rh, cw, rh)
+                    out += b"0.75 G %.1f %.1f %.1f %d re S\n" % (x, y - rh, cw, rh)
+                    v = book.value(c, r, sheet)
+                    s = show(v, f) if v != "" else ""
+                    bold = bool(f.get("b"))
+                    while s and word.text_width(s, 9, bold) > cw - 6:
+                        s = s[:-1]
+                    if s:
+                        al = f.get("al") or ("r" if isinstance(v, (int, float)) else "l")
+                        tw = word.text_width(s, 9, bold)
+                        tx = x + (3 if al == "l" else cw - tw - 3 if al == "r" else (cw - tw) / 2)
+                        out += (b"BT /F%d 9 Tf %s rg %.1f %.1f Td " % (2 if bold else 1,
+                                pdfout._color(f.get("fg") or (0, 0, 0)), tx, y - rh + 4) +
+                                pdfout._string(s) + b" Tj ET\n")
+                    x += cw
+                y -= rh
+            stream = pdf.stream("", bytes(out))
+            kids.append(pdf.add("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R /Resources "
+                                "<< /Font << /F1 %d 0 R /F2 %d 0 R >> >> >>" % (pages_obj, pw, ph, stream,
+                                                                                ids[0], ids[1])))
+    pdf.set(pages_obj, "<< /Type /Pages /Kids [%s] /Count %d >>" % (" ".join("%d 0 R" % k for k in kids), len(kids)))
+    root = pdf.add("<< /Type /Catalog /Pages %d 0 R >>" % pages_obj)
+    return pdf.output(root, _info(pdf, title))

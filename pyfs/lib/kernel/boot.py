@@ -33,6 +33,8 @@ def main():
     print("Type \x1b[1mhelp\x1b[0m for commands. The kernel lives in /lib/kernel.")
 
     try:
+        from kernel import clock
+        clock.start()                        # files written from here on get the right date
         disk = ata.mount("/disk")            # persistent storage
         sys.path.append("/disk/lib")
         from kernel import disktool

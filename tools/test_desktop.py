@@ -110,7 +110,7 @@ def main():
                   "wm.SCRIPT = [(300 + 450 * i, (lambda n=n: open_one(n))) for i, n in enumerate(names)]\n"
                   "wm.SCRIPT.append((300 + 450 * len(names), lambda: wm.wm.launch('browser', 'http://10.0.2.2:%d/')))\n"
                   "result = []\n"
-                  "wm.SCRIPT.append((22000, lambda: result.append([w.title for w in wm.wm.windows])))\n"
+                  "wm.SCRIPT.append((30000, lambda: result.append([w.title for w in wm.wm.windows])))\n"
                   "def use_apps():\n"
                   "    ok = {}\n"
                   "    for w in list(wm.wm.windows): wm.wm.close(w)\n"
@@ -118,7 +118,7 @@ def main():
                   "    b.insert('hola mundo hola'); b.replace_all('hola', 'adios')\n"
                   "    ok['bloc'] = b.lines == ['adios mundo adios']\n"
                   "    e = wm.wm.launch('escritor').app\n"
-                  "    e.pars[0]['text'] = 'Informe'; e.p = 0; e.set('align', 'center'); e.path = '/disk/Documentos/t.html'; e.save()\n"
+                  "    e.ed.insert('Informe'); e.ed.set_par(align='center'); e.path = '/disk/Documentos/t.html'; e.save()\n"
                   "    e.open('/disk/Documentos/t.html'); ok['escritor'] = (e.pars[0]['text'], e.pars[0]['align']) == ('Informe', 'center')\n"
                   "    s = wm.wm.launch('solitario').app\n"
                   "    ok['solitario'] = s.fits_pile((0, 2), 2) and not s.fits_pile((1, 2), 2) and len(s.stock) == 24\n"
@@ -137,8 +137,8 @@ def main():
                   "    a.draw(w.surf); ok['editor'] = a._do_undo() and a.lines == [''] and a._do_undo(True) and len(a.lines) == 2\n"
                   "    a.modified = False\n"
                   "    result.append(ok)\n"
-                  "wm.SCRIPT.append((23000, use_apps))\n"
-                  "wm.SCRIPT.append((26000, lambda: setattr(wm.wm, 'running', False)))\n" % port)
+                  "wm.SCRIPT.append((31000, use_apps))\n"
+                  "wm.SCRIPT.append((36000, lambda: setattr(wm.wm, 'running', False)))\n" % port)
         # in pieces: a very long line can lose bytes on the way through the serial port
         piece = ""
         for line in script.splitlines(True):

@@ -147,7 +147,7 @@ def _summarize(text):
     words = len(text.split()) if text.strip() else 0
     chars = len(text)
     if not title:
-        title = "(Nota vacia)"
+        title = "(Nota vacía)"
     if not snippet:
         snippet = "%d pal." % words if words else "Sin contenido"
     return title, snippet, words, chars, len(lines)
@@ -333,8 +333,8 @@ class App(Base):
         try:
             if 0 <= self.current < len(self.notes):
                 self._meta["last"] = self.notes[self.current]
-            with open(META_FILE, "w") as f:
-                json.dump(self._meta, f)
+            from office import files
+            files.write(META_FILE, json.dumps(self._meta))
         except Exception:
             pass
 
@@ -390,9 +390,9 @@ class App(Base):
             return
         name = self.notes[self.current]
         self._update_cache(name, self.text)
+        from office import files
         try:
-            with open(FOLDER + "/" + name, "w") as f:
-                f.write(self.text)
+            files.write(FOLDER + "/" + name, self.text)       # never leaves a half-written note
             self._save_err = False
         except OSError:
             self._save_err = True
@@ -956,7 +956,7 @@ class App(Base):
         scroll = self._ed_scroll
 
         if not self.text and not self._sel_all:
-            ui.text(es, "Escribe tu nota aqui...", 4, 4, pal["muted"], f, max_w=er.w - 12)
+            ui.text(es, "Escribe tu nota aquí...", 4, 4, pal["muted"], f, max_w=er.w - 12)
         else:
             first_row = max(0, int(scroll) // lh)
             last_row = min(len(vis), int(scroll + er.h) // lh + 2)
@@ -1072,7 +1072,7 @@ class App(Base):
         ff = ui.font(11)
         fy = fr.y + (fr.h - ff.get_height()) // 2
         words, chars, lines = self._get_stats()
-        stats_full = "%d lin  |  %d palabras  |  %d car." % (lines, words, chars)
+        stats_full = "%d lín  |  %d palabras  |  %d car." % (lines, words, chars)
         stats_short = "%d pal  |  %d car." % (words, chars)
         if self._save_err:
             status_txt = "Error al guardar"
