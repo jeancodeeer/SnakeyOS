@@ -13,7 +13,7 @@ MONTHS = [
 DAYS_FULL = ["Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado", "Domingo"]
 DAYS_SHORT = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sa", "Do"]
 
-TABS = ("Reloj", "Cronometro", "Temporizador")
+TABS = ("Reloj", "Cronómetro", "Temporizador")
 TABS_SHORT = ("Reloj", "Crono", "Temp.")
 PRESETS = (
     ("1m", 60000),
@@ -640,7 +640,7 @@ class Clock(App):
             if strip_y - cur_y >= 22:
                 f_info = self._f(11)
                 week_num = max(1, (yd - 1) // 7 + 1)
-                ui.text(surf, "Semana %d · Dia %d" % (week_num, yd), card.centerx,
+                ui.text(surf, "Semana %d · Día %d" % (week_num, yd), card.centerx,
                         (cur_y + strip_y - f_info.get_height()) // 2, T.MUTED, f_info,
                         max_w=inner_w, center=True)
 
@@ -789,7 +789,7 @@ class Clock(App):
             status_txt = "Finalizado"
         elif self.tm_running and self.tm_remaining_ms <= 10000:
             ring_col = T.RED
-            status_txt = "Ultimos segundos"
+            status_txt = "Últimos segundos"
         elif self.tm_running:
             ring_col = T.ACCENT
             status_txt = "En curso"

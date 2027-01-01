@@ -557,7 +557,7 @@ class Music(App):
     def open_folder(self):
         from desktop import wm
         places.setup()
-        wm.wm.launch("files", places.path("Musica"))
+        wm.wm.launch("files", places.path("Música"))
 
     def load_cover(self, path):
         """The picture inside the song, or the folder's cover.jpg."""

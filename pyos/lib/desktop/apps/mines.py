@@ -7,9 +7,9 @@ from desktop import theme as T, ui, glass
 from desktop.wm import App
 
 _DIFFS = (
-    ("facil", "Facil 9x9/10", 9, 10, (348, 404)),
+    ("facil", "Fácil 9x9/10", 9, 10, (348, 404)),
     ("medio", "Medio 12x12/20", 12, 20, (388, 444)),
-    ("dificil", "Dificil 16x16/40", 16, 40, (468, 524)),
+    ("dificil", "Difícil 16x16/40", 16, 40, (468, 524)),
 )
 
 

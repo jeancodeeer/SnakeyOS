@@ -19,7 +19,7 @@ BUILTIN = {
     "browser": ("desktop.apps.browser", "Browser", "Navegador"),
     "editor": ("desktop.apps.editor", "Editor", "Editor"),
     "music": ("desktop.apps.music", "Music", "Música"),
-    "videos": ("desktop.apps.videos", "Videos", "Videos"),
+    "videos": ("desktop.apps.videos", "Videos", "Vídeos"),
     "images": ("desktop.apps.images", "Images", "Imagenes"),
     "paint": ("desktop.apps.paint", "Paint", "Dibujo"),
     "calc": ("desktop.apps.calc", "Calculator", "Calculadora"),

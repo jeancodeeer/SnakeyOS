@@ -4,7 +4,7 @@ import pygame
 from desktop import theme as T, ui, glass
 from desktop.wm import App
 
-TOOLS = ("Lapiz", "Linea", "Rectangulo", "Circulo", "Relleno", "Borrador")
+TOOLS = ("Lápiz", "Línea", "Rectángulo", "Círculo", "Relleno", "Borrador")
 BRUSH_SIZES = (2, 4, 8, 14)
 PALETTE = (
     (0, 0, 0),
@@ -23,15 +23,19 @@ PALETTE = (
 )
 
 _TOOL_ALIASES = {
-    "pincel": "Lapiz",
-    "lapiz": "Lapiz",
-    "linea": "Linea",
-    "rect": "Rectangulo",
-    "rectangulo": "Rectangulo",
-    "circulo": "Circulo",
+    "pincel": "Lápiz",
+    "lapiz": "Lápiz",
+    "linea": "Línea",
+    "rect": "Rectángulo",
+    "rectangulo": "Rectángulo",
+    "circulo": "Círculo",
     "relleno": "Relleno",
     "borrar": "Borrador",
     "borrador": "Borrador",
+    "lápiz": "Lápiz",
+    "línea": "Línea",
+    "rectángulo": "Rectángulo",
+    "círculo": "Círculo",
 }
 
 MAX_UNDO = 12
@@ -54,7 +58,7 @@ class Paint(App):
     def __init__(self, win, path=None):
         App.__init__(self, win)
         self.color = (0, 0, 0)
-        self.tool = "Lapiz"
+        self.tool = "Lápiz"
         self.brush_size = 4
         self.drawing = False
         self.start = None
@@ -314,20 +318,20 @@ class Paint(App):
         ax, ay = int(a[0]), int(a[1])
         bx, by = int(b[0]), int(b[1])
         w = self.brush_size
-        if self.tool == "Linea":
+        if self.tool == "Línea":
             pygame.draw.line(surf, self.color, (ax, ay), (bx, by), w)
             if w > 2:
                 r = w // 2
                 pygame.draw.circle(surf, self.color, (ax, ay), r)
                 pygame.draw.circle(surf, self.color, (bx, by), r)
-        elif self.tool == "Rectangulo":
+        elif self.tool == "Rectángulo":
             rx = min(ax, bx)
             ry = min(ay, by)
             rw = max(1, abs(ax - bx))
             rh = max(1, abs(ay - by))
             stroke = 0 if (rw <= 2 * w or rh <= 2 * w) else w
             pygame.draw.rect(surf, self.color, (rx, ry, rw, rh), stroke)
-        elif self.tool == "Circulo":
+        elif self.tool == "Círculo":
             rad = int(math.hypot(ax - bx, ay - by))
             if rad < 1:
                 pygame.draw.circle(surf, self.color, (ax, ay), max(1, w // 2), 0)
@@ -416,14 +420,14 @@ class Paint(App):
     # ---- UI rendering ----
 
     def _draw_tool_glyph(self, surf, tool, x, cy, fg):
-        if tool == "Lapiz":
+        if tool == "Lápiz":
             pygame.draw.line(surf, fg, (x - 4, cy + 4), (x + 4, cy - 4), 2)
             pygame.draw.circle(surf, fg, (x - 4, cy + 4), 1)
-        elif tool == "Linea":
+        elif tool == "Línea":
             pygame.draw.line(surf, fg, (x - 4, cy + 4), (x + 4, cy - 4), 2)
-        elif tool == "Rectangulo":
+        elif tool == "Rectángulo":
             pygame.draw.rect(surf, fg, (x - 5, cy - 4, 10, 8), 1)
-        elif tool == "Circulo":
+        elif tool == "Círculo":
             pygame.draw.circle(surf, fg, (x, cy), 5, 1)
         elif tool == "Relleno":
             pygame.draw.polygon(surf, fg, ((x, cy - 5), (x + 4, cy + 1), (x, cy + 5), (x - 4, cy + 1)), 0)
@@ -469,7 +473,7 @@ class Paint(App):
 
         # Canvas (with live shape preview composited safely without mutating self.canvas)
         ox, oy = self._cx, self._cy
-        if self.drawing and self.start and self.last and self.tool in ("Linea", "Rectangulo", "Circulo"):
+        if self.drawing and self.start and self.last and self.tool in ("Línea", "Rectángulo", "Círculo"):
             if self._preview_surf is None or self._preview_surf.get_size() != (self._cw, self._ch):
                 self._preview_surf = pygame.Surface((self._cw, self._ch))
             self._preview_surf.blit(self.canvas, (0, 0))
@@ -482,7 +486,7 @@ class Paint(App):
         pygame.draw.rect(surf, T.FIELD_BORDER, (ox - 1, oy - 1, self._cw + 2, self._ch + 2), 1)
 
         # Live brush/eraser cursor ring over canvas (visual guide only)
-        if self.hover_canvas is not None and self.tool in ("Lapiz", "Borrador"):
+        if self.hover_canvas is not None and self.tool in ("Lápiz", "Borrador"):
             hx, hy = self.hover_canvas
             if 0 <= hx < self._cw and 0 <= hy < self._ch:
                 rad = (self.brush_size * (3 if self.tool == "Borrador" else 1)) // 2
@@ -596,7 +600,7 @@ class Paint(App):
         # 1. Finish active canvas drag first (even if pointer released over toolbar)
         if ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.drawing:
             p = self.to_canvas(pos)
-            if self.tool in ("Linea", "Rectangulo", "Circulo"):
+            if self.tool in ("Línea", "Rectángulo", "Círculo"):
                 self._push_undo()
                 self._draw_shape(self.canvas, self.start, p)
                 self.msg = "%s dibujado" % self.tool
@@ -610,7 +614,7 @@ class Paint(App):
             in_canvas = 0 <= cp[0] < self._cw and 0 <= cp[1] < self._ch
             new_hc = cp if in_canvas else None
             if self.drawing:
-                if self.tool in ("Lapiz", "Borrador"):
+                if self.tool in ("Lápiz", "Borrador"):
                     self._stroke(self.last, cp)
                 self.last = cp
                 self.hover_canvas = new_hc
@@ -636,7 +640,7 @@ class Paint(App):
                 elif kind == "swatch":
                     self.color = val
                     if self.tool == "Borrador":
-                        self.tool = "Lapiz"
+                        self.tool = "Lápiz"
                     _sfx("click")
                 elif kind == "action":
                     if val == "undo":
@@ -661,7 +665,7 @@ class Paint(App):
                     return True
                 self.drawing = True
                 self.start = self.last = cp
-                if self.tool in ("Lapiz", "Borrador"):
+                if self.tool in ("Lápiz", "Borrador"):
                     self._push_undo()
                     self._stroke(cp, cp)
                 return True
