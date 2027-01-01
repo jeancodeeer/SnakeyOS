@@ -64,7 +64,11 @@ def _base(p):
 
 
 def _entries(p):
-    return sorted([(e[0], e[1]) for e in os.ilistdir(p) if e[0] not in (".", "..")], key=lambda e: e[0].lower())
+    found = {}                            # "/" lists mount points twice
+    for e in os.ilistdir(p):
+        if e[0] not in (".", ".."):
+            found[e[0]] = e[1]
+    return sorted(found.items(), key=lambda e: e[0].lower())
 
 
 def _walk(path, show):
@@ -126,7 +130,7 @@ def _mtime(t):
     try:
         y, mo, d, h, mi = time.localtime(t)[:5]
         if not 1970 <= y < 2200:          # the filesystem has no date for it yet
-            return "-".rjust(16)
+            return " " * 15 + "-"
         return "%04d-%02d-%02d %02d:%02d" % (y, mo, d, h, mi)
     except Exception:
         return "-"
