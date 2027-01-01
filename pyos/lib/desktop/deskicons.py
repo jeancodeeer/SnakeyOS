@@ -134,7 +134,8 @@ class DesktopIcons:
         if i is None:
             return
         now = time.ticks_ms()
-        if self.last_click[1] == i and time.ticks_diff(now, self.last_click[0]) < 450:
+        from pyos import config
+        if self.last_click[1] == i and time.ticks_diff(now, self.last_click[0]) < config.get("doble_clic_ms", 400):
             self.open(i)
             self.last_click = (0, None)
             return
@@ -215,7 +216,7 @@ class DesktopIcons:
     def desktop_menu(self):
         return [("Nueva carpeta", self.new_folder), ("Nuevo documento de texto", self.new_document), None,
                 ("Abrir el Escritorio en Archivos", lambda: self.wm.launch("files", places.desktop())),
-                ("Abrir una terminal aqui", lambda: self.wm.launch("terminal", places.desktop())), None,
+                ("Abrir una terminal aquí", lambda: self.wm.launch("terminal", places.desktop())), None,
                 ("Cambiar el fondo de pantalla", self.wm.next_wallpaper),
                 ("Ordenar los iconos", self.arrange), ("Actualizar", self.reload)]
 
@@ -224,7 +225,7 @@ class DesktopIcons:
         if name == "":
             return [("Abrir la papelera", lambda: self.open(i)),
                     ("Vaciar la papelera", lambda: self.wm.confirm(
-                        "Vaciar la papelera", "Se borraran para siempre los archivos de la papelera.",
+                        "Vaciar la papelera", "Se borrarán para siempre los archivos de la papelera.",
                         lambda ok: ok and (_sfx("trash"), places.empty_trash(), self.reload())))]
         return [("Abrir", lambda: self.open(i)), ("Renombrar", lambda: self.rename(i)),
                 ("Duplicar", lambda: (places.copy(self.path(name), places.desktop()), self.reload())), None,

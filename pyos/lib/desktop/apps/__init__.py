@@ -18,9 +18,9 @@ BUILTIN = {
     "files": ("desktop.apps.files", "Files", "Archivos"),
     "browser": ("desktop.apps.browser", "Browser", "Navegador"),
     "editor": ("desktop.apps.editor", "Editor", "Editor"),
-    "music": ("desktop.apps.music", "Music", "Musica"),
-    "videos": ("desktop.apps.videos", "Videos", "Videos"),
-    "images": ("desktop.apps.images", "Images", "Imagenes"),
+    "music": ("desktop.apps.music", "Music", "Música"),
+    "videos": ("desktop.apps.videos", "Videos", "Vídeos"),
+    "images": ("desktop.apps.images", "Images", "Imágenes"),
     "paint": ("desktop.apps.paint", "Paint", "Dibujo"),
     "calc": ("desktop.apps.calc", "Calculator", "Calculadora"),
     "clock": ("desktop.apps.clock", "Clock", "Reloj"),
@@ -34,11 +34,14 @@ BUILTIN = {
     "blocks": ("desktop.apps.games", "Blocks", "Bloques"),
     "mines": ("desktop.apps.games", "Mines", "Buscaminas"),
     "pywin": ("desktop.apps.pywin", "PyWin", "PyWin"),
+    "snapshots": ("desktop.apps.snapshots", "Snapshots", "Instantáneas"),
+    "welcome": ("desktop.apps.welcome", "Welcome", "Bienvenida"),
     "about": ("desktop.apps.about", "About", "Acerca de SnakeyOS"),
 }
 # a dict has no order in MicroPython: these lists give it
 ORDER = ["browser", "files", "terminal", "editor", "music", "videos", "images", "paint", "calc", "clock",
-         "sysmon", "settings", "updates", "disks", "store", "pywin", "jeancode", "snake", "blocks", "mines", "about"]
+         "sysmon", "settings", "updates", "disks", "store", "pywin", "jeancode", "snake", "blocks", "mines", "about",
+         "snapshots", "welcome"]
 DOCK = ["files", "browser", "terminal", "editor", "music", "videos", "settings", "store"]
 FOLDERS = ("/apps", "/disk/apps")
 

@@ -73,7 +73,7 @@ class _GlassSwitch(ui.Widget):
         pygame.draw.circle(surf, knob_col, (kx + knob_d // 2, pill.centery), knob_d // 2)
 
         f = ui.font(12, bold=on)
-        state_txt = "Si" if on else "No"
+        state_txt = "Sí" if on else "No"
         f_state = ui.font(11, bold=True)
         sw = ui.width(state_txt, f_state)
         state_col = T.TEXT if contrast else (T.ACCENT if on else T.MUTED)
@@ -133,9 +133,9 @@ class Updates(App):
         self.check_btn = self.form.add(ui.Button((0, 0, 196, 32), "Buscar actualizaciones", lambda: self.check(manual=True), primary=True))
         self.install_btn = self.form.add(ui.Button((0, 0, 196, 32), "Descargar e instalar", self.install, primary=True))
         self.restart_btn = self.form.add(ui.Button((0, 0, 176, 32), "Reiniciar ahora", self.restart, primary=True))
-        self.rollback_btn = self.form.add(ui.Button((0, 0, 210, 32), "Volver a version anterior", self.rollback))
-        self.auto_btn = self.form.add(_GlassSwitch((0, 0, 280, 28), "Buscar automaticamente", False, self.flip_auto))
-        self.auto_install_btn = self.form.add(_GlassSwitch((0, 0, 280, 28), "Instalar automaticamente", False, self.flip_auto_install))
+        self.rollback_btn = self.form.add(ui.Button((0, 0, 210, 32), "Volver a versión anterior", self.rollback))
+        self.auto_btn = self.form.add(_GlassSwitch((0, 0, 280, 28), "Buscar automáticamente", False, self.flip_auto))
+        self.auto_install_btn = self.form.add(_GlassSwitch((0, 0, 280, 28), "Instalar automáticamente", False, self.flip_auto_install))
         self.notes = self.form.add(ui.TextView((0, 0, 400, 180), [], bg=T.FIELD))
 
         self._hero_rect = pygame.Rect(20, 16, 680, 156)
@@ -239,19 +239,19 @@ class Updates(App):
 
         self.auto_btn.value = bool(self._cfg.get("auto_check"))
         self.auto_install_btn.value = bool(self._cfg.get("auto_install"))
-        self.auto_btn.label = "Buscar automaticamente"
-        self.auto_install_btn.label = "Instalar automaticamente"
+        self.auto_btn.label = "Buscar automáticamente"
+        self.auto_install_btn.label = "Instalar automáticamente"
 
         raw = []
         if self.info:
-            self._notes_title = "Notas de la version  •  SnakeyOS %s" % self.info.get("version", "?")
+            self._notes_title = "Notas de la versión  •  SnakeyOS %s" % self.info.get("version", "?")
             body = (self.info.get("notes") or "(sin notas de lanzamiento)").replace("\r", "")
             raw.extend(body.split("\n"))
         else:
             self._notes_title = "Historial de actualizaciones"
             hist = update.history()
             if not hist:
-                raw.append("Todavia no se ha instalado ninguna actualizacion.")
+                raw.append("Todavía no se ha instalado ninguna actualización.")
             else:
                 for e in hist[:15]:
                     raw.append("%s   •   SnakeyOS %s   —   %s" % (
@@ -293,7 +293,7 @@ class Updates(App):
             info = update.check()
             if info is None:
                 self.state = UP_TO_DATE
-                self.message = "Tu sistema ya tiene la ultima version."
+                self.message = "Tu sistema ya tiene la última versión."
                 if self._manual_check:
                     self._pending_sfx = "notify"
             else:
@@ -343,7 +343,7 @@ class Updates(App):
         if self.state in (CHECKING, WORKING):
             return
         self.state = WORKING
-        self.message = "Restaurando version anterior..."
+        self.message = "Restaurando versión anterior..."
         self.progress = 0.5
         self._anim_progress = 0.1
         self._last_tick = time.ticks_ms()
@@ -354,7 +354,7 @@ class Updates(App):
             self._target_ver = None
             self.progress = 1.0
             self.state = DONE
-            self.message = "Version anterior restaurada. Reinicia para usarla."
+            self.message = "Versión anterior restaurada. Reinicia para usarla."
             self._pending_sfx = "notify"
         self._run(work)
 
@@ -492,9 +492,9 @@ class Updates(App):
         heads = {
             IDLE: "Actualizaciones de software",
             CHECKING: "Buscando actualizaciones...",
-            AVAILABLE: "Actualizacion disponible",
+            AVAILABLE: "Actualización disponible",
             UP_TO_DATE: "SnakeyOS esta actualizado",
-            WORKING: "Instalando actualizacion...",
+            WORKING: "Instalando actualización...",
             DONE: "Reinicio pendiente",
             ERROR: "No se pudo comprobar",
         }
@@ -525,14 +525,14 @@ class Updates(App):
 
         # Provider + Last Check info inline if it fits
         f_sub = ui.font(11)
-        meta_str = "GitHub (%s)  •  Ultima busqueda: %s" % (self._cfg.get("repo", ""), self._last_check_str)
+        meta_str = "GitHub (%s)  •  Última búsqueda: %s" % (self._cfg.get("repo", ""), self._last_check_str)
         rem_w = hero.right - 18 - px_next
         if rem_w >= 110:
             ui.text(surf, meta_str, px_next, py + 3, T.MUTED, f_sub, max_w=rem_w)
 
         # Status / Message line
         msg_col = err_col if s == ERROR else (ok_col if s in (UP_TO_DATE, DONE) else (T.MUTED if s == IDLE else accent_col))
-        msg_text = self.message or ("Ultima busqueda: %s" % self._last_check_str)
+        msg_text = self.message or ("Última búsqueda: %s" % self._last_check_str)
         ui.text(surf, msg_text, tx, hero.y + 76, msg_col, ui.font(13), max_w=tw)
 
         # Progress Bar (WORKING or CHECKING)
@@ -551,7 +551,7 @@ class Updates(App):
         f_sec = ui.font(12, bold=True)
         sec_y = nc.y - 22
         ui.text(surf, self._notes_title, nc.x + 4, sec_y, T.TEXT, f_sec, max_w=max(120, nc.w - 170))
-        sig_txt = "Firma verificada (ECDSA P-256)"
+        sig_txt = "Firmas ECDSA P-256"
         f_sig = ui.font(11)
         sig_w = ui.width(sig_txt, f_sig)
         if nc.w > sig_w + 180:

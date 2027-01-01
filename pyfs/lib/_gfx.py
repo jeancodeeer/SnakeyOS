@@ -69,6 +69,7 @@ def present(fb, pitch, src, sw, sh, x, y, rw, rh):
 def blit(dbuf, dw, dh, dx, dy, sbuf, sw, sh, sx, sy, cw, ch, flags, key, alpha):
     _check(dbuf, dw, dh)
     _check(sbuf, sw, sh)
+    flags &= 7                  # DST_ALPHA is only understood by the kernel
     key &= 0xFFFFFF
     alpha &= 0xFF
     if sx < 0:
@@ -444,3 +445,61 @@ def set_at(buf, w, h, x, y, c):
     _check(buf, w, h)
     if 0 <= x < w and 0 <= y < h:
         struct.pack_into("<I", buf, (y * w + x) * 4, c & 0xFFFFFFFF)
+
+
+# -- box blur and smooth scaling in pure Python (old kernels: updates carry no kernel) --
+@micropython.viper
+def _box(sp: ptr8, dp: ptr8, start: int, step: int, n: int, r: int):
+    # one line of n pixels, `step` bytes apart: average of 2r+1 around each
+    k = 2 * r + 1
+    for c in range(4):
+        base = start + c
+        total = int(sp[base]) * (r + 1)
+        for i in range(1, r + 1):
+            total += int(sp[base + (i if i < n else n - 1) * step])
+        for i in range(n):
+            dp[base + i * step] = total // k
+            a = i + r + 1
+            b = i - r
+            total += int(sp[base + (a if a < n else n - 1) * step]) - int(sp[base + (b if b > 0 else 0) * step])
+
+
+def py_blur(buf, w, h, x, y, rw, rh, radius, passes):
+    """Box blur, in place, of the part (x, y, rw, rh) of a surface; 3 passes look
+    Gaussian. Outside the part counts as its edge pixels; alpha is averaged too."""
+    _check(buf, w, h)
+    x1, y1 = min(w, x + rw), min(h, y + rh)
+    x, y = max(0, x), max(0, y)
+    if x1 <= x or y1 <= y or radius <= 0:
+        return
+    radius = min(radius, 254)
+    tmp = bytearray(buf)
+    for _ in range(max(1, min(passes, 8))):
+        for j in range(y, y1):
+            _box(buf, tmp, (j * w + x) * 4, 4, x1 - x, radius)
+        for i in range(x, x1):
+            _box(tmp, buf, (y * w + i) * 4, w * 4, y1 - y, radius)
+
+
+blur = py_blur
+
+
+def smooth(sbuf, sw, sh, dbuf, dw, dh, flags=0):
+    scale(sbuf, sw, sh, dbuf, dw, dh)
+
+
+# -- the kernel's versions (rust/gfx.rs), where this kernel has them --
+KERNEL = hasattr(_kernel, "gfx_rect")
+DST_ALPHA = 8
+round_rect = glyphs = None
+if KERNEL:
+    fill = _kernel.gfx_rect             # same arguments, clipped in Rust
+    present = _kernel.gfx_present
+    blit = _kernel.gfx_blit
+    blur = _kernel.gfx_blur
+    smooth = _kernel.gfx_smooth
+    round_rect = _kernel.gfx_round      # (buf,w,h, x,y,rw,rh, rx*2,ry*2, width, colour, flags)
+    glyphs = _kernel.gfx_glyphs         # (buf,w,h, x,y, atlas, atlas_w, list, rgb) -> next x
+
+    def line(buf, w, h, x0, y0, x1, y1, c, width=1, flags=0):
+        _kernel.gfx_line(buf, w, h, x0, y0, x1, y1, c, width, flags)

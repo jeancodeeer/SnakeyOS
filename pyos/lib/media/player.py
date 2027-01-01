@@ -16,6 +16,7 @@ import media
 from media import mp4
 
 AUDIO_AHEAD = 1.0          # seconds of sound decoded ahead of the speakers
+FEED_MS = 120              # how long one update may spend decoding sound
 LATE = 0.3                 # a picture this late is decoded but not shown
 
 
@@ -71,8 +72,15 @@ class Player:
             size = os.stat(path)[6]
         self.mp3 = {"file": f, "dec": _mp3.MP3(), "buf": b"", "size": size, "pos": 0, "rate": 44100,
                     "frame_bytes": 0}
+        # the tag in front (with its cover picture) is not sound
+        h = f.read(10)
+        start = 0
+        if h[:3] == b"ID3" and len(h) == 10:
+            start = 10 + ((h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9])
+        f.seek(start)
         head = f.read(16384)
-        f.seek(0)
+        f.seek(start)
+        self.mp3["start"] = self.mp3["pos"] = start
         dec = _mp3.MP3()
         pcm, used = dec.decode(head)
         rate, chans = dec.format()
@@ -80,7 +88,7 @@ class Player:
         frame_samples = len(pcm) // (2 * chans) if pcm else 1152
         self.mp3["rate"] = rate
         if used:
-            self.duration = size / float(used) * frame_samples / rate
+            self.duration = (size - start) / float(used) * frame_samples / rate
 
     # ---- the clock ----
     def _sound(self):
@@ -132,7 +140,8 @@ class Player:
         if self.audio:
             self.ai = self.audio.index_at(t)
         if self.mp3:
-            pos = int(t / max(0.001, self.duration) * self.mp3["size"])
+            start = self.mp3["start"]
+            pos = start + int(t / max(0.001, self.duration) * (self.mp3["size"] - start))
             self.mp3["file"].seek(pos)
             self.mp3["pos"], self.mp3["buf"] = pos, b""
         self.started = time.ticks_ms()
@@ -154,7 +163,10 @@ class Player:
 
     # ---- the work ----
     def _feed_audio(self, s):
-        while s.queued_seconds() < AUDIO_AHEAD:
+        # never more than a moment at a time: when decoding is slower than the
+        # speakers the queue does not fill, and the desktop must not wait for it
+        t0 = time.ticks_ms()
+        while s.queued_seconds() < AUDIO_AHEAD and time.ticks_diff(time.ticks_ms(), t0) < FEED_MS:
             if self.audio and self.ai < self.audio.count():
                 pcm = self.adec.decode(self.audio.read(self.ai))
                 self.ai += 1

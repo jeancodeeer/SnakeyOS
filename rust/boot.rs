@@ -82,6 +82,18 @@ long_mode:
     movw %ax, %fs
     movw %ax, %gs
     fninit
+    /* the TSS: which stacks interrupts arrive on (see isr_common) */
+    movq $boot_tss, %rax
+    movq $isr_stack_top, %rcx
+    movq %rcx, 0x24(%rax)               /* IST1: every interrupt        */
+    movq $isr_stack2_top, %rcx
+    movq %rcx, 0x2C(%rax)               /* IST2: NMI, double fault, MCE */
+    movw $104, 0x66(%rax)               /* no I/O permission map        */
+    movw %ax, boot_gdt_tss+2
+    shrq $16, %rax
+    movb %al, boot_gdt_tss+4
+    movw $0x18, %ax
+    ltr %ax
     movl %ebp, %edi
     movl %ebx, %esi
     call kmain
@@ -93,8 +105,11 @@ boot_gdt:
     .quad 0
     .quad 0x00209A0000000000            /* 0x08: 64-bit code            */
     .quad 0x0000920000000000            /* 0x10: data                   */
+boot_gdt_tss:                           /* 0x18: TSS; its address is set at boot */
+    .quad 0x0000890000000067
+    .quad 0
 boot_gdt_ptr:
-    .word 23
+    .word 39
     .long boot_gdt
     .long 0
 
@@ -108,13 +123,45 @@ boot_pd:    .skip 262144                    /* 64 page directories */
 boot_stack: .skip 0x80000
 .global boot_stack_top
 boot_stack_top:
+isr_stack:  .skip 1024                  /* only the few words of isr_common's start */
+isr_stack_top:
+isr_stack2: .skip 1024
+isr_stack2_top:
+boot_tss:   .skip 104
 
-/* ---- interrupt entry: save state, call rust_isr(frame), restore ---- */
+/* ---- interrupt entry: save state, call rust_isr(frame), restore ----
+   The CPU writes the interrupt frame on a small stack of its own (IST).
+   It is moved at once to the interrupted thread's stack, where the handler
+   runs (it may switch threads), but 128 bytes further down: compiled code
+   may keep data just below its stack pointer (the "red zone"). Interrupts
+   are off until then, so the small stack is never entered twice. */
 .section .text.isr, "ax"
 .code64
 isr_common:
     pushq %rax
     pushq %rcx
+    movq 56(%rsp), %rax                 /* the interrupted %rsp         */
+    subq $200, %rax                     /* red zone + 7 words + %rax, %rcx */
+    andq $-16, %rax
+    movq 0(%rsp), %rcx
+    movq %rcx, 0(%rax)                  /* %rcx                         */
+    movq 8(%rsp), %rcx
+    movq %rcx, 8(%rax)                  /* %rax                         */
+    movq 16(%rsp), %rcx
+    movq %rcx, 16(%rax)                 /* vector                       */
+    movq 24(%rsp), %rcx
+    movq %rcx, 24(%rax)                 /* error code                   */
+    movq 32(%rsp), %rcx
+    movq %rcx, 32(%rax)                 /* %rip                         */
+    movq 40(%rsp), %rcx
+    movq %rcx, 40(%rax)                 /* %cs                          */
+    movq 48(%rsp), %rcx
+    movq %rcx, 48(%rax)                 /* %rflags                      */
+    movq 56(%rsp), %rcx
+    movq %rcx, 56(%rax)                 /* %rsp                         */
+    movq 64(%rsp), %rcx
+    movq %rcx, 64(%rax)                 /* %ss                          */
+    movq %rax, %rsp
     pushq %rdx
     pushq %rbx
     pushq %rbp

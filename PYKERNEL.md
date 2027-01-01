@@ -182,7 +182,7 @@ Windows + WSL (Ubuntu) today; Linux works the same without the `wsl` hop.
 
 | NEED | |
 |---|---|
-| Rust | `rustup target add x86_64-unknown-none` and `rustup component add llvm-tools` |
+| Rust | `rustup target add x86_64-unknown-linux-gnu` and `rustup component add llvm-tools` |
 | In WSL / Linux | `sudo apt install build-essential python3 qemu-system-x86` (+ `qemu-system-gui` for a window, `grub-pc-bin xorriso mtools` for the ISO) |
 | MicroPython | fetched automatically (git submodule, v1.25.0) |
 

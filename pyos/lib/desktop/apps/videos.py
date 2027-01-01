@@ -126,7 +126,7 @@ class _WavPlayer:
 
 
 class Videos(App):
-    title = "Videos"
+    title = "Vídeos"
     size = (900, 560)
     resizable = True
 
@@ -331,7 +331,7 @@ class Videos(App):
         if 0 <= self.list.selected < len(self.files):
             default = self.files[self.list.selected]
         try:
-            ui.ask("Abrir video o audio", "Ruta del archivo (.mp4, .mov, .mp3, .wav) o URL:", default, self._on_open_input)
+            ui.ask("Abrir vídeo o audio", "Ruta del archivo (.mp4, .mov, .mp3, .wav) o URL:", default, self._on_open_input)
         except Exception:
             pass
 
@@ -426,7 +426,7 @@ class Videos(App):
         self.message = p.error or ""
         self._last_clock_ms = time.ticks_ms()
         if hasattr(self.win, "set_title"):
-            self.win.set_title("Videos - " + p.title)
+            self.win.set_title("Vídeos - " + p.title)
         self.redraw()
 
     def _failed(self, msg, load_id=None):
@@ -753,7 +753,7 @@ class Videos(App):
         self._empty_open_rect = None
         contrast = glass.is_contrast()
         if area.w < 220 or area.h < 140:
-            ui.text(surf, "Videos", area.centerx, area.centery - 10, (230, 235, 245), ui.font(15, True), center=True)
+            ui.text(surf, "Vídeos", area.centerx, area.centery - 10, (230, 235, 245), ui.font(15, True), center=True)
             return
         card_w = min(area.w - 32, 380)
         card_h = min(area.h - 24, 210)
@@ -772,7 +772,7 @@ class Videos(App):
         ])
         ui.text(surf, "Listo para reproducir", area.centerx, cy + 80, (244, 247, 255), ui.font(16, True),
                 card_w - 32, center=True)
-        msg = self.message or "Elige un video de la biblioteca o abre un archivo / URL."
+        msg = self.message or "Elige un vídeo de la biblioteca o abre un archivo / URL."
         lines = ui.wrap(msg, card_w - 40, ui.font(12))[:2]
         for k, line in enumerate(lines):
             ui.text(surf, line, area.centerx, cy + 106 + k * 17,

@@ -59,6 +59,12 @@ def urlopen(url, data=None, timeout=30, context=None, max_redirects=8):
         try:
             conn.request(method, path, body, req.headers)
             r = conn.getresponse()
+            r.progress = getattr(req, "progress", None)
+            r.tls = None
+            if u.scheme == "https":                        # for the browser's page information
+                sock = conn.sock
+                r.tls = {"version": sock.version(), "cipher": sock.cipher()[0], "cert": sock.getpeercert(),
+                         "verified": sock.verify != 0}
         except OSError as e:
             conn.close()
             raise URLError(str(e))

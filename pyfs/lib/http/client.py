@@ -74,6 +74,7 @@ class HTTPResponse:
             self.length = 0
         self._body = None
         self.closed = False
+        self.progress = None       # fn(bytes so far, total or None): may raise to stop
 
     def getheader(self, name, default=None):
         return self.headers.get(name, default)
@@ -92,6 +93,17 @@ class HTTPResponse:
                     break
                 out += self.fp.read(size)
                 self.fp.readline()
+                if self.progress:
+                    self.progress(len(out), None)
+            return bytes(out)
+        if self.progress and self.length:
+            out = bytearray()
+            while len(out) < self.length:
+                piece = self.fp.read(min(32768, self.length - len(out)))
+                if not piece:
+                    break
+                out += piece
+                self.progress(len(out), self.length)
             return bytes(out)
         if self.length is not None:
             return self.fp.read(self.length)

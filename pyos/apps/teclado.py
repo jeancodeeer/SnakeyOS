@@ -519,7 +519,7 @@ class App(Base):
         pygame.draw.line(surf, T.DIVIDER, (0, fy), (w, fy))
         ff = ui.font(11)
         hint_l = "Clic para escribir  ·  F2: ?123/ABC  ·  Bloq Mayus: mayusculas fijas"
-        hint_r = "Capa: " + ("Simbolos y acentos" if self.layer == "sym" else "Estandar QWERTY")
+        hint_r = "Capa: " + ("Símbolos y acentos" if self.layer == "sym" else "Estándar QWERTY")
         rw = ui.width(hint_r, ff) if w >= 420 else 0
         ui.text(surf, hint_l, 12, fy + (self._footer_h - ff.get_height()) // 2,
                 T.MUTED, ff, max(40, w - (rw + 32 if rw else 24)))

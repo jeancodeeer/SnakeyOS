@@ -6,6 +6,10 @@
 # out side by side. Everything is measured with the 8x16 VGA font (scaled
 # x2 for big headings).
 from browser import css
+try:
+    from browser import webfont
+except ImportError:                      # the PC's real pygame (tools/test_browser_css.py)
+    webfont = None
 
 CHAR_W, CHAR_H = 8, 18          # rough sizes, only where nothing better is known
 LINK_COLOR = (6, 69, 173)
@@ -56,22 +60,47 @@ _space = {}
 _ui_font = None
 
 
+class _Font:
+    """A web font (Liberation, at the size asked) with the face of a pygame Font."""
+
+    def __init__(self, f):
+        self.f = f
+
+    def size(self, s):
+        return self.f.width(s), self.f.height
+
+    def get_height(self):
+        return self.f.height
+
+    def render(self, s, antialias, color, background=None):
+        return self.f.render(s, color)
+
+
+zoom = 1.0                              # text zoom of the page being laid out
+
+
 def font_for(style):
-    """The pygame font for a computed style: size, weight, and mono for code."""
+    """The font for a computed style: family, size, weight, slant."""
     size = style.get("font-size", 16)
+    if not isinstance(size, (int, float)):
+        size = 16
     fam = style.get("font-family", "")
-    mono = "mono" in fam or "courier" in fam or "consol" in fam
     bold = style.get("font-weight") == "bold"
-    px = min((11, 13, 15, 18, 24, 32, 44), key=lambda s: abs(s - size * 0.94))
-    if mono:
-        px = 13 if size < 16 else 15
-    key = (px, bold, mono)
+    italic = style.get("font-style") == "italic"
+    key = (fam, size, bold, italic, zoom)
     f = _fonts.get(key)
     if f is None:
-        import pygame
-        pygame.font.init()
-        f = pygame.font.SysFont("mono" if mono else "sans", px, bold)
-        f._px = px                          # sizes here are pixels
+        px = max(8, int(size * zoom + 0.5))
+        if len(_fonts) > 200:
+            _fonts.clear()
+        try:
+            f = _Font(webfont.get(fam, px, bold, italic))
+            f._px = px
+        except (OSError, ImportError, AttributeError):  # no web fonts: the system's
+            import pygame
+            pygame.font.init()
+            f = pygame.font.SysFont("mono" if "mono" in fam else "sans", px, bold)
+            f._px = px
         _fonts[key] = f
     return f
 
@@ -184,7 +213,7 @@ class Layout:
         elif disp == "list-item":
             h = self.flow(node, content_x, cy, content_w, href, marker=self._marker(node))
         elif node.tag == "hr":
-            self.items.append(Item("hr", content_x, cy + 4, content_w, 2, color=st.get("border-color", (160, 160, 160))))
+            self.items.append(Item("hr", content_x, cy + 4, content_w, 2, color=st.get("border-top-color", (160, 160, 160))))
             h = 10
         elif disp in ("flex", "inline-flex") and st.get("flex-direction", "row") in ("row", "row-reverse"):
             h = self.flex_row(node, content_x, cy, content_w, href)
@@ -200,8 +229,12 @@ class Layout:
         if isinstance(bgc, tuple) and node.tag not in ("html", "body"):
             self.items.insert(bg_index, Item("rect", bx, by, box_w, total_h, color=bgc))
         if bt or bb or bl or br:
-            self.items.append(Item("border", bx, by, box_w, total_h, color=st.get("border-color", st.get("color", (0, 0, 0))),
-                                   extra=(bt, br, bb, bl)))
+            widths = (bt, br, bb, bl)
+            fg = st.get("color", (0, 0, 0))
+            cols = [st.get("border-%s-color" % side, fg) for side in ("top", "right", "bottom", "left")]
+            for col in set(c for c, wd in zip(cols, widths) if wd and isinstance(c, tuple)):   # transparent: none
+                self.items.append(Item("border", bx, by, box_w, total_h, color=col,
+                                       extra=tuple(wd if c == col else 0 for c, wd in zip(cols, widths))))
         return mt + total_h + mb
 
     def _marker(self, node):
@@ -611,7 +644,7 @@ class Layout:
                 c.style["width"] = cw
                 h = self.block(c, cx, cy, cw, href)
                 if saved is None:
-                    del c.style["width"]
+                    c.style.pop("width", None)    # kids may share one style
                 else:
                     c.style["width"] = saved
                 tallest = max(tallest, h)
@@ -648,7 +681,7 @@ class Layout:
             c.style["width"] = cw
             h = self.block(c, cx, cy, cw, href)
             if saved is None:
-                del c.style["width"]
+                c.style.pop("width", None)    # kids may share one style
             else:
                 c.style["width"] = saved
             tallest = max(tallest, h)
@@ -762,7 +795,7 @@ class Layout:
                 h = self.block(c, cx, cy, cw, href)
                 c.style["display"] = saved
                 if saved_w is None:
-                    del c.style["width"]
+                    c.style.pop("width", None)    # kids may share one style
                 else:
                     c.style["width"] = saved_w
                 cells.append((cx, cw, c))

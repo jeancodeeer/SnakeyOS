@@ -145,7 +145,7 @@ class App(Base):
             {
                 "id": "open",
                 "icon": "open",
-                "label": "Abrir en Imagenes",
+                "label": "Abrir en Imágenes",
                 "fn": self.open_image,
                 "primary": False,
                 "active": False,
@@ -288,7 +288,7 @@ class App(Base):
                 self.win.minimized = False
                 w.focus(self.win)
                 w.dirty = True
-                ui.toast("La ventana ya no esta visible")
+                ui.toast("La ventana ya no está visible")
                 return True
 
         w.draw()
@@ -300,7 +300,7 @@ class App(Base):
                 self.win.minimized = False
                 w.focus(self.win)
                 w.dirty = True
-                ui.toast("La ventana esta fuera de pantalla")
+                ui.toast("La ventana está fuera de pantalla")
                 return True
             picture = pygame.Surface(rect.size)
             picture.blit(w.screen, (0, 0), rect)
@@ -447,8 +447,8 @@ class App(Base):
                 ui.text(surf, meta, sr.right - mw + 6, sr.y + 19, T.MUTED, f_sub)
         else:
             pygame.draw.circle(surf, T.ACCENT, (sr.x + 16, sr.y + 18), 4)
-            ui.text(surf, "Sin capturas todavia", sr.x + 28, sr.y + 10, T.TEXT, f_main, max_w=sr.w - 40)
-            ui.text(surf, "Guardado automatico en %s (BMP) · Retraso actual: %ds" % (FOLDER, self.delay),
+            ui.text(surf, "Sin capturas todavía", sr.x + 28, sr.y + 10, T.TEXT, f_main, max_w=sr.w - 40)
+            ui.text(surf, "Guardado automático en %s (BMP) · Retraso actual: %ds" % (FOLDER, self.delay),
                     sr.x + 28, sr.y + 30, T.MUTED, f_sub, max_w=sr.w - 40)
 
     def draw(self, surf):

@@ -138,8 +138,25 @@ def _enable():
                 break
 
 
+shutdown_hooks = []      # called before power off and restart (the desktop saves here)
+
+
+def _quiesce():
+    for hook in shutdown_hooks:
+        try:
+            hook()
+        except Exception as e:
+            print("shutdown: %r" % e)
+    try:
+        from kernel import ata
+        ata.sync_all()
+    except Exception as e:
+        print("shutdown: %r" % e)
+
+
 def poweroff():
     """ACPI soft-off (S5). Returns only if the machine is still on."""
+    _quiesce()
     from kernel.arch import ARM
     if ARM:                                  # ARM64: PSCI SYSTEM_OFF
         from kernel import arch
@@ -159,6 +176,7 @@ def poweroff():
 
 def reset():
     """Restart through the FADT reset register, then PCI 0xCF9, then the 8042."""
+    _quiesce()
     from kernel.arch import ARM
     if ARM:                                  # ARM64: PSCI SYSTEM_RESET
         from kernel import arch

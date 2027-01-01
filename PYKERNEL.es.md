@@ -182,7 +182,7 @@ Hoy, Windows + WSL (Ubuntu); en Linux es igual, sin el paso por `wsl`.
 
 | HACE FALTA | |
 |---|---|
-| Rust | `rustup target add x86_64-unknown-none` y `rustup component add llvm-tools` |
+| Rust | `rustup target add x86_64-unknown-linux-gnu` y `rustup component add llvm-tools` |
 | En WSL / Linux | `sudo apt install build-essential python3 qemu-system-x86` (+ `qemu-system-gui` para una ventana, `grub-pc-bin xorriso mtools` para la ISO) |
 | MicroPython | se descarga solo (submódulo de git, v1.25.0) |
 

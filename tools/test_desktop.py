@@ -90,6 +90,10 @@ def main():
               and "(255, 238, 170)" in out, out)
         out = m.cmd("f = p.doc.find('input'); p.widget_state(f)['value'] = 'pykernel'; p.submit(f)")
         check("forms: a GET form builds its URL", "/buscar?q=pykernel" in out, out)
+        out = m.cmd("from browser.textindex import TextIndex; h = p.layout.height; p.zoom = 1.5; p.relayout(); "
+                    "ix = TextIndex(p.layout); a = ix.find(ix.text[:4]); p.layout.height > h, len(a) > 0, "
+                    "ix.position(0, 0) == 0, next(ix.spans(*a[0]))[2] > next(ix.spans(*a[0]))[1]", 60)
+        check("browser: text zoom, find in page and selection geometry", "(True, True, True, True)" in out, out)
         out = m.cmd("from imaging import jpeg, gif; import pygame; "
                     "[type(jpeg.load('/share/images/montanas.jpg')).__name__, gif.load('/share/images/estrella.gif').get_size()]", 120)
         check("JPEG and GIF decoders", "['Surface', (200, 200)]" in out, out)
@@ -123,6 +127,15 @@ def main():
                   "    r = wm.wm.launch('recortes').app\n"
                   "    r.start('screen'); r.pending = 0; r.tick(1)\n"
                   "    import os; ok['recortes'] = r.path is not None and os.stat(r.path)[6] > 3000000\n"
+                  "    n = wm.wm.launch('browser').app\n"
+                  "    n.new_tab('about:history'); n.close_tab(); n.reopen_tab(); ok['navegador'] = n.tab.url == 'about:history' and len(n.tabs) == 2\n"
+                  "    sh = wm.wm.launch('terminal').app.s.shell\n"
+                  "    o = sh.output('cd /tmp; echo hola > t1.sh; cat t1.sh | tr a-z A-Z; ls t1.*')\n"
+                  "    ok['terminal'] = o == 'HOLA\\nt1.sh\\n' and sh.run('rm -r /lib') == 1\n"
+                  "    open('/disk/t.py', 'w').close()\n"
+                  "    w = wm.wm.launch('editor', '/disk/t.py'); a = w.app; a._insert('def f():\\n    pass')\n"
+                  "    a.draw(w.surf); ok['editor'] = a._do_undo() and a.lines == [''] and a._do_undo(True) and len(a.lines) == 2\n"
+                  "    a.modified = False\n"
                   "    result.append(ok)\n"
                   "wm.SCRIPT.append((23000, use_apps))\n"
                   "wm.SCRIPT.append((26000, lambda: setattr(wm.wm, 'running', False)))\n" % port)
@@ -151,7 +164,7 @@ def main():
         out = m.cmd("[l for l in log.lines() if 'desktop:' in l]")
         check("no app raised an error", out.strip().endswith("[]"), out)
         out = m.cmd("result[1] if len(result) > 1 else None")
-        for app in ("bloc", "escritor", "solitario", "calendario", "recortes"):
+        for app in ("bloc", "escritor", "solitario", "calendario", "recortes", "navegador", "terminal", "editor"):
             check("%s works (not only opens)" % app, "'%s': True" % app in out, out)
         out = m.cmd("len(opened), [n for n, ok in opened if not ok]")
         check("... all of them (built in and the .py apps in /apps)", "[])" in out and int(out.split("(")[-1].split(",")[0]) >= 25, out)
@@ -164,6 +177,9 @@ def main():
         out = m.cmd("from desktop import apps; apps.install('/apps/pelota.py'.replace('pelota', 'notas')) and 0; "
                     "sorted(apps.app_files())")
         check(".py apps: found in /apps and installed into /disk/apps", "'notas'" in out and "'hoja'" in out, out)
+        out = m.cmd("from desktop import ui, wallpapers; f = ui.Field((0, 0, 100, 20), 'hola'); f.select(0, 2); "
+                    "f.insert('x'); f.text, len(wallpapers.names()), wallpapers.paint(4, (160, 100)).get_size()")
+        check("look: a field replaces its selection, wallpapers are painted", "('xla', 10, (160, 100))" in out, out)
         out = m.cmd("from kernel import video; video.current is None")
         check("leaving the desktop returns to the text console", "True" in out, out)
     except TimeoutError as e:

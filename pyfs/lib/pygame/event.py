@@ -58,6 +58,9 @@ def _add(ev):
     _queue.append(ev)
 
 
+ctrl_c_is_key = False        # the desktop sets it: Ctrl+C reaches the windows (copy, stop)
+
+
 # ---- input from the drivers (runs in interrupt handlers) ----
 
 def _on_key(code, ext, down):
@@ -66,15 +69,16 @@ def _on_key(code, ext, down):
     if down and code == 0x10 and not ext and key._ctrl():      # Ctrl+Q
         _add(Event(C.QUIT))
         return True
-    if down and code == 0x2E and not ext and key._ctrl():      # Ctrl+C: interrupt
+    if down and code == 0x2E and not ext and key._ctrl() and not ctrl_c_is_key:      # Ctrl+C: interrupt
         return True
+    copy = code == 0x2E and not ext and key._ctrl()            # Ctrl+C on the desktop: a key like any other
     text = key._unicode(code, ext) if down else ""
     attrs = {"key": k, "mod": key.get_mods(), "scancode": code | (0x80 if ext else 0),
              "unicode": text}
     _add(Event(C.KEYDOWN if down else C.KEYUP, attrs))
     if down and text and ord(text[0]) >= 32 and text != "\x7f":
         _add(Event(C.TEXTINPUT, text=text))
-    return True
+    return "app" if copy else True                    # "app": no KeyboardInterrupt
 
 
 def _on_mouse(dx, dy, buttons):
@@ -82,11 +86,17 @@ def _on_mouse(dx, dy, buttons):
     mouse._moved(dx, dy, buttons, _add, Event)
 
 
+def _on_wheel(steps):
+    from pygame import mouse
+    mouse._wheel(steps, _add, Event)
+
+
 def _attach():
     global _attached
     from kernel import keyboard, mouse
     keyboard.listener = _on_key
     mouse.listener = _on_mouse
+    mouse.on_wheel = _on_wheel
     _attached = True
 
 
@@ -97,6 +107,7 @@ def _detach():
         keyboard.listener = None
     if mouse.listener is _on_mouse:
         mouse.listener = None
+        mouse.on_wheel = None
     _attached = False
 
 
