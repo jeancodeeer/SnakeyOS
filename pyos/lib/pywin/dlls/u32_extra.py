@@ -1033,6 +1033,9 @@ def CreateAcceleratorTableW(p, entries, n):
     return p.new_handle(mem.read(entries, 6 * n) if n > 0 else b"")
 
 
+dll.alias("CreateAcceleratorTableA", "CreateAcceleratorTableW")
+
+
 @dll(1)
 def DestroyAcceleratorTable(p, h):
     p.handles.pop(h, None)

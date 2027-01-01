@@ -11,6 +11,7 @@ import _thread
 import time
 import pygame
 from desktop import theme as T, ui
+from desktop.dialog import Menu
 from desktop.wm import App
 from pywin import gui
 from pywin.process import Process
@@ -19,7 +20,8 @@ from pywin.process import Process
 VK = {pygame.K_BACKSPACE: 8, pygame.K_TAB: 9, pygame.K_RETURN: 13, pygame.K_ESCAPE: 27, pygame.K_SPACE: 32,
       pygame.K_PAGEUP: 33, pygame.K_PAGEDOWN: 34, pygame.K_END: 35, pygame.K_HOME: 36, pygame.K_LEFT: 37,
       pygame.K_UP: 38, pygame.K_RIGHT: 39, pygame.K_DOWN: 40, pygame.K_INSERT: 45, pygame.K_DELETE: 46,
-      pygame.K_LSHIFT: 16, pygame.K_RSHIFT: 16, pygame.K_LCTRL: 17, pygame.K_RCTRL: 17}
+      pygame.K_LSHIFT: 16, pygame.K_RSHIFT: 16, pygame.K_LCTRL: 17, pygame.K_RCTRL: 17,
+      getattr(pygame, "K_LALT", -1): 18}
 for _k in range(12):
     VK[getattr(pygame, "K_F%d" % (_k + 1))] = 0x70 + _k
 
@@ -39,25 +41,54 @@ def menu_h(wnd):
     return gui.MENU_H if getattr(wnd, "menu", None) is not None else 0
 
 
-def menu_entries(menu, on_pick, prefix=""):
-    """A Win32 menu as the desktop's right-click menu items: (label, fn) or None.
-    Sub-menus are flattened as "Sub > item"."""
+def menu_entries(menu, on_pick, pos=None, back=None):
+    """A Win32 menu as the items of the desktop's menu: (label, fn) or None, and
+    (label, fn, "gris") for a disabled one. A sub-menu opens in its parent's place."""
     out = []
+
+    def show(entries):
+        show_menu(pos or _wm().mouse, entries())
+
+    here = lambda: menu_entries(menu, on_pick, pos, back)       # noqa: E731
+    if back is not None:
+        out += [("<  Atr\u00e1s", lambda: show(back)), None]
     for it in menu.items:
         if it.flags & gui.MF_SEPARATOR:
             if out and out[-1] is not None:
                 out.append(None)
+            continue
+        mark = "\u2713 " if it.flags & gui.MF_CHECKED else "   "
+        if it.flags & (gui.MF_GRAYED | gui.MF_DISABLED):
+            out.append(("   " + it.label, lambda: None, "gris"))
         elif it.popup is not None:
-            out.extend(menu_entries(it.popup, on_pick, prefix + it.label + " > "))
+            sub = lambda m=it.popup: menu_entries(m, on_pick, pos, here)        # noqa: E731
+            out.append((mark + it.label + "  >", lambda e=sub: show(e)))
         else:
-            mark = "\u2713 " if it.flags & gui.MF_CHECKED else "   "
-            if it.flags & (gui.MF_GRAYED | gui.MF_DISABLED):
-                out.append(("   (" + prefix + it.label + ")", lambda: None))
-            else:
-                out.append((mark + prefix + it.label, (lambda n=it.id: on_pick(n))))
+            out.append((mark + it.label, (lambda n=it.id: on_pick(n))))
     while out and out[-1] is None:
         out.pop()
-    return out or [("(vacío)", lambda: None)]
+    return out or [("(vac\u00edo)", lambda: None)]
+
+
+class Win32Menu(Menu):
+    """The desktop's menu, with disabled entries in grey."""
+
+    def draw(self, scr):
+        items = self.items
+        self.items = [("", i[1]) if i and len(i) > 2 else i for i in items]
+        rows = list(self.rows())
+        Menu.draw(self, scr)
+        self.items = items
+        for (i, r), real in zip(rows, items):
+            if real and len(real) > 2:
+                ui.text(scr, real[0], r.x + 12, r.y + 5, (140, 140, 140))
+
+
+def show_menu(pos, items):
+    w = _wm()
+    w.context_menu(pos, items)
+    w.menu = Win32Menu(w, pos, items)
+    w.dirty = True
 
 
 def vk_of(key):
@@ -242,7 +273,7 @@ class Host:
 
         def show():
             w = _wm()
-            w.context_menu(pos, menu_entries(menu, lambda n: box.__setitem__("choice", n)))
+            show_menu(pos, menu_entries(menu, lambda n: box.__setitem__("choice", n), pos))
             box["shown"] = True
         _wm().later(show)
         while box["choice"] is None:
@@ -544,7 +575,8 @@ class Win32App(App):
                     post(it.id)
                     return
                 ox, oy = self.win.client_origin()
-                _wm().context_menu((ox + rect.x, oy + gui.MENU_H), menu_entries(it.popup, post))
+                at = (ox + rect.x, oy + gui.MENU_H)
+                show_menu(at, menu_entries(it.popup, post, at))
                 return
 
     def tick(self, now):
@@ -599,7 +631,9 @@ class Win32App(App):
             self.host.keys_down.add(vk)
             focus = s.windows.get(s.focus) or self.wnd
             s.post(focus.handle, gui.WM_KEYDOWN, vk, 1)
-            if ev.unicode and (ev.unicode >= " " or ev.key in (pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_TAB)):
+            if 17 in self.host.keys_down and 18 not in self.host.keys_down and 97 <= ev.key <= 122:
+                s.post(focus.handle, gui.WM_CHAR, ev.key - 96, 1)      # Ctrl+C is the character 3
+            elif ev.unicode and (ev.unicode >= " " or ev.key in (pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_TAB)):
                 s.post(focus.handle, gui.WM_CHAR, ord(ev.unicode[0]), 1)
             return True
         if ev.type == pygame.KEYUP:

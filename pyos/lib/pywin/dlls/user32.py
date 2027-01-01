@@ -1309,16 +1309,59 @@ def LoadStringW(p, inst, n, buf, size):
     return min(len(s), size - 1)
 
 
+def _load_accelerators(p, inst, name, wide):
+    """An accelerator table from the resources, kept as an array of ACCEL
+    (BYTE fVirt, pad, WORD key, WORD command), what CreateAcceleratorTable takes."""
+    found = p.resource(inst, 9, _resource_name(name, wide))       # RT_ACCELERATOR
+    if not found:
+        return 0
+    raw, table = mem.read(found[0], found[1]), b""
+    for at in range(0, len(raw) - 7, 8):                          # WORD flags, key, id, padding
+        table += bytes((raw[at] & 0x7F, 0)) + raw[at + 2:at + 6]
+        if raw[at] & 0x80:                                        # the last entry
+            break
+    return p.new_handle(table)
+
+
 @dll(2)
 def LoadAcceleratorsA(p, inst, name):
-    return 0x40001
+    return _load_accelerators(p, inst, name, False)
 
 
-dll.alias("LoadAcceleratorsW", "LoadAcceleratorsA")
+@dll(2)
+def LoadAcceleratorsW(p, inst, name):
+    return _load_accelerators(p, inst, name, True)
 
 
 @dll(3)
 def TranslateAcceleratorA(p, hwnd, table, msg):
+    """A key that is a shortcut becomes WM_COMMAND to hwnd."""
+    entries = p.handles.get(table)
+    if not msg or not isinstance(entries, bytes):
+        return 0
+    m, key = mem.u32(msg + 8), mem.u64(msg + 16) & 0xFFFF
+    if m not in (0x100, 0x104, WM_CHAR, 0x106):
+        return 0
+    keys = getattr(p.ui, "keys_down", ())
+    held = (4 if 16 in keys else 0) | (8 if 17 in keys else 0) | (0x10 if 18 in keys else 0)
+    for at in range(0, len(entries) - 5, 6):
+        flags = entries[at]
+        if entries[at + 2] | entries[at + 3] << 8 != key:
+            continue
+        if flags & 1:                                             # FVIRTKEY
+            if m not in (0x100, 0x104) or flags & 0x1C != held:
+                continue
+        elif m not in (WM_CHAR, 0x106):
+            continue
+        cmd = entries[at + 4] | entries[at + 5] << 8
+        if m in (0x100, 0x104):                                   # no character for a shortcut
+            s, target = state(p), mem.u64(msg)
+            for i, queued in enumerate(s.queue):
+                if queued[0] == target and queued[1] == WM_CHAR:
+                    s.queue.pop(i)
+                    break
+        SendMessageA(p, hwnd, WM_COMMAND, 0x10000 | cmd, 0)
+        return 1
     return 0
 
 
