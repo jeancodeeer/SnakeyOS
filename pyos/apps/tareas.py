@@ -63,8 +63,9 @@ class App(Base):
         self.field = self.form.add(
             ui.Field((14, 14, 340, 32), "", self.add, placeholder="Nueva tarea... (! urgente)")
         )
+        self.field.focus = True               # type the first task straight away
         self.add_btn = self.form.add(
-            ui.Button((362, 14, 104, 32), "Anadir", lambda: self.add(self.field.text), primary=True)
+            ui.Button((362, 14, 104, 32), "Añadir", lambda: self.add(self.field.text), primary=True)
         )
         self.clear_btn = self.form.add(
             ui.Button((340, 64, 114, 26), "Limpiar hechas", self.clear_done)
@@ -105,12 +106,11 @@ class App(Base):
             os.mkdir("/disk/Documentos")
         except OSError:
             pass
+        from office import files
         try:
-            with open(PATH, "w") as f:
-                for done, text in self.items:
-                    f.write(("[x] " if done else "[ ] ") + text + "\n")
-        except OSError:
-            pass
+            files.write(PATH, "".join([("[x] " if done else "[ ] ") + text + "\n" for done, text in self.items]))
+        except OSError as e:
+            ui.toast("no se pudieron guardar las tareas: %s" % e)
 
     def _layout(self, w, h):
         w = max(220, int(w))
@@ -120,7 +120,7 @@ class App(Base):
 
         f_btn = ui.FONT()
         btn_h = max(32, f_btn.get_height() + 14)
-        btn_w = max(78 if w < 340 else 86, min(inner_w // 2, ui.width("Anadir", f_btn) + 24))
+        btn_w = max(78 if w < 340 else 86, min(inner_w // 2, ui.width("Añadir", f_btn) + 24))
         self.field.rect = pygame.Rect(pad, pad, max(80, inner_w - btn_w - 8), btn_h)
         self.add_btn.rect = pygame.Rect(self.field.rect.right + 8, pad, btn_w, btn_h)
 
@@ -441,13 +441,13 @@ class App(Base):
             surf.blit(glass.panel(er.w, er.h, 12, alpha, tint=tint, border=True), er.topleft)
             if self.filter == "hechas":
                 msg = "No hay tareas completadas"
-                sub = "Marca una tarea para verla aqui"
+                sub = "Marca una tarea para verla aquí"
             elif self.filter == "pendientes":
                 msg = "Todo completado" if total > 0 else "Sin tareas pendientes"
                 sub = "Escribe arriba para agregar una nueva tarea"
             else:
-                msg = "Lista vacia"
-                sub = "Escribe una tarea arriba y pulsa Enter o Anadir"
+                msg = "Lista vacía"
+                sub = "Escribe una tarea arriba y pulsa Intro o Añadir"
             f_msg = ui.font(14, bold=True)
             f_hint = ui.font(12)
             cy = er.centery - (f_msg.get_height() + f_hint.get_height() + 6) // 2
