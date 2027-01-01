@@ -76,6 +76,24 @@ def app(title):
         if title in w.title:
             return w.app
 #---
+# Each step waits for what it needs instead of for a fixed time: how long a
+# program takes to start depends on how loaded the machine is.
+import time
+def steps(todo, since=None):
+    cond, act = todo[0]
+    since = time.ticks_ms() if since is None else since
+    def poll():
+        ready = cond()
+        if not ready and time.ticks_diff(time.ticks_ms(), since) < 30000:
+            steps(todo, since)
+        elif not ready:
+            print('desktop test: timed out at step', 1 + N - len(todo))
+            wm.wm.running = False
+        else:
+            act()
+            if len(todo) > 1:
+                steps(todo[1:])
+    wm.SCRIPT.append((0, poll))
 def type_and_menu():
     from pywin.dlls import user32
     s = user32.state(H['notas.exe'].p)
@@ -91,16 +109,40 @@ def answer():
     d = wm.wm.dialog
     d.field.text = '/disk/Documentos/prueba_notas.txt'
     d.done(True)
+    R['t'] = time.ticks_ms()
+def saved():
+    try:
+        return 'Hola' in open('/disk/Documentos/prueba_notas.txt').read() and 'prueba_notas' in open('/disk/pywin/registro.json').read()
+    except OSError:
+        return False
 #---
-def look():
+def keep():
     R['file'] = open('/disk/Documentos/prueba_notas.txt').read()
     R['reg'] = open('/disk/pywin/registro.json').read()
+    start('cubo_gl.exe')
+def drawn():
     a = app('OpenGL en PyWin')
+    if not a or not a.wnd.surface:
+        return False
     s = a.wnd.surface
     w, h = s.get_size()
-    R['gl'] = len(set(tuple(s.get_at((x, h // 2))[:3]) for x in range(0, w, 8))) > 4
-wm.SCRIPT = [(800, lambda: start('notas.exe')), (3000, type_and_menu), (4500, save), (6000, answer),
-             (7000, lambda: start('cubo_gl.exe')), (14000, look), (15000, lambda: setattr(wm.wm, 'running', False))]
+    return len(set(tuple(s.get_at((x, h // 2))[:3]) for x in range(0, w, 8))) > 4
+def done():
+    R['gl'] = True
+    wm.wm.running = False
+def ready():
+    s = app('Notas')
+    return s and s.wnd.children
+import os
+try:
+    os.remove('/disk/Documentos/prueba_notas.txt')    # the last run's: "saved" must mean this one
+except OSError:
+    pass
+TODO = [(lambda: True, lambda: start('notas.exe')), (ready, type_and_menu), (lambda: wm.wm.menu, save),
+        (lambda: wm.wm.dialog, answer), (saved, keep), (drawn, done)]
+N = len(TODO)
+wm.SCRIPT = []
+steps(TODO)
 """
 
 
@@ -173,9 +215,11 @@ def main():
         for line in DESKTOP_SCRIPT.strip().split("\n#---\n"):
             m.cmd("exec(%r)" % line, 30)
         m.send(b"desktop\r")
-        m.until(T.PROMPT, 120)
+        log = m.until(T.PROMPT, 120)
         m.cmd("", 10)
         out = m.cmd("R", 20)
+        if "'gl'" not in out:                  # say what went wrong inside the desktop
+            out += "\n--- desktop ---\n" + str(log)[-3000:]
         check("desktop: the notepad's menu (from its resources) has its items", "'Guardar como...'" in out, out)
         check("desktop: Save as dialog, file written, registry updated", "'Hola desde PyWin'" in out
               and "prueba_notas.txt" in out, out)

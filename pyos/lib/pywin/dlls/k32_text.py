@@ -93,6 +93,7 @@ def _map(text, flags):
 
 
 def _lcmap_w(p, flags, src, n, dst, size):
+    size &= 0xFFFFFFFF                                 # an int: the rest of the slot is junk
     s = _map(_wide(src, n), flags)
     if flags & LCMAP_SORTKEY:                          # bytes that sort like the text
         key = s.lower().encode() + b"\0"
@@ -122,6 +123,7 @@ def LCMapStringA(p, locale, flags, src, n, dst, size):
     out = bytes(ord(c) & 255 for c in _map("".join(chr(c) for c in raw), flags))
     if _i32(n) < 0:
         out += b"\0"
+    size &= 0xFFFFFFFF
     if size:
         mem.write(dst, out[:size])
     return len(out)

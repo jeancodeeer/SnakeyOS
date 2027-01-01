@@ -19,7 +19,8 @@ from pywin.process import Process
 VK = {pygame.K_BACKSPACE: 8, pygame.K_TAB: 9, pygame.K_RETURN: 13, pygame.K_ESCAPE: 27, pygame.K_SPACE: 32,
       pygame.K_PAGEUP: 33, pygame.K_PAGEDOWN: 34, pygame.K_END: 35, pygame.K_HOME: 36, pygame.K_LEFT: 37,
       pygame.K_UP: 38, pygame.K_RIGHT: 39, pygame.K_DOWN: 40, pygame.K_INSERT: 45, pygame.K_DELETE: 46,
-      pygame.K_LSHIFT: 16, pygame.K_RSHIFT: 16, pygame.K_LCTRL: 17, pygame.K_RCTRL: 17}
+      pygame.K_LSHIFT: 16, pygame.K_RSHIFT: 16, pygame.K_LCTRL: 17, pygame.K_RCTRL: 17,
+      getattr(pygame, "K_LALT", -1): 18}
 for _k in range(12):
     VK[getattr(pygame, "K_F%d" % (_k + 1))] = 0x70 + _k
 
@@ -39,25 +40,41 @@ def menu_h(wnd):
     return gui.MENU_H if getattr(wnd, "menu", None) is not None else 0
 
 
-def menu_entries(menu, on_pick, prefix=""):
-    """A Win32 menu as the desktop's right-click menu items: (label, fn) or None.
-    Sub-menus are flattened as "Sub > item"."""
+def menu_entries(menu, on_pick, pos=None, back=None):
+    """A Win32 menu as the items of the desktop's menu: (label, fn) or None, and
+    (label, fn, "gris") for a disabled one. A sub-menu opens in its parent's place."""
     out = []
+
+    def show(entries):
+        show_menu(pos or _wm().mouse, entries())
+
+    here = lambda: menu_entries(menu, on_pick, pos, back)       # noqa: E731
+    if back is not None:
+        out += [("<  Atr\u00e1s", lambda: show(back)), None]
     for it in menu.items:
         if it.flags & gui.MF_SEPARATOR:
             if out and out[-1] is not None:
                 out.append(None)
+            continue
+        mark = "\u2713 " if it.flags & gui.MF_CHECKED else "   "
+        if it.flags & (gui.MF_GRAYED | gui.MF_DISABLED):
+            out.append(("   " + it.label, None))          # grey
         elif it.popup is not None:
-            out.extend(menu_entries(it.popup, on_pick, prefix + it.label + " > "))
+            sub = lambda m=it.popup: menu_entries(m, on_pick, pos, here)        # noqa: E731
+            out.append((mark + it.label + "  >", lambda e=sub: show(e)))
         else:
-            mark = "\u2713 " if it.flags & gui.MF_CHECKED else "   "
-            if it.flags & (gui.MF_GRAYED | gui.MF_DISABLED):
-                out.append(("   (" + prefix + it.label + ")", lambda: None))
-            else:
-                out.append((mark + prefix + it.label, (lambda n=it.id: on_pick(n))))
+            out.append((mark + it.label, (lambda n=it.id: on_pick(n))))
     while out and out[-1] is None:
         out.pop()
-    return out or [("(vacio)", lambda: None)]
+    return out or [("(vac\u00edo)", lambda: None)]
+
+
+def show_menu(pos, items):
+    rows = []
+    for i in items:                      # "Open\tCtrl+O": the keys go on the right
+        name, _, key = i[0].partition("\t") if i else ("", "", "")
+        rows.append((name, i[1], {"key": key}) if i else None)
+    _wm().context_menu(pos, rows)
 
 
 def vk_of(key):
@@ -201,7 +218,7 @@ class Host:
         if getattr(wnd, "destroyed", False):
             return
         win = _wm().open(Win32App, self, wnd, name="pywin")
-        win.resize(wnd.w, wnd.h + menu_h(wnd))
+        fit(win, wnd.w, wnd.h + menu_h(wnd))
         win.set_title(wnd.title or self.name)
         wnd.host = win
 
@@ -217,7 +234,7 @@ class Host:
     def resize_window(self, wnd):
         def resize():
             if hasattr(wnd.host, "resize"):
-                wnd.host.resize(wnd.w, wnd.h + menu_h(wnd))
+                fit(wnd.host, wnd.w, wnd.h + menu_h(wnd))
         _wm().later(resize)
 
     def title_window(self, wnd):
@@ -242,7 +259,7 @@ class Host:
 
         def show():
             w = _wm()
-            w.context_menu(pos, menu_entries(menu, lambda n: box.__setitem__("choice", n)))
+            show_menu(pos, menu_entries(menu, lambda n: box.__setitem__("choice", n), pos))
             box["shown"] = True
         _wm().later(show)
         while box["choice"] is None:
@@ -270,12 +287,19 @@ class Host:
                     wnd.host.app.forced = True
                     _wm().close(wnd.host)
             if isinstance(self.console, ConsoleApp):
-                self.console.out("\n[el programa ha terminado con el codigo %d]\n" % (code if code < 0x80000000 else code - (1 << 32)))
+                self.console.out("\n[el programa ha terminado con el código %d]\n" % (code if code < 0x80000000 else code - (1 << 32)))
             elif code not in (0,) and getattr(self, "on_exit", None) is None:
-                _wm().toast("%s ha terminado con el codigo %#x" % (self.name, code))
+                _wm().toast("%s ha terminado con el código %#x" % (self.name, code))
             if getattr(self, "on_exit", None) is not None:
                 self.on_exit(code)
         _wm().later(finished)
+
+
+def alert(title, text):
+    """A message of PyWin's own, in full (a toast cuts long ones)."""
+    from desktop.dialog import Dialog
+    w = _wm()
+    w.dialog = Dialog(w, title, text, None, (("Aceptar", 1),), lambda v: None)
 
 
 def start(path, args=(), on_exit=None):
@@ -290,13 +314,15 @@ def start(path, args=(), on_exit=None):
         # program's own thread, so the desktop never freezes meanwhile
         from pywin.process import _debug
         _debug("cargando " + path)
+        _wm().later(lambda: _wm().toast("Abriendo %s..." % name))
         try:
             host.p = Process(path, args, ui=host)
             _debug("cargado: base %#x, %d funciones importadas" % (host.p.base, len(host.p.bound)))
         except Exception as e:
             _debug("no se pudo cargar: %r" % e)
             host.running = False
-            _wm().later(lambda: _wm().toast("PyWin: no se puede abrir %s: %s" % (name, e)))
+            why = "No se encuentra el archivo." if getattr(e, "errno", 0) == 2 else str(e)
+            _wm().later(lambda: alert("No se puede abrir " + name, why))
             if on_exit is not None:
                 _wm().later(lambda: on_exit(0xFFFFFFFF))
             return
@@ -304,7 +330,7 @@ def start(path, args=(), on_exit=None):
             host.open_console()
         host.run()
     try:
-        _thread.stack_size(64 * 1024)
+        _thread.stack_size(512 * 1024)
     except Exception:
         pass
     _thread.start_new_thread(load_and_run, ())
@@ -478,6 +504,17 @@ class ConsoleApp(App):
 
 # ---- a Win32 window ----
 
+def fit(win, w, h):
+    """Give the program's window the size it asked for, as much as the screen
+    between the menu bar and the dock allows, and keep it all in sight. A
+    smaller size reaches the program as WM_SIZE, so it lays itself out again."""
+    from desktop.wm import work_area
+    area = work_area()
+    w, h = min(w, area.w - 4), min(h, area.h - T.TITLE_H - 4)
+    win.resize(w, h)
+    win.x = max(area.x, min(win.x, area.right - win.w - 2))
+    win.y = max(area.y + 2, min(win.y, area.bottom - win.h - T.TITLE_H - 2))
+
 class Win32App(App):
     title = "Ventana"
     size = (400, 300)
@@ -524,7 +561,8 @@ class Win32App(App):
                     post(it.id)
                     return
                 ox, oy = self.win.client_origin()
-                _wm().context_menu((ox + rect.x, oy + gui.MENU_H), menu_entries(it.popup, post))
+                at = (ox + rect.x, oy + gui.MENU_H)
+                show_menu(at, menu_entries(it.popup, post, at))
                 return
 
     def tick(self, now):
@@ -579,7 +617,9 @@ class Win32App(App):
             self.host.keys_down.add(vk)
             focus = s.windows.get(s.focus) or self.wnd
             s.post(focus.handle, gui.WM_KEYDOWN, vk, 1)
-            if ev.unicode and (ev.unicode >= " " or ev.key in (pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_TAB)):
+            if 17 in self.host.keys_down and 18 not in self.host.keys_down and 97 <= ev.key <= 122:
+                s.post(focus.handle, gui.WM_CHAR, ev.key - 96, 1)      # Ctrl+C is the character 3
+            elif ev.unicode and (ev.unicode >= " " or ev.key in (pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_TAB)):
                 s.post(focus.handle, gui.WM_CHAR, ord(ev.unicode[0]), 1)
             return True
         if ev.type == pygame.KEYUP:

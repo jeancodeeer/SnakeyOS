@@ -2,12 +2,14 @@
 # View PNG, BMP, GIF and JPEG files, zoom (+/-, 0 fit, wheel), rotate 90° (R),
 # pan when zoomed, and browse the folder with Left / Right arrow keys.
 import os
+import time
 import pygame
 from pygame.constants import SRCALPHA
 from desktop import theme as T, ui, glass
 from desktop.wm import App
 
 EXT = (".png", ".bmp", ".gif", ".jpg", ".jpeg")
+SLIDE_MS = 4000
 TOOLBAR_H = 42
 PILL_H = 28
 
@@ -28,7 +30,7 @@ def _split_path(path):
 
 
 class Images(App):
-    title = "Imagenes"
+    title = "Imágenes"
     size = (720, 520)
 
     def __init__(self, win, path=None):
@@ -64,6 +66,7 @@ class Images(App):
         self._dragging = False
         self._drag_last = (0, 0)
 
+        self.slides = 0                 # when the next slide is due (0: no slideshow)
         self._layout()
         self.open(path or "/share/images")
 
@@ -96,8 +99,8 @@ class Images(App):
                     self._rot_key = None
                     self._rot_surf = None
                     self._surf_cache.clear()
-                    self.msg = "No hay imagenes en " + raw
-                    self.win.set_title("Imagenes")
+                    self.msg = "No hay imágenes en " + raw
+                    self.win.set_title("Imágenes")
                     self.redraw()
                     return
                 raw = ("" if raw == "/" else raw) + "/" + files[0]
@@ -130,7 +133,7 @@ class Images(App):
                 self.zoom = 1.0
             self._update_scaled()
             self.msg = "%s  %dx%d" % (name, iw, ih)
-            self.win.set_title("Imagenes - " + name)
+            self.win.set_title("Imágenes - " + name)
         except Exception as e:
             self.path = raw
             self.img = None
@@ -139,7 +142,7 @@ class Images(App):
             self._rot_surf = None
             self._surf_cache.clear()
             self.msg = "No se pudo abrir: %s" % e
-            self.win.set_title("Imagenes")
+            self.win.set_title("Imágenes")
         self.redraw()
 
     def step(self, d):
@@ -154,6 +157,53 @@ class Images(App):
         idx = (files.index(name) + d) % len(files)
         prefix = "" if folder == "/" else folder
         self.open(prefix + "/" + files[idx])
+
+    # ---- what can be done with the picture ----
+
+    def menu(self):
+        from desktop import wm
+        items = [("Abrir...", self.ask_open)]
+        if self.img:
+            if len(self._folder_files) > 1:
+                items.append(("Parar la presentación" if self.slides else "Presentación de diapositivas",
+                              self.slideshow))
+            items += [("Usar como fondo de pantalla", self.set_wallpaper),
+                      ("Información", self.info), None,
+                      ("Mostrar en Archivos", lambda: wm.wm.launch("files", _split_path(self.path)[0]))]
+        wm.wm.context_menu(wm.wm.mouse, items)
+
+    def slideshow(self):
+        self.slides = 0 if self.slides else time.ticks_add(time.ticks_ms(), SLIDE_MS) or 1
+
+    def tick(self, now):
+        if self.slides and time.ticks_diff(now, self.slides) >= 0:
+            self.slides = time.ticks_add(now, SLIDE_MS) or 1
+            self.step(1)
+            return True
+        return False
+
+    def set_wallpaper(self):
+        from desktop import wm, places, fileops
+        from pyos import config
+        w = wm.wm
+        try:
+            pictures = places.path("Imagenes")
+            path = self.path
+            if _split_path(path)[0] != pictures:          # the desktop takes its pictures from there
+                path = places.join(pictures, places.copy(path, pictures))
+            index = len(wm.WALLPAPERS) + wm._wallpaper_pictures().index(path)
+            config.set("wallpaper", index)
+            w.wall_index = index
+            w.wallpaper = wm.wallpaper(index)
+            glass.clear_cache()
+            w.dirty = True
+            w.toast("Fondo de pantalla cambiado")
+        except (OSError, ValueError, fileops.OpError) as e:
+            w.toast("error: no se pudo poner de fondo: " + fileops.explain(e))
+
+    def info(self):
+        from desktop import wm, fileui
+        wm.wm.open(fileui.PropsWindow, [self.path], name="images")
 
     def ask_open(self):
         try:
@@ -300,8 +350,8 @@ class Images(App):
         rot_w = 28 if tiny else (42 if compact else 64)
         btns.append(("rotate", pygame.Rect(x, by, rot_w, bh), rot_lbl))
 
-        open_lbl = "..." if tiny else "Abrir"
-        open_w = 34 if tiny else (54 if compact else 62)
+        open_lbl = "..." if tiny else "Más"
+        open_w = 34 if tiny else (48 if compact else 56)
         ox = max(x + rot_w + 4, w - open_w - (8 if tiny else 10))
         if ox + open_w <= w - 4:
             btns.append(("open", pygame.Rect(ox, by, open_w, bh), open_lbl))
@@ -476,7 +526,7 @@ class Images(App):
         f_sub = ui.font(12)
         msg = self.msg or "Ninguna imagen abierta"
         ui.text(surf, msg, cx + cw // 2, cy + 28, T.TEXT, f_title, cw - 28, center=True)
-        ui.text(surf, "Pulsa Abrir (Ctrl+O) para elegir una imagen", cx + cw // 2, cy + 58, T.MUTED, f_sub, cw - 28,
+        ui.text(surf, "Pulsa Ctrl+O para elegir una imagen", cx + cw // 2, cy + 58, T.MUTED, f_sub, cw - 28,
                 center=True)
 
     def draw(self, surf):
@@ -552,7 +602,7 @@ class Images(App):
         elif bid == "rotate":
             self.rotate_90()
         elif bid == "open":
-            self.ask_open()
+            self.menu()
 
     def event(self, ev, pos):
         if ev.type == pygame.MOUSEMOTION:
@@ -570,6 +620,10 @@ class Images(App):
                 self._hover_btn = nh
                 return True
             return False
+
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 3 and pos is not None:
+            self.menu()
+            return True
 
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and pos is not None:
             bid = self._hit_btn(pos)
@@ -625,6 +679,10 @@ class Images(App):
             elif k == pygame.K_c or u in ("c", "C"):
                 cur = self._has_alpha if self._checker is None else self._checker
                 self._checker = not cur
+            elif k == pygame.K_F5:
+                self.slideshow()
+            elif k == pygame.K_ESCAPE and self.slides:
+                self.slides = 0
             elif k == pygame.K_RIGHT:
                 self.step(1)
             elif k == pygame.K_LEFT:
