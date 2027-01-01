@@ -51,7 +51,7 @@ def set(t):
     if ARM:                                  # no clock chip to write: remember the difference
         global _offset
         import time
-        _offset += time.mktime(tuple(t) + (0, 0)) + 946684800 - (now_seconds())
+        _offset += time.mktime(tuple(t) + (0, 0)) - now_seconds()
         return
     status_b = _reg(0x0B)
     values = [t[0] % 100, t[1], t[2], t[3], t[4], t[5]]

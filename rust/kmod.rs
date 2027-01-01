@@ -48,6 +48,7 @@ unsafe extern "C" fn cpuid(n: usize, a: *const Obj) -> Obj {
     tuple(&r.map(|v| new_uint(v as u64)))
 }
 unsafe extern "C" fn rdtsc() -> Obj { new_uint(cpu::rk_rdtsc()) }
+unsafe extern "C" fn fat_time(v: Obj) -> Obj { port::FAT_TIME.store(u(v) as u32, core::sync::atomic::Ordering::Relaxed); NONE }
 unsafe extern "C" fn cr(n: usize, a: *const Obj) -> Obj {
     let a = args(n, a);
     let reg = int(a[0]) as u32;
@@ -366,7 +367,7 @@ pub fn register() {
         ("inb", f1(inb)), ("inw", f1(inw)), ("inl", f1(inl)), ("outb", f2(outb)), ("outw", f2(outw)),
         ("outl", f2(outl)), ("insw", f2(insw)), ("outsw", f2(outsw)),
         ("irq_disable", f0(irq_disable)), ("irq_enable", f0(irq_enable)), ("hlt", f0(hlt)), ("wait", f0(wait)),
-        ("rdmsr", f1(rdmsr)), ("wrmsr", f2(wrmsr)), ("cpuid", var(1, 2, cpuid)), ("rdtsc", f0(rdtsc)),
+        ("rdmsr", f1(rdmsr)), ("wrmsr", f2(wrmsr)), ("cpuid", var(1, 2, cpuid)), ("rdtsc", f0(rdtsc)), ("fat_time", f1(fat_time)),
         ("cr", var(1, 2, cr)), ("invlpg", f1(invlpg)), ("call", var(1, 7, call)),
         ("irq_handler", f2(irq_handler)), ("irq_count", f1(irq_count)), ("irq_dropped", f0(irq_dropped)),
         ("irq_fifo", var(5, 5, irq_fifo)), ("irq_read", f1(irq_read)), ("irq_lost", f0(irq_lost)),

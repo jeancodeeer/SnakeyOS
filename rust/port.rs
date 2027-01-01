@@ -590,3 +590,11 @@ pub unsafe extern "C" fn mpk_raise_fault(vector: u64, err: u64, rip: u64, cr2: u
                       b"CPU fault %d (%.*s) err=0x%lx rip=0x%lx addr=0x%lx\0".as_ptr(),
                       vector as i32, name.len() as i32, name.as_ptr(), err, rip, cr2)
 }
+
+// ---- the date that new and changed files get ----
+
+/// Now, as FAT keeps dates; kernel/clock.py updates it every second.
+pub static FAT_TIME: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new((46 << 25) | (1 << 21) | (1 << 16));
+
+#[no_mangle]
+pub extern "C" fn get_fattime() -> u32 { FAT_TIME.load(core::sync::atomic::Ordering::Relaxed) }
