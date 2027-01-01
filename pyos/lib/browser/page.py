@@ -470,6 +470,7 @@ class Page:
         if self.doc is None:
             return
         css.compute(self.doc, self.sheets, self.width)
+        layout.zoom = self.zoom
         self.layout = layout.Layout(self, self.width).run(self.doc)
         self.forms = list(self.doc.iter("form"))
 

@@ -197,6 +197,8 @@ def install():
     from pygame import image
     pg.image = image
     sys.path.insert(0, str(ROOT / "pyos" / "lib"))
+    from browser import webfont
+    webfont.DIR = str(ROOT / "pyos" / "share" / "fonts" / "web")
 
 
 install()

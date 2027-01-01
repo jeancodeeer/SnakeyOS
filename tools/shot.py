@@ -59,7 +59,7 @@ def launch(name, *args):
     time.sleep_ms(600)
     return w
 def _run():
-    while wm.wm is None or not wm.wm.running:
+    while not getattr(wm.wm, "running", False):
         time.sleep_ms(100)
     while wm.wm.dirty:                 # the wallpaper is still being decoded
         time.sleep_ms(100)
