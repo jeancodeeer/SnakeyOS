@@ -25,6 +25,7 @@ class State:
         self.queue = []              # posted messages: (hwnd, msg, wparam, lparam, thread)
         self.timers = {}             # (hwnd, id) -> [period ms, next time, callback]
         self.focus = 0
+        self.keys = set()            # keys held, as of the last message read
         self.atoms = {}              # RegisterClass number -> class name
         self.menus = {}              # HMENU -> gui.Menu
         self.quit = {}               # thread -> exit code, once that thread called PostQuitMessage
@@ -684,7 +685,14 @@ def _next_message(p, hwnd, remove=True):
         if (m[4] is None or m[4] == me) and (not hwnd or m[0] == hwnd):
             if remove:
                 del s.queue[i]
+                # GetKeyState tells what was held at the message being handled,
+                # not now: Ctrl may be up again by the time Ctrl+O gets here
+                if m[1] in (0x100, 0x104):
+                    s.keys.add(m[2])
+                elif m[1] in (0x101, 0x105):
+                    s.keys.discard(m[2])
             return m[:4]
+    s.keys = set(getattr(p.ui, "keys_down", ()))        # nothing waiting: it is now
     if me in s.quit:
         if remove:
             code = s.quit.pop(me)
@@ -923,7 +931,7 @@ def KillTimer(p, hwnd, n):
 
 @dll(1)
 def GetKeyState(p, vk):
-    keys = getattr(p.ui, "keys_down", set())
+    keys = state(p).keys
     return 0xFF80 if vk in keys else 0
 
 
@@ -1342,7 +1350,7 @@ def TranslateAcceleratorA(p, hwnd, table, msg):
     m, key = mem.u32(msg + 8), mem.u64(msg + 16) & 0xFFFF
     if m not in (0x100, 0x104, WM_CHAR, 0x106):
         return 0
-    keys = getattr(p.ui, "keys_down", ())
+    keys = state(p).keys
     held = (4 if 16 in keys else 0) | (8 if 17 in keys else 0) | (0x10 if 18 in keys else 0)
     for at in range(0, len(entries) - 5, 6):
         flags = entries[at]

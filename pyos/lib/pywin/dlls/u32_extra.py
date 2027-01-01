@@ -789,7 +789,8 @@ def GetSystemMetricsForDpi(p, n, dpi):
 
 @dll(1)
 def GetKeyboardState(p, out):
-    keys = getattr(p.ui, "keys_down", set())
+    from pywin.dlls import user32
+    keys = user32.state(p).keys
     data = bytearray(256)
     for vk in keys:
         if 0 <= vk < 256:
