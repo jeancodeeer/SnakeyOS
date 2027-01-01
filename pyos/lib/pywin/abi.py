@@ -127,7 +127,6 @@ def x87_push(fx, value):
             ext -= 1
     else:
         ext = mant = 0
-    mem.put16(fx + 2, 7 << 11)                    # TOP = 7: ST0 is register 7
-    mem.put8(fx + 4, 0x80)                        # only register 7 in use
-    mem.put64(fx + 32, mant)
-    mem.put16(fx + 40, (sign << 15) | ext)
+    mem.raw_write(fx + 2, _struct.pack("<H", 7 << 11))          # TOP = 7: ST0 is register 7
+    mem.raw_write(fx + 4, b"\x80")                              # only register 7 in use
+    mem.raw_write(fx + 32, _struct.pack("<QH", mant, (sign << 15) | ext))

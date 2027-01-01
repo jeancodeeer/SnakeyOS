@@ -56,7 +56,7 @@ def capture(p, ctx):
     put(ctx, cpu.RSP, rsp + 8)                            # as after the `ret`
     mem.put64(ctx + RIP, mem.u64(rsp))
     for x in cpu.SAVED_XMM:
-        mem.write(ctx + XMM + 16 * x, mem.read(s.ctx + cpu.XMM + 16 * x, 16))
+        mem.write(ctx + XMM + 16 * x, s.xmm(x))
 
 
 def load(p, context):
@@ -65,7 +65,7 @@ def load(p, context):
     for r in cpu.SLOT:
         s.set(r, struct.unpack_from("<Q", context, reg_at(r))[0])
     for x in cpu.SAVED_XMM:
-        mem.write(s.ctx + cpu.XMM + 16 * x, context[XMM + 16 * x:XMM + 16 * x + 16])
+        s.set_xmm(x, context[XMM + 16 * x:XMM + 16 * x + 16])
     rsp = struct.unpack_from("<Q", context, reg_at(cpu.RSP))[0]
     rip = struct.unpack_from("<Q", context, RIP)[0]
     mem.put64(rsp - 8, rip)                               # `enter` ends with ret
