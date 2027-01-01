@@ -1,5 +1,6 @@
 # SnakeyOS settings, kept on the disk in /disk/etc/pyos.json.
 import json
+import safeio
 
 PATH = "/disk/etc/pyos.json"
 _values = None
@@ -8,6 +9,7 @@ _values = None
 def _load():
     global _values
     if _values is None:
+        safeio.recover(PATH)
         try:
             with open(PATH) as f:
                 _values = json.load(f)
@@ -28,7 +30,6 @@ def set(key, value):
     except OSError:
         pass
     try:
-        with open(PATH, "w") as f:
-            json.dump(_values, f)
+        safeio.write(PATH, json.dumps(_values))
     except OSError:
         pass

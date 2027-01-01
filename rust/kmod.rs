@@ -10,7 +10,6 @@ extern "C" {
     fn mp_obj_new_tuple(n: usize, items: *const Obj) -> Obj;
     fn mp_obj_new_list(n: usize, items: *const Obj) -> Obj;
     fn mp_obj_list_append(list: Obj, item: Obj) -> Obj;
-    fn mp_obj_new_exception(ty: Obj) -> Obj;
     fn mp_obj_is_exception_type(o: Obj) -> bool;
     fn mp_obj_is_exception_instance(o: Obj) -> bool;
     fn mp_sched_schedule(f: Obj, arg: Obj) -> bool;
@@ -122,7 +121,7 @@ unsafe extern "C" fn threads() -> Obj {
     list
 }
 unsafe extern "C" fn thread_raise(id: Obj, exc: Obj) -> Obj {
-    let e = if mp_obj_is_exception_type(exc) { mp_obj_new_exception(exc) }
+    let e = if mp_obj_is_exception_type(exc) { port::call0(exc) }     // calls it: user subclasses too
         else if mp_obj_is_exception_instance(exc) { exc }
         else { py::type_error(b"exceptions must derive from BaseException\0"); };
     if !port::async_raise(int(id) as usize, e) { py::value_error(b"no such thread\0"); }

@@ -2,6 +2,7 @@
 # All surfaces are strictly bounded in LRU-style dicts to stay fast and light.
 import math
 import pygame
+import _gfx
 from pygame.constants import SRCALPHA
 from desktop import theme as T
 
@@ -117,10 +118,14 @@ def backdrop(wallpaper, rect, radius=14, alpha=145, blur=8, tint=None, border=Tr
         return panel(w, h, rad, alpha, tint=tint, border=border)
 
     sub = wallpaper.subsurface(clipped)
-    bw = max(2, clipped.w // max(2, int(blur)))
-    bh = max(2, clipped.h // max(2, int(blur)))
-    small = pygame.transform.scale(sub, (bw, bh))
-    blurred = pygame.transform.scale(small, (clipped.w, clipped.h))
+    if _gfx.KERNEL:
+        blurred = sub
+        _gfx.blur(blurred._buf, clipped.w, clipped.h, 0, 0, clipped.w, clipped.h, max(2, int(blur)) * 2, 3)
+    else:
+        bw = max(2, clipped.w // max(2, int(blur)))
+        bh = max(2, clipped.h // max(2, int(blur)))
+        small = pygame.transform.scale(sub, (bw, bh))
+        blurred = pygame.transform.scale(small, (clipped.w, clipped.h))
 
     if clipped.size != (w, h):
         full = pygame.Surface((w, h))

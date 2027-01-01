@@ -11,6 +11,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 import test as T  # noqa: E402
 
 check = T.check
+if not (ROOT / "mpy" / "modfast.c").is_file():
+    print("SKIP: this tree has no mpy/modfast.c (no C copies of the viper functions to compare)")
+    sys.exit(0)
 
 PROGRAM = r'''
 import _fast, random, array, uctypes

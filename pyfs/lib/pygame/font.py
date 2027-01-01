@@ -212,11 +212,15 @@ class Font:
         r, g, b = (c >> 16) & 255, (c >> 8) & 255, c & 255
         x = 0
         buf, pix, aw, asc = surf._buf, a.pixels, a.w, a.ascent
-        for ch in text:
-            gx, gy, gw, gh, left, top, adv = a.glyph(ch)
-            if gw:
-                _put(buf, w, h, x + left, top, pix, aw, gx, gy, gw, gh, b, g, r)
-            x += adv
+        if _gfx.glyphs:
+            get = a.glyphs.get
+            _gfx.glyphs(buf, w, h, 0, 0, pix, aw, [get(ord(ch)) or a.glyph(ch) for ch in text], c)
+        else:
+            for ch in text:
+                gx, gy, gw, gh, left, top, adv = a.glyph(ch)
+                if gw:
+                    _put(buf, w, h, x + left, top, pix, aw, gx, gy, gw, gh, b, g, r)
+                x += adv
         if self.underline:
             surf.fill(color, (0, asc + 1, w, 1))
         if self.strikethrough:

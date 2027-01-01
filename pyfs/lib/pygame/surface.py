@@ -5,7 +5,7 @@ from pygame.constants import SRCALPHA
 from pygame.rect import Rect
 from pygame.color import pixel, from_pixel
 
-_KEY, _SRCA, _SURFA = 1, 2, 4
+_KEY, _SRCA, _SURFA, _DSTA = 1, 2, 4, 8
 
 
 class error(RuntimeError):
@@ -134,6 +134,8 @@ class Surface:
             flags |= _SRCA
         if source._alpha is not None and source._alpha < 255:
             flags |= _SURFA
+        if self._flags:
+            flags |= _DSTA          # compose onto a transparent surface, as pygame does
         _gfx.blit(self._buf, self._w, self._h, dx, dy, source._buf, source._w, source._h,
                   sx, sy, cw, ch, flags, source._key or 0, source._alpha or 255)
         return Rect(dx, dy, cw, ch).clip(Rect(0, 0, self._w, self._h))

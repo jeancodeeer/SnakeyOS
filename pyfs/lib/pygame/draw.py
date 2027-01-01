@@ -18,6 +18,12 @@ def _bounds(points, width=0):
                 max(ys) - min(ys) + 1 + 2 * pad)
 
 
+def _round(surface, color, x, y, w, h, rx, ry, width):
+    """Smooth-edged rounded rectangle or ellipse (radii in half pixels)."""
+    _gfx.round_rect(surface._buf, surface._w, surface._h, x, y, w, h, rx, ry, max(0, width),
+                    _p(surface, color), _gfx.DST_ALPHA if surface._flags else 0)
+
+
 def rect(surface, color, rect, width=0, border_radius=0, border_top_left_radius=-1,
          border_top_right_radius=-1, border_bottom_left_radius=-1, border_bottom_right_radius=-1):
     r = Rect(rect)
@@ -26,6 +32,9 @@ def rect(surface, color, rect, width=0, border_radius=0, border_top_left_radius=
     b, w, h = surface._buf, surface._w, surface._h
     if border_radius > 0:
         rad = min(border_radius, r.w // 2, r.h // 2)
+        if _gfx.round_rect:
+            _round(surface, color, r.x, r.y, r.w, r.h, 2 * rad, 2 * rad, width)
+            return r.clip(surface.get_rect())
         if width <= 0:
             _gfx.fill(b, w, h, r.x + rad, r.y, r.w - 2 * rad, r.h, c)
             _gfx.fill(b, w, h, r.x, r.y + rad, r.w, r.h - 2 * rad, c)
@@ -62,7 +71,8 @@ def line(surface, color, start_pos, end_pos, width=1):
     if width < 1:
         return Rect(int(start_pos[0]), int(start_pos[1]), 0, 0)
     _gfx.line(surface._buf, surface._w, surface._h, int(start_pos[0]), int(start_pos[1]),
-              int(end_pos[0]), int(end_pos[1]), _p(surface, color), width)
+              int(end_pos[0]), int(end_pos[1]), _p(surface, color), width,
+              *((_gfx.DST_ALPHA if surface._flags else 0,) if _gfx.KERNEL else ()))
     return _bounds((start_pos, end_pos), width).clip(surface.get_rect())
 
 
@@ -97,15 +107,21 @@ def circle(surface, color, center, radius, width=0, draw_top_right=None,
     if r < 1:
         return Rect(cx, cy, 0, 0)
     box = Rect(cx - r, cy - r, 2 * r, 2 * r)
-    _gfx.ellipse(surface._buf, surface._w, surface._h, box.x, box.y, box.w, box.h,
-                 _p(surface, color), max(0, width))
+    if _gfx.round_rect:
+        _round(surface, color, box.x, box.y, box.w, box.h, box.w, box.h, width)
+    else:
+        _gfx.ellipse(surface._buf, surface._w, surface._h, box.x, box.y, box.w, box.h,
+                     _p(surface, color), max(0, width))
     return box.clip(surface.get_rect())
 
 
 def ellipse(surface, color, rect, width=0):
     r = Rect(rect)
-    _gfx.ellipse(surface._buf, surface._w, surface._h, r.x, r.y, r.w, r.h,
-                 _p(surface, color), max(0, width))
+    if _gfx.round_rect:
+        _round(surface, color, r.x, r.y, r.w, r.h, r.w, r.h, width)
+    else:
+        _gfx.ellipse(surface._buf, surface._w, surface._h, r.x, r.y, r.w, r.h,
+                     _p(surface, color), max(0, width))
     return r.clip(surface.get_rect())
 
 

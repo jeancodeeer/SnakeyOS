@@ -3,6 +3,7 @@
 # Each window belongs to an app object (see App below and desktop/apps).
 # Everything is redrawn into one screen Surface, then flipped.
 import time
+from desktop.watchdog import watch
 import pygame
 from pygame.constants import SRCALPHA
 from desktop import theme as T, ui, icons, glass
@@ -286,6 +287,15 @@ class WindowManager:
         gc.collect()
         self.dirty = True
 
+    def drop(self, win):
+        """Close a window whose app stopped answering, without asking it anything."""
+        if win in self.windows:
+            self.windows.remove(win)
+        self.toast("error: %s no respondía y se cerró" % win.title)
+        win.app = win.surf = win.shadow = None
+        self.drag = None
+        self.dirty = True
+
     def minimize(self, win):
         if win.minimized:
             return
@@ -341,6 +351,7 @@ class WindowManager:
             self.error(e)
 
     def run_fullscreen(self, path):
+        watch.pause()
         display = pygame.display
         saved = (display.quit, pygame.quit, display.set_mode)
         display.quit = pygame.quit = lambda: None
@@ -473,7 +484,8 @@ class WindowManager:
                 continue
             if win.dirty:
                 try:
-                    win.app.draw(win.surf)
+                    with watch(win):
+                        win.app.draw(win.surf)
                 except Exception as e:
                     win.surf.fill(T.WIN_BG)
                     ui.text(win.surf, "draw failed: %r" % e, 10, 10, T.RED)
@@ -513,7 +525,8 @@ class WindowManager:
         scr = self.screen
         for win in wins:
             try:
-                win.app.draw(win.surf)
+                with watch(win):
+                    win.app.draw(win.surf)
             except Exception as e:
                 win.surf.fill(T.WIN_BG)
                 ui.text(win.surf, "draw failed: %r" % e, 10, 10, T.RED)
@@ -1014,9 +1027,10 @@ class WindowManager:
             ox, oy = win.client_origin()
             pos = (ev.pos[0] - ox, ev.pos[1] - oy)
         try:
-            if win.app.event(ev, pos):
-                win.dirty = True
-                self.dirty = True
+            with watch(win):
+                if win.app.event(ev, pos):
+                    win.dirty = True
+                    self.dirty = True
         except Exception as e:
             self.error(e)
 
@@ -1225,7 +1239,19 @@ class WindowManager:
         self.dirty = True
 
     # ---- the loop ----
+    def close_apps(self):
+        """Power off or restart: let every app save."""
+        for win in list(self.windows):
+            try:
+                with watch(win):
+                    win.app.close()
+            except Exception as e:
+                self.error(e)
+
     def run(self):
+        from kernel import acpi
+        acpi.shutdown_hooks.append(self.close_apps)
+        watch.start(self)
         for item in START:
             self.launch(item[0], *item[1:])
         START.clear()
@@ -1285,10 +1311,15 @@ class WindowManager:
                 break
             for win in list(self.windows):
                 try:
-                    if win.app and win.app.tick(now):
-                        win.dirty = True
+                    if win.app:
+                        with watch(win):
+                            if win.app.tick(now):
+                                win.dirty = True
                 except Exception as e:
                     self.error(e)
+                    win.tick_errors = getattr(win, "tick_errors", 0) + 1
+                    if win.tick_errors == 5 and win.app:      # failing every frame: stop asking
+                        win.app.tick = lambda now: False
 
             # Expire finished animations
             if self.anims:
@@ -1353,6 +1384,8 @@ class WindowManager:
             active = (time.ticks_diff(now, drew_at) < 450 or self.drag or self.anims or self._dock_anim)
             self.clock.tick(60 if active else 18)
 
+        watch.stop()
+        acpi.shutdown_hooks.remove(self.close_apps)
         for win in list(self.windows):
             try:
                 win.app.close()
