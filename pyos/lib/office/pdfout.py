@@ -136,7 +136,8 @@ def save(pars, tables, title="Documento"):
                     scale = max(60, min(140, 100 * want / real)) if real else 100
                     sheets[k].extend(b"BT /F%d %.2f Tf %s rg %.1f Tz %.2f %.2f Td "
                                      % (index + 1, size, _color(color), scale, x, height - base) +
-                                     _string(s) + b" Tj ET\n")
+                                     # the space after it does not show, but copying the text needs it
+                                     _string(s + " " if len(s) < len(f[2]) else s) + b" Tj ET\n")
                 if f[3][U] or f[3][LINK]:
                     rect(k, x, base + 1.5, f[4], max(0.6, size / 18), color)
                 if f[3][S]:

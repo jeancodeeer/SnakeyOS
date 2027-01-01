@@ -85,8 +85,9 @@ def main():
         time.sleep(1)
         ca = (d / "ca.pem").read_text()
         other = (d / "other.pem").read_text()
-        m = T.Machine(make_disk(ROOT / "build" / "test-disk.img"))
-        try:
+        m = None
+        try:                                    # from here on, the servers are always closed
+            m = T.Machine(make_disk(ROOT / "build" / "test-disk.img"))
             m.until(T.PROMPT, 90)
             m.cmd("exec(%r)" % GUEST, 20)
             m.cmd("CA = %r; OTHER = %r" % (ca, other), 20)
@@ -100,7 +101,8 @@ def main():
             out = m.cmd("print(get(9443, OTHER))", 180)
             check("a certificate from a CA we do not trust is refused", "error" in out and "verif" in out.lower(), out[-300:])
         finally:
-            m.close()
+            if m:
+                m.close()
             for p in procs:
                 p.kill()
     print("%d/%d passed" % (sum(T.CHECKS), len(T.CHECKS)))
