@@ -2,14 +2,10 @@
 # mouse drivers hand their input here (instead of typing at the console).
 #
 # There is no window to close: Ctrl+Q posts QUIT. Ctrl+C still raises
-# KeyboardInterrupt in the program, as it does in a terminal.
+# KeyboardInterrupt in the program, as it does in a terminal, unless the
+# program is a desktop and sets `interrupt = False`: then it is a key.
 from pygame import constants as C
 
-_queue = []
-_blocked = set()
-_attached = False
-_next_custom = C.USEREVENT + 1
-MAX = 256
 
 
 class Event:
