@@ -26,6 +26,7 @@ COLORS = {
     "lupa": ((40, 170, 200), (20, 120, 160)), "tareas": ((90, 200, 140), (50, 160, 100)),
     "pywin": ((30, 60, 120), (20, 36, 80)), "exe": ((90, 130, 200), (50, 90, 170)),
     "cubo": ((30, 30, 50), (10, 10, 20)),
+    "dosmil": ((242, 190, 70), (232, 150, 50)),
 }
 
 
@@ -232,6 +233,11 @@ def icon(name, size=48, label=None):
         from desktop import ui as _ui
         img = _ui.font(24 if size >= 40 else 13, True).render("♥", True, (210, 40, 50))
         s.blit(img, (int(29 * u) - img.get_width() // 2, int(14 * u)))
+    elif name == "dosmil":
+        d.rect(s, W, R(8, 14, 32, 20), 0, max(1, int(4 * u)))
+        from desktop import ui as _ui
+        img = _ui.font(13 if size >= 40 else 8, True).render("2048" if size >= 40 else "2", True, (190, 110, 20))
+        s.blit(img, ((size - img.get_width()) // 2, int(24 * u) - img.get_height() // 2))
     elif name == "calendario":
         d.rect(s, (236, 84, 76), R(8, 8, 32, 10), 0, max(1, int(3 * u)))
         from desktop import ui as _ui

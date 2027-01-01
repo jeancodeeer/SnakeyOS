@@ -8,7 +8,7 @@ CATEGORIES = (
     ("Creatividad", ("editor", "images", "paint", "music", "videos", "jeancode")),
     ("Utilidades", ("calc", "browser", "pywin", "bloc", "escritor", "hoja", "presentaciones", "calendario",
                     "notas", "tareas", "recortes", "caracteres", "lupa", "teclado")),
-    ("Juegos", ("snake", "blocks", "mines", "solitario", "espacio", "pelota", "cubo")),
+    ("Juegos", ("snake", "blocks", "mines", "solitario", "dosmil", "espacio", "pelota", "cubo")),
 )
 
 

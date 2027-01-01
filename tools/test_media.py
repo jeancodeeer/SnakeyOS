@@ -96,8 +96,21 @@ def song_tags():
     check("tags: MP4", got[1] == {"title": "Río", "artist": "Ana"}, got[1])
 
 
+def game_2048():
+    """How 2048's rows slide, on the host (no screen needed)."""
+    source = (ROOT / "pyos" / "apps" / "dosmil.py").read_text(encoding="utf-8")
+    ns = {}
+    exec(source[source.index("def slide"):source.index("class App")], ns)
+    slide, move = ns["slide"], ns["move"]
+    check("2048: equal tiles join once", slide([2, 2, 2, 2]) == ([4, 4, 0, 0], 8)
+          and slide([4, 0, 4, 8]) == ([8, 8, 0, 0], 8))
+    board = [2, 0, 0, 0, 2, 0, 0, 0] + [0] * 8
+    check("2048: moving down and right", move(board, 3)[0][12] == 4 and move(board, 1)[0][3] == 2)
+
+
 def main():
     calculator()
+    game_2048()
     song_tags()
     if not shutil.which("ffmpeg") or not shutil.which("mcopy"):
         print("needs ffmpeg and mtools")
