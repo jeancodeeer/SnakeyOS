@@ -32,7 +32,7 @@ ARGUMENTS
 
 STRUCTURES
     s = abi.struct(p, "cbSize:u32 hwnd:ptr message:u32 wParam:ptr lParam:ptr time:u32 x:i32 y:i32")
-    s.size, s.hwnd (offset of the field), with Windows' natural alignment for p.ptr.
+    s.total (= s.size unless a field has that name), s.hwnd (offset of the field), with Windows' natural alignment for p.ptr.
     Types: u8 u16 u32 i32 u64 ptr, and name:u16[260] for arrays; name:24 for 24 raw bytes.
 
 CALLBACKS AND VTABLES
@@ -72,7 +72,9 @@ def struct(p, spec):
             setattr(s, name, at)
             at += size * count
             biggest = max(biggest, align)
-        s.size = (at + biggest - 1) // biggest * biggest
+        s.total = (at + biggest - 1) // biggest * biggest
+        if not hasattr(s, "size"):          # a field called `size` keeps its offset
+            s.size = s.total
     return s
 
 

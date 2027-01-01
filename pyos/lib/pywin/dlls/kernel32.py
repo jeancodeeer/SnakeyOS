@@ -1,6 +1,6 @@
 # kernel32.dll: processes, memory, files, the console, time.
 import time
-from pywin import mem, seh
+from pywin import abi, mem, seh
 from pywin.dlls import Dll
 
 dll = Dll("kernel32")
@@ -165,7 +165,7 @@ def _module(p, name, load):
     for h, n in p.modules.items():
         if n == base:
             return h
-    h = 0x7FF000000000 + len(p.modules) * 0x100000      # a handle, never read as memory
+    h = (0x7FF000000000 if p.ptr == 8 else 0x6FF00000) + len(p.modules) * 0x10000      # a handle, never read as memory
     p.modules[h] = base
     return h
 
@@ -290,8 +290,9 @@ def LockResource(p, data):
 
 @dll(1)
 def GetStartupInfoA(p, info):
-    mem.zero(info, 104)
-    mem.put32(info, 104)
+    size = 104 if p.ptr == 8 else 68            # sizeof(STARTUPINFO)
+    mem.zero(info, size)
+    mem.put32(info, size)
 
 
 dll.alias("GetStartupInfoW", "GetStartupInfoA")
@@ -346,12 +347,15 @@ dll.alias("GetVersionExW", "GetVersionExA")
 
 @dll(1)
 def GetSystemInfo(p, info):
-    mem.zero(info, 48)
-    mem.put32(info + 4, 4096)                    # page size
-    mem.put64(info + 8, 0x10000)
-    mem.put64(info + 16, 0x7FFFFFFEFFFF)
-    mem.put32(info + 32, 1)                      # processors
-    mem.put32(info + 40, 0x10000)                # allocation granularity
+    s = abi.struct(p, "arch:u32 page:u32 low:ptr high:ptr mask:ptr cpus:u32 type:u32 grain:u32 level:u32")
+    mem.zero(info, s.total)
+    mem.put16(info + s.arch, 9 if p.ptr == 8 else 0)
+    mem.put32(info + s.page, 4096)
+    p.putp(info + s.low, 0x10000)
+    p.putp(info + s.high, 0x7FFFFFFEFFFF if p.ptr == 8 else 0x7FFEFFFF)
+    p.putp(info + s.mask, 1)
+    mem.put32(info + s.cpus, 1)
+    mem.put32(info + s.grain, 0x10000)
 
 
 dll.alias("GetNativeSystemInfo", "GetSystemInfo")
@@ -505,16 +509,17 @@ def VirtualProtect(p, addr, size, new, old):
 
 @dll(3)
 def VirtualQuery(p, addr, info, size):
-    mem.zero(info, 48)
+    s = abi.struct(p, "base:ptr alloc:ptr aprot:u32 size:ptr state:u32 prot:u32 type:u32")
+    mem.zero(info, s.total)
     page = addr & ~4095
-    mem.put64(info, page)                        # BaseAddress
-    mem.put64(info + 8, page)                    # AllocationBase
-    mem.put32(info + 16, 0x40)                   # AllocationProtect
-    mem.put64(info + 24, 4096)                   # RegionSize
-    mem.put32(info + 32, 0x1000)                 # State: MEM_COMMIT
-    mem.put32(info + 36, 0x40)                   # Protect
-    mem.put32(info + 40, 0x20000)                # Type: MEM_PRIVATE
-    return 48
+    p.putp(info + s.base, page)                  # BaseAddress
+    p.putp(info + s.alloc, page)                 # AllocationBase
+    mem.put32(info + s.aprot, 0x40)
+    p.putp(info + s.size, 4096)                  # RegionSize (the struct's field)
+    mem.put32(info + s.state, 0x1000)            # MEM_COMMIT
+    mem.put32(info + s.prot, 0x40)
+    mem.put32(info + s.type, 0x20000)            # MEM_PRIVATE
+    return s.total
 
 
 @dll(2)
@@ -655,7 +660,7 @@ def WaitForSingleObjectEx(p, h, ms, alertable):
 
 @dll(4)
 def WaitForMultipleObjects(p, n, handles, all_of, ms):
-    objs = [p.handles.get(mem.u64(handles + 8 * k)) for k in range(n)]
+    objs = [p.handles.get(p.getp(handles + p.ptr * k)) for k in range(n)]
     if None in objs:
         return WAIT_FAILED
     return _wait(p, objs, bool(all_of), ms & 0xFFFFFFFF)
@@ -1021,7 +1026,7 @@ def GetTickCount(p):
     return (time.ticks_ms() - _start + 1000) & 0xFFFFFFFF
 
 
-@dll(0)
+@dll(0, x86=":q")
 def GetTickCount64(p):
     return time.ticks_ms() - _start + 1000
 
@@ -1297,7 +1302,7 @@ def SetFilePointer(p, h, low, high, method):
     return obj.seek(_i32(low), method) if isinstance(obj, HostFile) else 0
 
 
-@dll(4)
+@dll(4, x86="wqww")
 def SetFilePointerEx(p, h, distance, out, method):
     obj = _obj(p, h)
     pos = obj.seek(distance, method) if isinstance(obj, HostFile) else 0
