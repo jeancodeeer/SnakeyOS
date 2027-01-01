@@ -505,7 +505,7 @@ def FormatMessageW(p, flags, source, msg_id, lang, buf, size, args):
 @dll(3)
 def ExpandEnvironmentStringsW(p, src, dst, size):
     from pywin import winpaths
-    text = winpaths.expand(mem.wstr(src) or "")
+    text = winpaths.expand(mem.wstr(src) or "", p.environment())
     if size > len(text):
         mem.put_wstr(dst, text)
     return len(text) + 1
@@ -514,7 +514,7 @@ def ExpandEnvironmentStringsW(p, src, dst, size):
 @dll(3)
 def ExpandEnvironmentStringsA(p, src, dst, size):
     from pywin import winpaths
-    text = winpaths.expand(mem.cstr(src) or "")
+    text = winpaths.expand(mem.cstr(src) or "", p.environment())
     if size > len(text):
         mem.put_cstr(dst, text)
     return len(text) + 1
@@ -522,8 +522,7 @@ def ExpandEnvironmentStringsA(p, src, dst, size):
 
 @dll(3)
 def GetEnvironmentVariableW(p, name, buf, size):
-    from pywin import winpaths
-    value = winpaths.environment().get((mem.wstr(name) or "").upper())
+    value = p.environment().get((mem.wstr(name) or "").upper())
     if value is None:
         p.last_error = 203                                  # ERROR_ENVVAR_NOT_FOUND
         return 0

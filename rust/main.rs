@@ -11,6 +11,8 @@
 #[cfg(target_arch = "aarch64")] #[path = "arm64/cpu.rs"] mod cpu;
 #[cfg(target_arch = "aarch64")] #[path = "arm64/interrupts.rs"] mod interrupts;
 mod aes;
+#[cfg(target_arch = "x86_64")]
+mod guest;
 mod kmod;
 mod port;
 mod py;

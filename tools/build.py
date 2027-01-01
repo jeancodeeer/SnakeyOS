@@ -62,7 +62,7 @@ def build_vm():
 
 def build_kernel():
     run(["cargo", "build", "--release"], cwd=ROOT)
-    elf = ROOT / "target" / "x86_64-unknown-none" / "release" / "pykernel"
+    elf = ROOT / "target" / "x86_64-unknown-linux-gnu" / "release" / "pykernel"
     sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
     objcopy = next(iter(sysroot.glob("lib/rustlib/*/bin/rust-objcopy*")), None) or shutil.which("llvm-objcopy")
     if not objcopy:

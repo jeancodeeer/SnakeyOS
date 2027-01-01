@@ -136,7 +136,7 @@ PyKernel knows nothing about SnakeyOS: at boot it runs `/etc/init.d/*.py`, and [
 
 ## 07 — BUILD IT YOURSELF
 
-You need Python 3, Rust (`rustup target add x86_64-unknown-none`, `rustup component add llvm-tools`), gcc and make for the MicroPython VM, QEMU to run it, and `grub-pc-bin xorriso mtools` for the ISO. For ARM64 you also need `rustup target add aarch64-unknown-none aarch64-unknown-uefi` and `gcc-aarch64-linux-gnu`.
+You need Python 3, Rust (`rustup target add x86_64-unknown-linux-gnu`, `rustup component add llvm-tools`), gcc and make for the MicroPython VM, QEMU to run it, and `grub-pc-bin xorriso mtools` for the ISO. For ARM64 you also need `rustup target add aarch64-unknown-none aarch64-unknown-uefi` and `gcc-aarch64-linux-gnu`.
 
 ```bash
 git clone --recursive https://github.com/jeancodeeer/SnakeyOS

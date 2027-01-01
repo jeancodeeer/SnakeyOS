@@ -17,7 +17,8 @@ class Heap:
     exact size: no searching. Bigger blocks come from the free list, sorted
     by address, where neighbours are joined again."""
 
-    def __init__(self):
+    def __init__(self, on_arena=None):
+        self.on_arena = on_arena      # gives the program access to new memory
         self.free_list = []         # [(address, size)], sorted by address
         self.bins = {}              # size -> [addresses of free blocks of that size]
         self.used = {}              # address -> size
@@ -29,6 +30,8 @@ class Heap:
         if base is None:
             raise MemoryError("PyWin: out of memory")
         self.arenas.append((base, pages))
+        if self.on_arena:
+            self.on_arena(base, pages * 4096)
         self._release(base, pages * 4096)
 
     def alloc(self, size, zero=True):

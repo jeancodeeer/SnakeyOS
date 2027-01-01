@@ -40,7 +40,9 @@ pub fn init() {
         for (v, gate) in idt.iter_mut().enumerate() {
             let h = isr_stub_table[v];
             *gate = Gate {
-                off_lo: h as u16, sel: 0x08, ist: 0, attr: 0x8E,
+                off_lo: h as u16, sel: 0x08, ist: if matches!(v, 2 | 8 | 18) { 2 } else { 1 },
+                // a guest (ring 3) may raise int3 and the PyWin call vector only
+                attr: if v == 3 || v == crate::guest::VECTOR_CALL { 0xEE } else { 0x8E },
                 off_mid: (h >> 16) as u16, off_hi: (h >> 32) as u32, zero: 0,
             };
         }
@@ -146,6 +148,11 @@ pub fn rk_irq_fifo_lost() -> u64 { FIFO_LOST.load(Relaxed) }
 extern "C" fn rust_isr(f: &mut Frame) {
     let v = f.vector as usize & 0xFF;
     COUNT[v].fetch_add(1, Relaxed);
+    let user = f.cs & 3 == 3;
+    if user && (v == crate::guest::VECTOR_CALL || (v < 32 && !matches!(v, 2 | 8 | 18))) {
+        let cr2 = unsafe { cpu::rk_read_cr(2) };
+        return unsafe { crate::guest::trap(f, cr2) };
+    }
     if v < 32 && !matches!(v, 1 | 2 | 3) {
         return fault(f);
     }
@@ -161,6 +168,9 @@ extern "C" fn rust_isr(f: &mut Frame) {
     }
     if v >= 32 {
         unsafe { crate::sched::on_interrupt(v as u32) };
+    }
+    if user {
+        unsafe { crate::guest::resume(f) };
     }
 }
 

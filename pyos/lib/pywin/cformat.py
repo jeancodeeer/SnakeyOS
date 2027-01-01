@@ -59,8 +59,10 @@ def _signed(v, bits):
     return v - (1 << bits) if v >> (bits - 1) else v
 
 
-def _bits(size):
-    if size in ("ll", "I64", "q", "j", "z", "t", "I", "L"):
+def _bits(size, ptr=8):
+    if size in ("z", "t", "I"):
+        return ptr * 8
+    if size in ("ll", "I64", "q", "j", "L"):
         return 64
     if size == "hh":
         return 8
@@ -73,21 +75,23 @@ def _one(conv, flags, width, prec, size, args):
     if conv == "%":
         return "%"
     if conv in "di":
-        v = _signed(args.int(), _bits(size))
+        bits = _bits(size, args.p.ptr)
+        v = _signed(args.int(bits), bits)
         body = str(abs(v))
         if prec is not None:
             body = "0" * (prec - len(body)) + body
         return _pad(body, "-" if v < 0 else "+" if "+" in flags else " " if " " in flags else "",
                     flags, width, prec is None)
     if conv in "uxXo":
-        v = args.int() & ((1 << _bits(size)) - 1)
+        bits = _bits(size, args.p.ptr)
+        v = args.int(bits) & ((1 << bits) - 1)
         body = {"u": "%d", "x": "%x", "X": "%X", "o": "%o"}[conv] % v
         if prec is not None:
             body = "0" * (prec - len(body)) + body
         prefix = ("0x" if conv == "x" else "0X" if conv == "X" else "0") if "#" in flags and v else ""
         return _pad(body, prefix, flags, width, prec is None)
     if conv == "p":
-        return _pad("%016X" % args.int(), "", flags, width, False)
+        return _pad("%0*X" % (args.p.ptr * 2, args.int()), "", flags, width, False)
     if conv in _FLOAT:
         v = args.double()
         p = 6 if prec is None else prec
@@ -134,22 +138,15 @@ class Args:
     = the index of the first one), or from a va_list pointer."""
 
     def __init__(self, p, first=None, va_list=None):
-        self.p, self.i, self.va = p, first, va_list
+        self.p = p
+        self.src = p.va(va_list) if va_list is not None else p.varargs(first)
 
-    def int(self):
-        if self.va is not None:
-            v = mem.u64(self.va)
-            self.va += 8
-            return v
-        v = self.p.arg(self.i)
-        self.i += 1
-        return v
+    def int(self, bits=None):
+        return self.src.int(bits)
 
     def double(self):
-        return struct.unpack("<d", struct.pack("<Q", self.int()))[0]
+        return self.src.double()
 
-
-# ---- scanf ----
 
 def scanf(fmt, text, store):
     """Match text against fmt. store(conv, size, value) writes each value."""
