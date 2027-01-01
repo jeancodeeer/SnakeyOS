@@ -129,8 +129,10 @@ class Popover:
             return True
         if ev.type == pygame.MOUSEBUTTONDOWN:
             if not self.rect.collidepoint(ev.pos):
+                if ev.button in (4, 5):
+                    return True                      # the wheel outside does not close it
                 self.close()
-                return ev.button in (4, 5)           # the click that closes it also does its work outside
+                return False                         # the click also does its work outside
             if ev.button in (4, 5):
                 self.wheel(-1 if ev.button == 4 else 1, ev.pos)
             elif ev.button == 1:

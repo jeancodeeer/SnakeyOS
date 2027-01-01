@@ -41,7 +41,7 @@ SHORTCUTS = (
 
 class Help(Popover):
     def __init__(self, wm):
-        w, h = 720, 400
+        w, h = 760, 400
         Popover.__init__(self, wm, ((T.SCREEN[0] - w) // 2, (T.SCREEN[1] - h) // 2, w, h))
 
     def paint(self, scr):
@@ -49,13 +49,13 @@ class Help(Popover):
         ui.text(scr, "Atajos de teclado", r.x + 24, r.y + 18, T.TEXT, ui.font(17, bold=True))
         f, fb = ui.font(12), ui.font(13, bold=True)
         for col, groups in enumerate((SHORTCUTS[:2], SHORTCUTS[2:])):
-            x, y = r.x + 24 + col * 350, r.y + 56
+            x, y = r.x + 24 + col * 368, r.y + 56
             for title, rows in groups:
                 ui.text(scr, title, x, y, T.ACCENT if T.mode != "oscuro" else T.TEXT, fb)
                 y += 24
                 for keys, what in rows:
                     ui.text(scr, keys, x, y, T.TEXT, f, 170)
-                    ui.text(scr, what, x + 176, y, T.MUTED, f, 162)
+                    ui.text(scr, what, x + 174, y, T.MUTED, f, 186)
                     y += 21
                 y += 12
 
@@ -107,6 +107,7 @@ class Shell:
         self.toggle(lambda: Calendar(self.wm), "calendar")
 
     def open_notes(self):
+        self.wm.notice = ("", 0, 0)
         self.toggle(lambda: notifications.Panel(self.wm), "notes")
 
     def open_overview(self):
@@ -354,6 +355,8 @@ class Shell:
         """True when the shell used the event."""
         wm = self.wm
         kind = ev.type
+        if kind == pygame.MOUSEWHEEL:
+            return True                  # the desktop's apps scroll with buttons 4 and 5
         if kind == pygame.KEYUP:
             if ev.key in SUPER:
                 tap, self.tap = self.tap, False
@@ -373,7 +376,7 @@ class Shell:
             return False
         if self.pop:
             pop = self.pop
-            if kind == pygame.MOUSEBUTTONDOWN and ev.pos[1] < T.TOP_H and not pop.rect.collidepoint(ev.pos):
+            if kind == pygame.MOUSEBUTTONDOWN and ev.button not in (4, 5) and ev.pos[1] < T.TOP_H and not pop.rect.collidepoint(ev.pos):
                 before = pop.kind
                 self.pop = None
                 wm.dirty = True

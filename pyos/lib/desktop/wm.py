@@ -426,6 +426,8 @@ class WindowManager:
     def toast(self, s, title="", app=None, action=None):
         note = self.shell.center.add(s, title, app, action)
         self.dirty = True
+        if getattr(self.shell.pop, "kind", None) == "notes":
+            return                       # the list itself shows it
         if _setting("notificaciones") is False and not note.error:
             return
         now = time.ticks_ms()
@@ -780,7 +782,7 @@ class WindowManager:
                 pygame.draw.circle(scr, dot_col, (r.centerx, panel.bottom - 6), 2)
 
         self._dock_anim = animating
-        if hovered:
+        if hovered and not (self.menu or self.shell.pop):
             label = apps.label(hovered[0])
             f = ui.font(13, bold=True)
             w = ui.width(label, f) + 22
@@ -1114,9 +1116,11 @@ class WindowManager:
                 if update.config().get("auto_install"):
                     m, package = update.download(info)
                     update.install(m, package)
-                    self.later(lambda: self.toast("SnakeyOS %s instalado: reinicia para terminar" % m["version"]))
+                    self.later(lambda: self.toast("SnakeyOS %s instalado: reinicia para terminar" % m["version"],
+                                                  action=lambda: self.launch("updates")))
                 else:
-                    self.later(lambda: self.toast("Hay una actualizacion: SnakeyOS %s (abre Actualizaciones)" % info["version"]))
+                    self.later(lambda: self.toast("Hay una actualización: SnakeyOS %s" % info["version"],
+                                                  action=lambda: self.launch("updates")))
             except Exception:
                 pass
         _thread.start_new_thread(work, ())

@@ -96,7 +96,7 @@ class Panel(Popover):
         pygame.draw.line(scr, T.DIVIDER, (r.x + 1, y), (r.right - 2, y))
         ui.text(scr, "No molestar", r.x + 18, bottom + 16, T.TEXT, f)
         quiet = c.quiet()
-        ui.text(scr, "los avisos solo llegan a esta lista" if quiet else "los avisos aparecen en pantalla",
+        ui.text(scr, "solo en esta lista" if quiet else "también en pantalla",
                 r.x + 108, bottom + 16, T.MUTED, f, r.w - 190)
         self.switch(scr, r.right - 60, bottom + 13, quiet, lambda: c.set_quiet(not quiet))
         pygame.draw.line(scr, T.DIVIDER, (r.x + 1, bottom), (r.right - 2, bottom))

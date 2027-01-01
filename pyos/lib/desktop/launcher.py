@@ -207,7 +207,7 @@ class Launcher(Popover):
                 continue
             found.append((rank, label, row))
         found.sort(key=lambda f: (f[0], f[1]))
-        out = [f[2] for f in found]
+        out = [f[2] for f in found if f[0] < 2]
         if len(q) > 1:
             from desktop.apps import settings as page
             for start, words in PAGES:
@@ -216,10 +216,13 @@ class Launcher(Popover):
                         if s.startswith(start):
                             out.append(("ajustes:" + s, s, "Ajustes", "settings",
                                         lambda s=s: self.wm.launch("settings", s)))
+            out += [f[2] for f in found if f[0] == 2]           # what only the description matches
             if self.files is None:
                 self.files = index_files()
             hits = [(p, d) for p, d in self.files if q in plain(p.rsplit("/", 1)[-1])]
             out += [self.file_row(p, d) for p, d in hits[:12]]
+        else:
+            out += [f[2] for f in found if f[0] == 2]
         return out
 
     def changed(self):
