@@ -82,8 +82,14 @@ def _subclassed(p, w, msg, wparam, lparam, depth=0):
     chain = w.extra.get("subclasses", [])
     if depth < len(chain):
         proc, ident, data = chain[depth]
+        outer = w.extra.get("subclass_depth", 0)
         w.extra["subclass_depth"] = depth + 1
-        return p.call(proc, w.handle, msg, wparam, lparam, ident, data)
+        try:
+            return p.call(proc, w.handle, msg, wparam, lparam, ident, data)
+        finally:
+            # a message sent from inside the chain walks it again: the outer
+            # walk must find its own place afterwards, or it repeats itself
+            w.extra["subclass_depth"] = outer
     base = w.extra.get("subclass_base")
     if callable(base):
         return base(p, w, msg, wparam, lparam)
@@ -95,11 +101,7 @@ def DefSubclassProc(p, hwnd, msg, wparam, lparam):
     w = _wnd(p, hwnd)
     if w is None:
         return 0
-    depth = w.extra.get("subclass_depth", 0)
-    try:
-        return _subclassed(p, w, msg, wparam, lparam, depth)
-    finally:
-        w.extra["subclass_depth"] = depth
+    return _subclassed(p, w, msg, wparam, lparam, w.extra.get("subclass_depth", 0))
 
 
 @dll(3)

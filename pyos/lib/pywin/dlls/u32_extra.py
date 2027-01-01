@@ -789,7 +789,8 @@ def GetSystemMetricsForDpi(p, n, dpi):
 
 @dll(1)
 def GetKeyboardState(p, out):
-    keys = getattr(p.ui, "keys_down", set())
+    from pywin.dlls import user32
+    keys = user32.state(p).keys
     data = bytearray(256)
     for vk in keys:
         if 0 <= vk < 256:
@@ -1031,6 +1032,9 @@ def SetMenuItemBitmaps(p, h, pos, flags, unchecked, checked):
 @dll(2)
 def CreateAcceleratorTableW(p, entries, n):
     return p.new_handle(mem.read(entries, 6 * n) if n > 0 else b"")
+
+
+dll.alias("CreateAcceleratorTableA", "CreateAcceleratorTableW")
 
 
 @dll(1)
