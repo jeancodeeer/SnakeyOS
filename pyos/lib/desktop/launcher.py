@@ -137,7 +137,7 @@ class Launcher:
         for title, pr in panels:
             if pr.bottom > r.bottom - 36:
                 pr = pygame.Rect(pr.x, pr.y, pr.w, max(40, r.bottom - 36 - pr.y))
-            scr.blit(glass.backdrop(wall, pr, 22, 95, 10), pr.topleft)
+            scr.blit(glass.backdrop(wall, pr, 22, 150, 10, (18, 28, 52, 150)), pr.topleft)
             ui.text(scr, title, pr.x + 20, pr.y + 10, ink, ui.font(17, bold=True))
         lf = ui.font(13)
         for idx, (name, label, cell) in enumerate(cells):

@@ -918,7 +918,7 @@ class WindowManager:
         if not s or time.ticks_diff(until, now) < 0:
             return
         f = ui.font(13, bold=True)
-        w = min(460, ui.width(s, f) + 36)
+        w = min(460, ui.width(s, f) + 44)
         slide = min(1.0, time.ticks_diff(now, started) / 140.0) if self._anims_on() else 1.0
         ease = 1.0 - (1.0 - slide) ** 3
         x = int(T.SCREEN[0] - (w + 14) * ease)

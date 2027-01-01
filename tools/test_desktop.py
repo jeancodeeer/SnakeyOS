@@ -164,6 +164,9 @@ def main():
         out = m.cmd("from desktop import apps; apps.install('/apps/pelota.py'.replace('pelota', 'notas')) and 0; "
                     "sorted(apps.app_files())")
         check(".py apps: found in /apps and installed into /disk/apps", "'notas'" in out and "'hoja'" in out, out)
+        out = m.cmd("from desktop import ui, wallpapers; f = ui.Field((0, 0, 100, 20), 'hola'); f.select(0, 2); "
+                    "f.insert('x'); f.text, len(wallpapers.names()), wallpapers.paint(4, (160, 100)).get_size()")
+        check("look: a field replaces its selection, wallpapers are painted", "('xla', 10, (160, 100))" in out, out)
         out = m.cmd("from kernel import video; video.current is None")
         check("leaving the desktop returns to the text console", "True" in out, out)
     except TimeoutError as e:
