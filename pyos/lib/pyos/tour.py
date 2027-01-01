@@ -160,7 +160,7 @@ def music(r):
 
 @step("Imágenes: BMP, PNG, JPEG y GIF")
 def images(r):
-    w = _open(r, "images", "Imagenes")
+    w = _open(r, "images", "Imágenes")
     r.wait(3000)
     r.press("right")
     r.wait(2000)
