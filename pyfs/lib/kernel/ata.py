@@ -420,19 +420,59 @@ def find_disk():
     raise first_error
 
 
+def find_installed():
+    """(disk, its SnakeyOS partition) when the system is installed on some disk."""
+    from kernel import disktool
+    for dev in disktool.disks():
+        try:
+            for _, kind, start, count in disktool.partitions(dev):
+                if kind in disktool.FAT_TYPES and disktool.FAT_TYPES[kind].startswith("FAT"):
+                    part = disktool.Partition(dev, start, count)
+                    try:
+                        vfs.VfsFat(part).stat("/boot/pyfs.img")
+                        return dev, part
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return None
+
+
+def blank(dev):
+    """Is there nothing at all on this disk? An empty first sector is not enough:
+    ext4, btrfs, LVM, RAID... leave it empty and start further in, and GPT and RAID
+    keep a copy at the end. So: the first 2 MiB, the last 1 MiB, and samples between."""
+    buf = bytearray(64 * SECTOR)
+    zero = bytes(64 * SECTOR)
+    last = max(0, dev.sectors - 64)
+    spots = list(range(0, min(4096, last + 1), 64)) + list(range(max(0, last - 1984), last + 1, 64))
+    spots += [last * k // 32 for k in range(1, 32)]
+    for n in spots:
+        dev.readblocks(n, buf)
+        if buf != zero:
+            return False
+    return True
+
+
 def mount(path="/disk"):
     """Attach the first IDE disk at `path`. A completely blank disk is
     formatted; one holding unknown data is left untouched."""
+    from kernel.arch import ARM
     global disk, fs
+    own = None if ARM else find_installed()
+    if own:                                  # perhaps next to Windows: the right partition, not the first
+        disk, part = own
+        fs = LockedFS(vfs.VfsFat(part))
+        vfs.mount(fs, path)
+        _mark_running()
+        return disk
     disk = find_disk()
     try:
         fs = LockedFS(vfs.VfsFat(disk))
         vfs.mount(fs, path)
     except OSError:
         # an unformatted disk is only detected when mounting
-        first = bytearray(SECTOR)
-        disk.readblocks(0, first)
-        if any(first):
+        if not blank(disk):
             raise OSError("disk is not FAT; ata.format() would erase it")
         format(disk)
         fs = LockedFS(vfs.VfsFat(disk))

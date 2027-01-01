@@ -28,7 +28,7 @@ jobs:
         with:
           submodules: true                       # MicroPython 1.25 (vendor/micropython)
 
-      - name: Tools (GRUB and xorriso for the ISO, QEMU to try it)
+      - name: Tools (GRUB and xorriso for the ISO and the installer, QEMU to try it)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools \

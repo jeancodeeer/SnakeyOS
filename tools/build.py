@@ -85,4 +85,6 @@ if __name__ == "__main__":
     if "--fs" not in sys.argv:
         build_vm()
         build_kernel()
+        import mkinstall
+        mkinstall.make()
     build_fs()

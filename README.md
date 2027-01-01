@@ -68,10 +68,11 @@ Operating systems written in high-level languages exist (Singularity in C#, Redo
 **Honest limits**
 - **Speed.** It is Python (MicroPython) all the way. Pixel loops use viper (MicroPython's native code), but QEMU without KVM runs the 3D demo at a few frames per second.
 - **Hardware.** Tested in QEMU. Drivers exist for real devices (AHCI, NVMe, xHCI USB, e1000, RTL8139, virtio, AC'97), but SnakeyOS has not been tried on many real PCs.
-- **PyWin** runs 64-bit programs only. Threads are real but take turns. There is no DirectX, no Windows networking (`ws2_32`) and no dialog boxes from resources. A program that computes without calling Windows holds the desktop until it does.
+- **PyWin** is far from Wine. It runs 32 and 64-bit console programs, kept apart from the system's memory, and 64-bit programs with windows: Notepad++ opens and writes (it is slow to start). Windows of 32-bit programs do not work yet, many programs fail and installers are untested.
 - **No C of its own**: the kernel is Rust, everything above it is Python — the WebP, MP3, AAC and H.264 decoders too. Only MicroPython's VM and QuickJS (until the JavaScript engine in Python is done) are C.
 - **Python** is MicroPython 1.25, not CPython: C extensions (numpy…) do not load.
-- **The browser** draws HTML and CSS but does not run JavaScript.
+- **The browser** draws HTML and a good part of CSS and runs JavaScript with its own engine in Python. Big modern sites do not look right.
+- **The installer** can share a disk that has an MBR table. On GPT disks (most PCs with Windows 10 or 11) it can only use the whole disk, erasing everything. It has only been tested in virtual machines: back up your data first.
 
 ## 02 — QUICK START
 
@@ -79,7 +80,7 @@ Operating systems written in high-level languages exist (Singularity in C#, Redo
 |---|---|
 | **A PC, or QEMU** | Download `SnakeyOSx86.iso` from [Releases](https://github.com/jeancodeeer/SnakeyOS/releases/latest), then `qemu-system-x86_64 -m 768 -cdrom SnakeyOSx86.iso -nic user,model=virtio-net-pci -device AC97`. It boots straight into the desktop. |
 | **An ARM64 machine** (UEFI) | Download `SnakeyOSARM64.iso`. It runs on QEMU `virt` (`tools/run_arm64.sh`), ARM servers, and Raspberry Pi 4/5 with UEFI firmware. See the [1.2.0 notes](docs/releases/v1.2.0.md). |
-| **A USB stick** | Write the ISO with Rufus (DD mode), balenaEtcher or `dd`. On PCs, boot it in BIOS/CSM or UEFI mode; on ARM64, the firmware finds it through UEFI. |
+| **A USB stick** | Write the ISO with Rufus (DD mode), balenaEtcher or `dd`. On PCs, boot it in BIOS/CSM or UEFI mode; on ARM64, the firmware finds it through UEFI. On PCs the menu offers to **try SnakeyOS without installing** or to **install it**. |
 | **The source** | `python tools/build.py && python tools/run.py` (see [Build it yourself](#07--build-it-yourself)). |
 
 At the `>>>` prompt everything is Python. A few commands: `desktop`, `tour()`, `lsdrv`, `ifconfig`, `ping('10.0.2.2')`, `procs`, `ls('/apps')`, `pyos_autostart(True)` to boot straight into the desktop.

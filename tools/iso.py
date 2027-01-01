@@ -21,18 +21,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import mkfs  # noqa: E402
+import mkinstall  # noqa: E402
 from run import host_path, uses_wsl  # noqa: E402
 
-GRUB_CFG = """set timeout=2
-set timeout_style=hidden
+GRUB_CFG = """set timeout=10
+set timeout_style=menu
 set default=0
 menuentry "%s" {
     multiboot /boot/kernel.bin
     module /boot/pyfs.img
     boot
 }
-menuentry "%s (consola de texto)" {
+%smenuentry "%s (consola de texto)" {
     multiboot /boot/kernel.bin console
+    module /boot/pyfs.img
+    boot
+}
+"""
+
+INSTALL_ENTRY = """menuentry "Instalar SnakeyOS en este equipo" {
+    multiboot /boot/kernel.bin install
     module /boot/pyfs.img
     boot
 }
@@ -43,6 +51,7 @@ def build_iso() -> Path:
     kernel = ROOT / "build" / "kernel.bin"
     if not kernel.is_file():
         sys.exit("build/kernel.bin is missing: run  python tools/build.py")
+    has_installer = mkinstall.make()
     mkfs.pack(ROOT / "pyfs", ROOT / "build" / "pyfs.img")
     tree = ROOT / "build" / "iso"
     shutil.rmtree(tree, ignore_errors=True)
@@ -50,8 +59,9 @@ def build_iso() -> Path:
     shutil.copy(kernel, tree / "boot" / "kernel.bin")
     shutil.copy(ROOT / "build" / "pyfs.img", tree / "boot" / "pyfs.img")
     kernel_only = bool(os.environ.get("PYKERNEL_ONLY"))
-    title = "PyKernel" if kernel_only else "SnakeyOS (PyKernel)"
-    (tree / "boot" / "grub" / "grub.cfg").write_text(GRUB_CFG % (title, title), newline="\n")
+    title = "PyKernel" if kernel_only else "Probar SnakeyOS sin instalar"
+    (tree / "boot" / "grub" / "grub.cfg").write_text(GRUB_CFG % (
+        title, INSTALL_ENTRY if has_installer and not kernel_only else "", "PyKernel" if kernel_only else "SnakeyOS"), newline="\n")
     iso = ROOT / "build" / ("pykernel.iso" if kernel_only else "snakeyos.iso")
     cmd = ["grub-mkrescue", "-o", host_path(iso), host_path(tree)]
     if uses_wsl():

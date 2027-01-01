@@ -35,6 +35,9 @@ def main():
     try:
         from kernel import clock
         clock.start()                        # files written from here on get the right date
+        from kernel import cmdline
+        if cmdline.has("install"):           # the installer: no disk is touched until the person says so
+            raise OSError("instalador")
         disk = ata.mount("/disk")            # persistent storage
         sys.path.append("/disk/lib")
         from kernel import disktool

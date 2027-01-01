@@ -47,7 +47,7 @@ def partitions(disk):
     mbr = read_sector(disk, 0)
     if mbr[510:512] != b"\x55\xaa":
         return []
-    if mbr[0x36:0x3B] == b"FAT12" or mbr[0x36:0x3B] == b"FAT16" or mbr[0x52:0x57] == b"FAT32":
+    if mbr[0x36:0x39] == b"FAT" or mbr[0x52:0x55] == b"FAT":
         return []                                 # a FAT volume without a partition table
     out = []
     for i in range(4):

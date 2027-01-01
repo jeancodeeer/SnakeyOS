@@ -24,7 +24,12 @@ def menu_item(prefix):
             return True
 
 r.wait(2500)
-r.press("super"); r.wait(900); check("Super opens the menu", kind() == "apps")
+r.press("super")
+for _ in range(30):
+    if kind() == "apps":
+        break
+    r.wait(200)
+r.wait(600); check("Super opens the menu", kind() == "apps")
 r.type("calc", 80); r.wait(300); r.press("enter")
 for _ in range(50):                      # a busy machine draws the menu slowly
     if W.top():

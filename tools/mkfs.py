@@ -33,6 +33,11 @@ def pack(src: Path, out: Path, os_tree: Path = None) -> int:
         for p in tree.rglob("*"):
             if p.is_file() and "__pycache__" not in p.parts and p.name != "README.md":
                 entries[p.relative_to(tree).as_posix()] = p
+    # what the installer puts on a disk (tools/mkinstall.py), with the kernel of this build
+    extra, kernel = out.parent / "install", out.parent / "kernel.bin"
+    if extra.is_dir() and kernel.is_file() and not os.environ.get("PYKERNEL_ONLY"):
+        for p in list(extra.iterdir()) + [kernel]:
+            entries["share/install/" + p.name] = p
     blob = bytearray(b"PYFS" + struct.pack("<I", len(entries)))
     for rel in sorted(entries):
         p = entries[rel]

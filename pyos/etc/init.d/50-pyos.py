@@ -68,5 +68,5 @@ def pyos_autostart(on=True):
 
 log.info(pyos.banner(), echo=True)
 from kernel import cmdline
-if config.get("autostart", True) and not cmdline.has("console"):
+if (config.get("autostart", True) or cmdline.has("install")) and not cmdline.has("console"):
     desktop(boot=True)
