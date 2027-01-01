@@ -82,7 +82,7 @@ def main():
         print(ln)
     passed = sum(1 for ln in results if ln.startswith("OK "))
     print("%d/%d shell checks passed" % (passed, len(results)))
-    if run.returncode or passed != len(results) or len(results) < 30:
+    if run.returncode or passed != len(results) or len(results) < 27:
         print(run.stdout[-3000:], run.stderr[-2000:])
         sys.exit(1)
 

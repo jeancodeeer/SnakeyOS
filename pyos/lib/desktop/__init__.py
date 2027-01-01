@@ -1,7 +1,7 @@
 # The PyKernel desktop: windows, a dock and applications, in pygame.
 #
 #   desktop()        (a console command) or  import desktop; desktop.run()
-# Ctrl+Q leaves it and returns to the text console.
+# "Consola" in the application menu leaves it and returns to the text console.
 
 
 def run(boot=False):
@@ -34,7 +34,12 @@ def run(boot=False):
         from pyos import config
         if config.get("bienvenida", True):
             wm.START.append(("welcome",))
-    wm.WindowManager().run()
+    try:
+        wm.WindowManager().run()
+    finally:                                   # also when it fails: the console needs its Ctrl+C
+        import micropython
+        micropython.kbd_intr(3)
+        pygame.event.ctrl_c_is_key = False
 
 
 def more_memory(want):
