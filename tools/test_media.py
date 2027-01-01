@@ -68,8 +68,37 @@ def calculator():
           and E.fmt(E.convert(1, 0, 4, 1)) == "1.609344")
 
 
+def song_tags():
+    """ID3 and MP4 tags, on the host (files written here byte by byte)."""
+    sys.path.insert(0, str(ROOT / "pyos" / "lib" / "media"))
+    import struct
+    import tags
+
+    def frame(name, text):
+        body = b"\x01" + text.encode("utf-16")
+        return name + struct.pack(">I", len(body)) + b"\0\0" + body
+
+    def box(name, body):
+        return struct.pack(">I", len(body) + 8) + name + body
+
+    def item(name, value):
+        return box(name, box(b"data", b"\0\0\0\1\0\0\0\0" + value.encode()))
+    frames = frame(b"TIT2", "Canción") + frame(b"TPE1", "Peña") + frame(b"TRCK", "3/9")
+    size = bytes((len(frames) >> s) & 127 for s in (21, 14, 7, 0))
+    ilst = item(b"\xa9nam", "Río") + item(b"\xa9ART", "Ana")
+    m4a = box(b"ftyp", b"M4A ") + box(b"moov", box(b"udta", box(b"meta", b"\0\0\0\0" + box(b"ilst", ilst))))
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = Path(tmp) / "a.mp3", Path(tmp) / "b.m4a"
+        a.write_bytes(b"ID3\x03\0\0" + size + frames + bytes(200))
+        b.write_bytes(m4a)
+        got = tags.read(str(a)), tags.read(str(b))
+    check("tags: ID3v2", got[0] == {"title": "Canción", "artist": "Peña", "track": 3}, got[0])
+    check("tags: MP4", got[1] == {"title": "Río", "artist": "Ana"}, got[1])
+
+
 def main():
     calculator()
+    song_tags()
     if not shutil.which("ffmpeg") or not shutil.which("mcopy"):
         print("needs ffmpeg and mtools")
         return False

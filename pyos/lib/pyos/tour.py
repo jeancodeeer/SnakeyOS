@@ -150,7 +150,7 @@ def paint(r):
 
 @step("Música: reproduce sonidos WAV con la tarjeta AC'97")
 def music(r):
-    w = _open(r, "music", "Musica", dock=True)
+    w = _open(r, "music", "Música", dock=True)
     r.wait(1000)
     r.button(w, "Reproducir")
     r.wait(2500)

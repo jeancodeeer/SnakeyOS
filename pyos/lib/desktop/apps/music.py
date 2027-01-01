@@ -1,4 +1,4 @@
-# Musica: Apple Music-style Liquid Glass music player for SnakeyOS.
+# Música: Apple Music-style Liquid Glass music player for SnakeyOS.
 # Supports MP3, M4A (AAC) and WAV songs from Musica, disk and USB drives:
 # library sidebar, play/pause, previous/next, clickable/draggable seek bar,
 # shuffle & repeat toggles, volume slider, and lightweight equalizer bars.
@@ -8,10 +8,14 @@ import random
 import time
 import pygame
 from pygame.constants import SRCALPHA
-from desktop import theme as T, ui, glass
+import io
+from desktop import theme as T, ui, glass, places
+from media import tags, kit
 from desktop.wm import App
 
-FOLDERS = ("/disk/Musica", "/disk", "/disk/Descargas", "/usb", "/share/sounds")
+# the user's own songs (with what is inside the folder) and the loose ones on the disk;
+# the system's sounds in /share/sounds are not anybody's music
+TREES = ("/disk/Musica", "/disk/Documentos/Musica", "/disk/Descargas", "/usb")
 KINDS = (".mp3", ".m4a", ".wav")
 
 _ART_PALETTES = (
@@ -380,7 +384,7 @@ class _PlaylistBox(ui.ListBox):
 
 
 class Music(App):
-    title = "Musica"
+    title = "Música"
     size = (720, 460)
 
     def __init__(self, win, path=None):
@@ -392,6 +396,9 @@ class Music(App):
                 sound.init()
             except Exception:
                 pass
+        self.tags = {}
+        self.cover = None
+        self.played = []                   # for "previous" when the order is shuffled
         self.files = self.find_files()
         if path and path not in self.files:
             self.files.insert(0, path)
@@ -432,12 +439,12 @@ class Music(App):
         self.btn_vol_down = self.form.add(_GlassButton((0, 0, 28, 26), "-", lambda: self.set_volume(-10), kind="vol-"))
         self.btn_vol_up = self.form.add(_GlassButton((0, 0, 28, 26), "+", lambda: self.set_volume(10), kind="vol+"))
 
+        self.btn_folder = self.form.add(ui.Button((0, 0, 150, 30), "Abrir carpeta", self.open_folder))
+        self.btn_rescan = self.form.add(ui.Button((0, 0, 30, 24), "↻", self.rescan))
         self._layout(self.win.w, self.win.h)
 
         if path:
             self.play_index(self.files.index(path))
-        elif not self.files:
-            self.message = "Copia canciones (.mp3, .m4a, .wav) en Documentos > Musica"
 
     def _make_item(self, path):
         ext = path.rsplit(".", 1)[-1].upper() if "." in path else ""
@@ -451,6 +458,10 @@ class Music(App):
         side_w = max(170, min(260, int(w * 0.34)))
         self._side_rect = pygame.Rect(pad, pad, side_w, max(100, h - 2 * pad))
         self.list.rect = pygame.Rect(pad + 6, pad + 48, side_w - 12, max(44, self._side_rect.h - 54))
+
+        self.btn_rescan.rect = pygame.Rect(self._side_rect.right - 74, pad + 10, 28, 24)
+        self.btn_folder.rect = pygame.Rect(pad + 14, self._side_rect.bottom - 44, side_w - 28, 30)
+        self.list.rect.h = max(44, self.btn_folder.rect.y - self.list.rect.y - 8)
 
         px = self._side_rect.right + gap
         pw = max(180, w - px - pad)
@@ -500,18 +511,67 @@ class Music(App):
 
     def find_files(self):
         out = []
-        for d in FOLDERS:
+
+        def walk(d, depth):
             try:
-                for n in sorted(os.listdir(d)):
-                    if n.lower().endswith(KINDS):
-                        out.append(d.rstrip("/") + "/" + n)
+                names = sorted(os.listdir(d))
             except OSError:
-                pass
+                return
+            for n in names:
+                p = d + "/" + n
+                if n.startswith("."):
+                    continue
+                if n.lower().endswith(KINDS):
+                    out.append(p)
+                elif depth and places.is_dir(p):
+                    walk(p, depth - 1)
+
+        for d in TREES:
+            walk(d, 3)
+        walk("/disk", 0)
         return out
 
+    def info(self, path):
+        t = self.tags.get(path)
+        if t is None:
+            t = self.tags[path] = tags.read(path)
+            t.pop("cover", None)             # only the playing song keeps its picture
+        return t
+
     def label(self, path):
-        name = path.rsplit("/", 1)[-1]
-        return name.rsplit(".", 1)[0]
+        name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        t = self.info(path)
+        title = t.get("title") or name
+        return "%s · %s" % (title, t["artist"]) if t.get("artist") else title
+
+    def rescan(self):
+        playing = self.files[self.index] if 0 <= self.index < len(self.files) else None
+        self.files = self.find_files()
+        self.tags = {}
+        self.list.items = [self._make_item(f) for f in self.files]
+        self.index = self.files.index(playing) if playing in self.files else -1
+        self.list.selected, self.list.top = self.index, 0
+        self.message = ""
+        self.redraw()
+
+    def open_folder(self):
+        from desktop import wm
+        places.setup()
+        wm.wm.launch("files", places.path("Musica"))
+
+    def load_cover(self, path):
+        """The picture inside the song, or the folder's cover.jpg."""
+        data = tags.read(path).get("cover")
+        folder = path.rsplit("/", 1)[0]
+        for source in ([data] if data else []) + [folder + "/" + n for n in ("cover.jpg", "folder.jpg", "cover.png")]:
+            try:
+                if isinstance(source, str):
+                    os.stat(source)
+                    return pygame.image.load(source)
+                return pygame.image.load(io.BytesIO(source))
+            except Exception:
+                pass
+        return None
 
     # ---- playing ----
     def play_index(self, i):
@@ -531,6 +591,12 @@ class Music(App):
             else:
                 from media import player
                 self.song = player.Player(path)
+            t = self.info(path)
+            self.song.title = t.get("title") or self.song.title.rsplit(".", 1)[0]
+            self.song.artist = t.get("artist") or ""
+            self.song.album = t.get("album") or ""
+            self.cover = self.load_cover(path)
+            self._art_cache = None
             self.song.play()
             self.message = ""
             self._last_anim = time.ticks_ms()
@@ -551,6 +617,8 @@ class Music(App):
     def next(self):
         if not self.files:
             return
+        if self.index >= 0:
+            self.played = self.played[-50:] + [self.index]
         if self.shuffle and len(self.files) > 1:
             nxt = (self.index + 1 + random.randrange(len(self.files) - 1)) % len(self.files)
             self.play_index(nxt)
@@ -561,6 +629,8 @@ class Music(App):
         if self.song and self.song.clock() > 3:
             self.song.seek(0)
             self.redraw()
+        elif self.shuffle and self.played:
+            self.play_index(self.played.pop())
         elif self.files:
             idx = (self.index - 1) % len(self.files) if self.index >= 0 else 0
             self.play_index(idx)
@@ -755,6 +825,16 @@ class Music(App):
         if self._art_cache is not None and self._art_key == key:
             return self._art_cache
 
+        if self.cover is not None and song_title:
+            w, h = self.cover.get_size()
+            k = size / max(w, h)
+            surf = pygame.Surface((size, size), SRCALPHA)
+            surf.fill((0, 0, 0, 0))
+            pic = kit.shrunk(self.cover, max(1, int(w * k)), max(1, int(h * k)))
+            surf.blit(pic, ((size - pic.get_width()) // 2, (size - pic.get_height()) // 2))
+            self._art_cache, self._art_key = surf, key
+            return surf
+
         surf = pygame.Surface((size, size), SRCALPHA)
         surf.fill((0, 0, 0, 0))
         rad = max(10, min(18, size // 8))
@@ -828,7 +908,7 @@ class Music(App):
 
         s = self.song
         playing = bool(s and s.playing)
-        title = s.title.rsplit(".", 1)[0] if s else "Elige una cancion"
+        title = s.title if s else ("Elige una canción" if self.files else "Aún no hay música")
         cover = self._cover_rect
         surf.blit(self._get_art(cover.w, s.title if s else ""), cover.topleft)
 
@@ -857,7 +937,7 @@ class Music(App):
             status_txt = "REPRODUCIENDO" if playing else "EN PAUSA"
             status_col = T.ACCENT
         else:
-            status_txt = "LISTA DE MUSICA"
+            status_txt = "LISTA DE MÚSICA"
             status_col = T.MUTED
         ui.text(surf, status_txt, ix, ty, status_col, ui.font(10, True), iw)
         ui.text(surf, title, ix, ty + 18, T.TEXT, ui.font(18, True), iw)
@@ -868,11 +948,21 @@ class Music(App):
             fpath = self.files[self.index]
             folder = fpath.rsplit("/", 1)[0]
             fmt = fpath.rsplit(".", 1)[-1].upper() if "." in fpath else ""
-        sub = (folder + ("  •  " + fmt if fmt else "")) if folder else ("%d canciones disponibles" % len(self.files))
+        if s:
+            who = " · ".join([x for x in (s.artist, s.album) if x]) or folder
+            sub = who
+        elif self.files:
+            sub = "1 canción" if len(self.files) == 1 else "%d canciones" % len(self.files)
+        else:
+            sub = "Copia archivos MP3, M4A o WAV"
         ui.text(surf, sub, ix, ty + 46, T.MUTED, ui.font(12), iw)
+        if not s and not self.files:
+            ui.text(surf, "en tu carpeta Música o en un USB", ix, ty + 62, T.MUTED, ui.font(12), iw)
+        elif fmt:
+            ui.text(surf, fmt, ix, ty + 62, T.MUTED, ui.font(10, True), iw)
 
         if self.shuffle or self.repeat:
-            badges_y = ty + 70
+            badges_y = ty + 82
             bx = ix
             f_b = ui.font(10, bold=True)
             for flag_on, label in ((self.shuffle, "Aleatorio"), (self.repeat, "Repetir")):
