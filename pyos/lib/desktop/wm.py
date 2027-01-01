@@ -972,8 +972,9 @@ class WindowManager:
 
     # ---- events ----
     def handle(self, ev):
-        if ev.type == pygame.QUIT:
-            self.running = False
+        if ev.type == pygame.QUIT:                 # Ctrl+Q closes the window in front, never the desktop
+            if self.top() and not self.dialog:
+                self.close(self.top())
             return
         if ev.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
             self.last_input = time.ticks_ms()
@@ -1272,6 +1273,9 @@ class WindowManager:
         from kernel import acpi
         acpi.shutdown_hooks.append(self.close_apps)
         watch.start(self)
+        import micropython
+        micropython.kbd_intr(-1)         # Ctrl+C is a key here (copy, stop a command), not an interrupt
+        pygame.event.ctrl_c_is_key = True
         for item in START:
             self.launch(item[0], *item[1:])
         START.clear()
@@ -1422,6 +1426,12 @@ class WindowManager:
                 win.app.close()
             except Exception:
                 pass
+        import sys
+        import _kernel
+        while _kernel.stdin_pending():   # the Ctrl+C bytes the windows already got
+            sys.stdin.read(1)
+        micropython.kbd_intr(3)
+        pygame.event.ctrl_c_is_key = False
         pygame.display.quit()
 
 

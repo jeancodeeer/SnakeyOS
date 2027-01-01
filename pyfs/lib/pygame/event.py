@@ -58,6 +58,9 @@ def _add(ev):
     _queue.append(ev)
 
 
+ctrl_c_is_key = False        # the desktop sets it: Ctrl+C reaches the windows (copy, stop)
+
+
 # ---- input from the drivers (runs in interrupt handlers) ----
 
 def _on_key(code, ext, down):
@@ -66,13 +69,9 @@ def _on_key(code, ext, down):
     if down and code == 0x10 and not ext and key._ctrl():      # Ctrl+Q
         _add(Event(C.QUIT))
         return True
-    copy = False
-    if code == 0x2E and not ext and key._ctrl():      # Ctrl+C: interrupt, but "copy" on the desktop
-        import sys
-        d = sys.modules.get("desktop.wm")
-        if down and not getattr(getattr(d, "wm", None), "running", False):
-            return True
-        copy = True
+    if down and code == 0x2E and not ext and key._ctrl() and not ctrl_c_is_key:      # Ctrl+C: interrupt
+        return True
+    copy = code == 0x2E and not ext and key._ctrl()            # Ctrl+C on the desktop: a key like any other
     text = key._unicode(code, ext) if down else ""
     attrs = {"key": k, "mod": key.get_mods(), "scancode": code | (0x80 if ext else 0),
              "unicode": text}
