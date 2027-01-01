@@ -574,7 +574,8 @@ class ListBox(Widget):
             j = self.top + (pos[1] - self.rect.y - 2) // self.row_h
             if 0 <= j < len(self.items):
                 now = time.ticks_ms()
-                double = self._last[1] == j and time.ticks_diff(now, self._last[0]) < 450
+                from pyos import config
+                double = self._last[1] == j and time.ticks_diff(now, self._last[0]) < config.get("doble_clic_ms", 400)
                 self._last = (now, j)
                 self.selected = j
                 _sfx("click")

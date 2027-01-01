@@ -30,6 +30,10 @@ def run(boot=False):
         splash.session(screen)
     else:
         splash.login(screen)
+    if boot:
+        from pyos import config
+        if config.get("bienvenida", True):
+            wm.START.append(("welcome",))
     wm.WindowManager().run()
 
 

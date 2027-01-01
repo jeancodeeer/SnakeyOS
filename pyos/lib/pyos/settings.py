@@ -9,9 +9,9 @@
 from pyos import config
 
 RESOLUTIONS = ("800x600", "1024x768", "1280x720", "1280x800", "1360x768", "1440x900", "1600x900", "1920x1080")
-ZONES = [("UTC-8 Los Angeles", -480), ("UTC-6 Mexico", -360), ("UTC-5 Lima, Bogota", -300),
+ZONES = [("UTC-8 Los Ángeles", -480), ("UTC-6 México", -360), ("UTC-5 Lima, Bogotá", -300),
          ("UTC-4 Caracas, Santiago", -240), ("UTC-3 Buenos Aires", -180), ("UTC 0 Londres", 0),
-         ("UTC+1 Madrid", 60), ("UTC+2 Madrid (verano)", 120), ("UTC+3 Moscu", 180), ("UTC+8 Pekin", 480),
+         ("UTC+1 Madrid", 60), ("UTC+2 Madrid (verano)", 120), ("UTC+3 Moscú", 180), ("UTC+8 Pekín", 480),
          ("UTC+9 Tokio", 540)]
 
 DEFAULTS = {
@@ -34,6 +34,12 @@ DEFAULTS = {
     # avanzado
     "pywin_depuracion": False, "gc_cada_s": 5,
 }
+
+
+# a resolution tried but never confirmed (power cut during the 15 s): go back
+if config.get("resolucion_prueba"):
+    config.set("resolucion", config.get("resolucion_prueba"))
+    config.set("resolucion_prueba", None)
 
 
 def get(key):

@@ -16,7 +16,7 @@ except ImportError:
 
 
 APP_CATEGORIES = ("Todas", "Productividad", "Juegos", "Utilidades", "Instaladas")
-PKG_FILTERS = ("Instalados", "Catalogo")
+PKG_FILTERS = ("Instalados", "Catálogo")
 
 _CAT_MAP = {
     "solitario": "Juegos",
@@ -296,7 +296,7 @@ class CatalogView(ui.Widget):
         if self.store.busy:
             dots = "." * (1 + (self.store.spin_step % 3))
             title = "Conectando con micropython-lib" + dots
-            sub = self.store.msg or "Descargando indice de paquetes..."
+            sub = self.store.msg or "Descargando índice de paquetes..."
             ui.text(vs, title, cx + cw // 2, cy + 28, T.ACCENT, f_title, cw - 28, center=True)
             ui.text(vs, sub, cx + cw // 2, cy + 56, T.MUTED, f_sub, cw - 28, center=True)
             return
@@ -308,7 +308,7 @@ class CatalogView(ui.Widget):
             sub = "Busca en micropython-lib arriba (ej: pystone, json, base64)."
         else:
             title = "Sin resultados"
-            sub = self.store.msg or "Escribe un termino y pulsa Buscar para consultar el catalogo."
+            sub = self.store.msg or "Escribe un término y pulsa Buscar para consultar el catálogo."
         ui.text(vs, title, cx + cw // 2, cy + 30, T.TEXT, f_title, cw - 28, center=True)
         ui.text(vs, sub, cx + cw // 2, cy + 58, T.MUTED, f_sub, cw - 28, center=True)
 
@@ -683,7 +683,7 @@ class Store(App):
             return
         if self.tab == 0:
             self.fill_apps()
-            self.msg = "Catalogo actualizado (%d apps)" % len(self._apps_all)
+            self.msg = "Catálogo actualizado (%d apps)" % len(self._apps_all)
             self.status_kind = "ok"
             _sfx("notify")
             self.redraw()
@@ -783,6 +783,15 @@ class Store(App):
 
     def install_app(self, source):
         source = (source or "").strip()
+        if not source or self.busy:
+            return self._install_app(source)          # says what is missing
+        name = source.rstrip("/").rsplit("/", 1)[-1]
+        where = " de internet" if source.startswith(("http://", "https://")) else ""
+        ui.confirm("¿Instalar «%s»%s?" % (name[:28], where), "Podrá leer y cambiar todo. Solo si te fías.",
+                   lambda ok: ok and self._install_app(source))
+
+    def _install_app(self, source):
+        source = (source or "").strip()
         if not source:
             self.msg = "Escribe una URL (https://...) o ruta de un archivo .py"
             self.status_kind = "error"
@@ -802,7 +811,7 @@ class Store(App):
                 self.source.set("")
             self._source_text = ""
             self.fill_apps()
-            self.msg = "instalada: %s (ya esta en el lanzador)" % name
+            self.msg = "instalada: %s (ya está en el lanzador)" % name
             self.status_kind = "ok"
             _sfx("notify")
 
@@ -820,6 +829,11 @@ class Store(App):
             return
         name = item["name"] if isinstance(item, dict) else item[1]
         label = item["label"] if isinstance(item, dict) else item[0]
+        ui.confirm("¿Desinstalar «%s»?" % label[:28], "Se borrará el programa. Tus documentos se quedan.",
+                   lambda ok: ok and self._uninstall(name, label))
+
+    def _uninstall(self, name, label):
+        from desktop import apps
         try:
             apps.uninstall(name)
             self.msg = "desinstalada: " + label
@@ -901,7 +915,7 @@ class Store(App):
             _sfx("notify")
 
         def err(e):
-            self.msg = "sin acceso al indice: %s" % e
+            self.msg = "sin acceso al índice: %s" % e
             self.status_kind = "error"
             self._sync_pkg_cards()
             _sfx("error")
@@ -926,6 +940,12 @@ class Store(App):
             _sfx("error")
             self.redraw()
             return
+        outside = name.startswith(("github:", "http://", "https://"))
+        ui.confirm("¿Instalar el paquete?", "Origen externo: tendrá acceso total. Solo si te fías." if outside
+                   else "De micropython-lib. Tendrá acceso total al sistema.",
+                   lambda ok: ok and not self.busy and self._install_pkg(name))
+
+    def _install_pkg(self, name):
         self.msg = "Instalando %s..." % name
 
         def work():
@@ -1021,7 +1041,7 @@ class Store(App):
 
         # Category / sub-view filter pills
         f_pill = ui.font(12, bold=True)
-        active_pill = self.app_cat if self.tab == 0 else ("Instalados" if self.pkg_subtab == "installed" else "Catalogo")
+        active_pill = self.app_cat if self.tab == 0 else ("Instalados" if self.pkg_subtab == "installed" else "Catálogo")
         for i, (pname, pr) in enumerate(self._pill_rects):
             on = pname == active_pill
             if on:
