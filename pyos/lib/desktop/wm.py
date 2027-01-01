@@ -664,7 +664,8 @@ class WindowManager:
         total_w = 22 + tw
         tx = max(left_min, win.x + (win.w - total_w) // 2)
         try:
-            scr.blit(icons.icon(win.name, 16), (tx, win.y + (T.TITLE_H - 16) // 2))
+            from desktop import apps
+            scr.blit(icons.icon(apps.icon_name(win.name), 16, apps.label(win.name)), (tx, win.y + (T.TITLE_H - 16) // 2))
         except Exception:
             pass
         ui.text(scr, shown, tx + 22, ty, ink, f)

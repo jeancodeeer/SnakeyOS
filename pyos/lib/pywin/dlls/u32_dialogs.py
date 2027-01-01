@@ -414,6 +414,13 @@ def _text_arg(w, ptr):
     return (mem.wstr(ptr) if getattr(w, "wide", False) else mem.cstr(ptr)) or ""
 
 
+def _plain_data(w):
+    """A list the program draws itself and that keeps no texts (..._OWNERDRAW... without
+    ..._HASSTRINGS): what it adds is a number of its own, not the address of a string."""
+    strings = 0x200 if w.cls.name == "combobox" else 0x40
+    return bool(w.style & 0x30) and not w.style & strings
+
+
 def _find(lines, text, start, exact):
     want = text.lower()
     n = len(lines)
@@ -429,6 +436,21 @@ def _list_message(p, w, msg, wparam, lparam):
     """The messages a list box and a combo box share. None if msg is not one of them."""
     lines = _lines(w)
     sel = w.extra["sel"]
+    if _plain_data(w):
+        if msg in (LB_ADDSTRING, LB_INSERTSTRING):
+            i = wparam if msg == LB_INSERTSTRING and wparam < len(lines) else len(lines)
+            lines.insert(i, ["", lparam])
+            _changed(w)
+            return i
+        if msg == LB_GETTEXT:
+            if wparam >= len(lines):
+                return LB_ERR
+            mem.write(lparam, lines[wparam][1].to_bytes(8, "little"))
+            return 8
+        if msg == LB_GETTEXTLEN:
+            return 8 if wparam < len(lines) else LB_ERR
+        if msg in (LB_FINDSTRING, LB_FINDSTRINGEXACT):
+            return next((i for i, x in enumerate(lines) if x[1] == lparam), LB_ERR)
     if msg == LB_ADDSTRING:
         lines.append([_text_arg(w, lparam), 0])
         if w.style & 2 and w.cls.name == "listbox" or w.style & 0x100 and w.cls.name == "combobox":

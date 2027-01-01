@@ -2,6 +2,7 @@
 # from here. Memory is taken from the kernel in big pieces ("arenas") and
 # cut into blocks. A free list keeps the holes, and neighbouring holes are
 # joined again when a block is freed.
+import _thread
 from kernel import mm
 from pywin import mem
 
@@ -23,6 +24,7 @@ class Heap:
         self.bins = {}              # size -> [addresses of free blocks of that size]
         self.used = {}              # address -> size
         self.arenas = []            # (address, pages), to give back at the end
+        self.lock = _thread.allocate_lock()     # the program's threads must never get the same block
 
     def _grow(self, need):
         pages = (max(ARENA, need) + 4095) // 4096
@@ -35,6 +37,10 @@ class Heap:
         self._release(base, pages * 4096)
 
     def alloc(self, size, zero=True):
+        with self.lock:
+            return self._alloc(size, zero)
+
+    def _alloc(self, size, zero):
         size = max(ALIGN, (size + ALIGN - 1) & ~(ALIGN - 1))
         if size <= SMALL:
             spare = self.bins.get(size)
@@ -59,12 +65,13 @@ class Heap:
         raise MemoryError("PyWin: out of memory")
 
     def free(self, addr):
-        size = self.used.pop(addr, None)
-        if size:
-            if size <= SMALL:
-                self.bins.setdefault(size, []).append(addr)
-            else:
-                self._release(addr, size)
+        with self.lock:
+            size = self.used.pop(addr, None)
+            if size:
+                if size <= SMALL:
+                    self.bins.setdefault(size, []).append(addr)
+                else:
+                    self._release(addr, size)
 
     def size(self, addr):
         return self.used.get(addr, 0)

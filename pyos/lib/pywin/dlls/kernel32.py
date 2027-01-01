@@ -1,4 +1,5 @@
 # kernel32.dll: processes, memory, files, the console, time.
+import _thread
 import time
 from pywin import abi, mem, seh
 from pywin.dlls import Dll
@@ -828,6 +829,9 @@ def SetThreadAffinityMask(p, h, mask):
 
 # critical sections and slim locks: real locks, owned by a thread, re-entrant
 
+_guard = _thread.allocate_lock()      # threads switch between any two Python steps: look and take in one go
+
+
 def _locks(p):
     return p.state.setdefault("locks", {})
 
@@ -836,10 +840,11 @@ def _enter(p, key, wait=True):
     locks = _locks(p)
     tid = _me(p)
     while True:
-        owner = locks.get(key)
-        if owner is None or owner[0] == tid:
-            locks[key] = (tid, (owner[1] if owner else 0) + 1)
-            return True
+        with _guard:
+            owner = locks.get(key)
+            if owner is None or owner[0] == tid:
+                locks[key] = (tid, (owner[1] if owner else 0) + 1)
+                return True
         if not wait:
             return False
         if p.killed:
@@ -850,12 +855,13 @@ def _enter(p, key, wait=True):
 
 def _leave(p, key):
     locks = _locks(p)
-    owner = locks.get(key)
-    if owner is not None:
-        if owner[1] <= 1:
-            del locks[key]
-        else:
-            locks[key] = (owner[0], owner[1] - 1)
+    with _guard:
+        owner = locks.get(key)
+        if owner is not None:
+            if owner[1] <= 1:
+                del locks[key]
+            else:
+                locks[key] = (owner[0], owner[1] - 1)
 
 
 @dll(1)

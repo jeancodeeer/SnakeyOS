@@ -29,6 +29,8 @@ class Key:
 def _load(p):
     if "registry" not in p.state:
         try:
+            import safeio
+            safeio.recover(FILE)
             with open(FILE) as f:
                 p.state["registry"] = json.load(f)
         except (OSError, ValueError):
@@ -38,14 +40,14 @@ def _load(p):
 
 def _save(p):
     import os
+    import safeio
     for folder in ("/disk/pywin",):
         try:
             os.mkdir(folder)
         except OSError:
             pass
     try:
-        with open(FILE, "w") as f:
-            json.dump(_load(p), f)
+        safeio.write(FILE, json.dumps(_load(p)))      # whole or not at all
     except OSError:
         pass
 
