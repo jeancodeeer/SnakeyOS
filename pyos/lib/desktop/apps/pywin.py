@@ -127,6 +127,11 @@ def check(path):
     dll_breakdown = [(b, per_dll[b][0], per_dll[b][1], per_dll[b][2]) for b in used]
     dll_breakdown.sort(key=lambda item: (item[1] == item[2], item[0]))
 
+    # user32 and its friends still lay out their structures for 64 bits only
+    no_windows32 = img.bits == 32 and not img.console and any(d.lower() == "user32.dll" for d, _, _ in imports)
+    if no_windows32:
+        missing.insert(0, "ventanas de programas de 32 bits (todavía no admitidas)")
+
     total = len(imports)
     miss_n = len(missing)
     supported = total - miss_n
@@ -140,7 +145,7 @@ def check(path):
 
     if miss_n == 0:
         status = "ok"
-    elif total > 0 and miss_n * 2 > total:
+    elif no_windows32 or total > 0 and miss_n * 2 > total:
         status = "bad"
     else:
         status = "warn"
