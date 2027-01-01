@@ -173,7 +173,7 @@ def basename(path_):
 def protected(path_):
     """Folders the system needs: they cannot be renamed, moved or deleted."""
     p = path_.rstrip("/") or "/"
-    return p in ("/", ROOT, "/usb", "/dev", "/proc", trash()) or p in [path(n) for n in NAMES] or p in mounts()
+    return p in ("/", ROOT, ROOT + "/boot", ROOT + "/EFI", ROOT + "/system", "/usb", "/dev", "/proc", trash()) or p in [path(n) for n in NAMES] or p in mounts()
 
 
 def real_time(t):

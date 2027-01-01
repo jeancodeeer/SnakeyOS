@@ -26,6 +26,11 @@ def run(boot=False):
         steps.insert(0, ("Comprobando la memoria y los discos", _hardware))
         steps.append(("Conectando a la red", _network))
     splash.splash(screen, steps, boot)
+    from kernel import cmdline
+    if boot and cmdline.has("install"):        # "Instalar SnakeyOS" in the start menu
+        from desktop import setup
+        setup.run()
+        return
     if boot:
         splash.session(screen)
     else:

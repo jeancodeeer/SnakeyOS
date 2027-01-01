@@ -14,6 +14,21 @@ STEPS = (
     ("Crea una copia", "Para volver atrás si algo sale mal", "snapshots", None, "clock"),
     ("Aprende los atajos", "El teclado que hace todo más rápido", "settings", "Atajos de teclado", "terminal"),
 )
+INSTALL = ("Instala SnakeyOS", "Ponlo en el disco para arrancar sin el CD o el USB", "installer", None, "disks")
+
+
+def steps():
+    """Running from the CD or a USB stick, the first step is to install (and there is
+    no point yet in keeping copies)."""
+    import os
+    from kernel import installer
+    try:
+        os.stat("/disk/boot/kernel.bin")
+        return STEPS
+    except OSError:
+        if not installer.available():
+            return STEPS
+        return (INSTALL,) + STEPS[:4] + STEPS[5:]
 
 
 class Welcome(App):
@@ -22,9 +37,10 @@ class Welcome(App):
 
     def __init__(self, win):
         App.__init__(self, win)
+        self.steps = steps()
         self.form = ui.Form()
         self.buttons = [self.form.add(ui.Button((0, 0, 72, 28), "Abrir", lambda i=i: self.open(i)))
-                        for i in range(len(STEPS))]
+                        for i in range(len(self.steps))]
         self.again = self.form.add(ui.Button((0, 0, 230, 28), "", self.toggle))
         self.layout()
         self.label()
@@ -52,7 +68,7 @@ class Welcome(App):
 
     def open(self, i):
         from desktop import wm
-        _, _, app, section, _ = STEPS[i]
+        _, _, app, section, _ = self.steps[i]
         if section:
             for w in wm.wm.windows:                 # one Settings window is enough
                 if w.name == app:
@@ -68,7 +84,7 @@ class Welcome(App):
         ui.text(surf, "Te damos la bienvenida a SnakeyOS", 16, 16, T.TEXT, ui.font(22, True), self.win.w - 32)
         ui.text(surf, "Unos primeros pasos. Puedes volver aquí desde el menú de aplicaciones.", 16, 52, T.MUTED,
                 ui.font(13), self.win.w - 32)
-        for i, (title, note, _, _, icon) in enumerate(STEPS):
+        for i, (title, note, _, _, icon) in enumerate(self.steps):
             r = self.card(i)
             ui.box(surf, r, T.FIELD, T.DIVIDER, 12)
             surf.blit(icons.icon(icon, 32), (r.x + 12, r.centery - 16))

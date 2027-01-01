@@ -115,10 +115,10 @@ class Disks(App):
         self.refresh_btn = self.form.add(ui.Button((570, 11, 96, 30), "Actualizar", self._on_refresh))
         self.list = self.form.add(ui.ListBox((14, 82, 294, 166), [], self.pick))
         self.install_btn = self.form.add(
-            ui.Button((334, 150, 320, 26), "Instalar PyKernel en /disk", self.install, primary=True)
+            ui.Button((334, 150, 320, 26), "Instalar SnakeyOS en un disco…", self.open_installer, primary=True)
         )
         self.part_btn = self.form.add(
-            ui.Button((334, 182, 320, 26), "Crear particion FAT (borra todo)", self.ask_partition)
+            ui.Button((334, 182, 320, 26), "Crear partición FAT (borra todo)", self.ask_partition)
         )
         self.confirm = self.form.add(
             _DangerButton((334, 214, 320, 26), "Confirmar: BORRAR el disco", self.partition)
@@ -323,6 +323,10 @@ class Disks(App):
                 wm.wm.draw()
         except Exception:
             pass
+
+    def open_installer(self):
+        from desktop import wm
+        wm.wm.launch("installer")
 
     def install(self):
         has_disk = self._disk_mounted

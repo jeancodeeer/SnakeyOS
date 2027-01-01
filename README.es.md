@@ -68,17 +68,18 @@ Hay sistemas operativos escritos en lenguajes de alto nivel (Singularity en C#, 
 **Límites, con honestidad**
 - **Velocidad.** Es Python (MicroPython) de arriba abajo. Los bucles de píxeles usan viper (el código nativo de MicroPython), pero QEMU sin KVM mueve la demo 3D a pocos fotogramas por segundo.
 - **Hardware.** Probado en QEMU. Hay drivers para dispositivos reales (AHCI, NVMe, USB xHCI, e1000, RTL8139, virtio, AC'97), pero SnakeyOS no se ha probado en muchos PCs reales.
-- **PyWin** solo ejecuta programas de 64 bits. Los hilos son reales pero se turnan. No hay DirectX, ni red de Windows (`ws2_32`), ni cuadros de diálogo desde recursos. Un programa que calcula sin llamar a Windows retiene el escritorio hasta que lo hace.
+- **PyWin** está lejos de Wine. Ejecuta programas de consola de 32 y 64 bits, aislados de la memoria del sistema, y programas de ventanas de 64 bits: Notepad++ abre y escribe (tarda en arrancar). Las ventanas de programas de 32 bits todavía no funcionan, muchos programas fallan y los instaladores no se han probado.
 - **Sin C propio**: el kernel es Rust y todo lo demás es Python, también los decodificadores WebP, MP3, AAC y H.264. Solo la VM de MicroPython y QuickJS (hasta que el motor de JavaScript en Python esté listo) son C.
 - **Python** es MicroPython 1.25, no CPython: las extensiones en C (numpy…) no se cargan.
-- **El navegador** dibuja HTML y CSS, pero no ejecuta JavaScript.
+- **El navegador** dibuja HTML y buena parte de CSS y ejecuta JavaScript con un motor propio en Python. Las webs modernas grandes no se ven bien.
+- **El instalador** convive con otros sistemas en discos con tabla MBR. En discos GPT (la mayoría de los PCs con Windows 10 u 11) solo puede usar el disco entero, borrándolo todo. Solo se ha probado en máquinas virtuales: haz una copia de tus datos antes.
 
 ## 02 — EMPEZAR
 
 | TIENES | HAZ ESTO |
 |---|---|
 | **QEMU** | Descarga `pyos-1.0.iso` de [Releases](https://github.com/jeancodeeer/SnakeyOS/releases/latest), ejecuta `qemu-system-x86_64 -m 768 -cdrom pyos-1.0.iso -nic user,model=virtio-net-pci -device AC97` y escribe `desktop` (o `tour()` para el tour guiado). |
-| **Un pendrive** | Graba la ISO con Rufus (modo DD), balenaEtcher o `dd` y arranca en modo BIOS / CSM. |
+| **Un pendrive** | Graba la ISO con Rufus (modo DD), balenaEtcher o `dd` y arranca con él. El menú deja **probar SnakeyOS sin instalar** o **instalarlo en el equipo**. |
 | **El código fuente** | `python tools/build.py && python tools/run.py` (ver [Compílalo tú](#07--compílalo-tú)). |
 
 En el prompt `>>>` todo es Python. Algunos comandos: `desktop`, `tour()`, `lsdrv`, `ifconfig`, `ping('10.0.2.2')`, `procs`, `ls('/apps')`, y `pyos_autostart(True)` para arrancar directamente en el escritorio.

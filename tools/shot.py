@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--res", default="1280x800")
     ap.add_argument("--set", action="append", default=[], help="a setting before the desktop starts: tema=oscuro")
     ap.add_argument("--disk", help="keep and reuse this disk image (default: a blank one)")
+    ap.add_argument("--setup", action="store_true", help="the installer's own screen instead of the desktop")
     ap.add_argument("--timeout", type=float, default=300)
     a = ap.parse_args()
     out = Path(a.out)
@@ -113,7 +114,7 @@ def main():
             value = {"true": True, "false": False}.get(v, int(v) if v.isdigit() else v)
             m.cmd("from pyos import config; config.set(%r, %r)" % (k, value), 30)
         m.cmd("exec(open('/tmp_guest.py').read())", 30)
-        m.send(b"desktop\r")
+        m.send(b"from desktop import setup; setup.run()\r" if a.setup else b"desktop\r")
         end, buf = time.time() + a.timeout, ""
         while "@@END@@" not in buf:
             try:

@@ -45,7 +45,7 @@ def _tile(s, size, top, bottom):
 
 PACK = "/share/icons"
 PACK_SIZES = (20, 32, 44, 52, 56, 64, 72, 96)
-ALIASES = {"folder": "files", "home": "files", "snapshots": "clock", "welcome": "about"}
+ALIASES = {"folder": "files", "home": "files", "snapshots": "clock", "welcome": "about", "installer": "disks"}
 
 
 def _from_pack(name, size):

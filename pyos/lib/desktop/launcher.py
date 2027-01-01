@@ -13,7 +13,7 @@ CATEGORIES = (
     ("Multimedia", ("music", "videos", "images", "paint", "recortes")),
     ("Accesorios", ("files", "calc", "clock", "caracteres", "lupa", "teclado", "jeancode")),
     ("Sistema", ("settings", "terminal", "sysmon", "disks", "updates", "snapshots", "pywin",
-                 "welcome", "about")),
+                 "installer", "welcome", "about")),
     ("Juegos", ("snake", "blocks", "mines", "solitario", "dosmil", "espacio", "pelota", "cubo")),
 )
 ABOUT = {
@@ -26,7 +26,8 @@ ABOUT = {
     "lupa": "Ampliar la pantalla", "teclado": "Teclado en pantalla", "jeancode": "Programar con asistente",
     "settings": "Configurar el equipo", "terminal": "Línea de órdenes de Python", "sysmon": "Procesos y memoria",
     "disks": "Discos y particiones", "updates": "Actualizar el sistema", "pywin": "Programas de Windows",
-    "snapshots": "Copias para volver atrás", "welcome": "Primeros pasos", "about": "Versión y equipo", "snake": "La serpiente clásica", "blocks": "Encaja las piezas",
+    "snapshots": "Copias para volver atrás", "welcome": "Primeros pasos",
+    "installer": "Poner el sistema en el disco de este equipo", "about": "Versión y equipo", "snake": "La serpiente clásica", "blocks": "Encaja las piezas",
     "mines": "Descubre las minas", "solitario": "Cartas", "dosmil": "Junta números hasta 2048", "espacio": "Naves en el espacio",
     "pelota": "Rompe los ladrillos", "cubo": "Demostración en 3D",
 }

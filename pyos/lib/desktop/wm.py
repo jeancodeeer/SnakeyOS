@@ -651,7 +651,8 @@ class WindowManager:
         # macOS traffic lights on the left
         hover_group = self.hover_key is not None and self.hover_key[0] is win
         hover_kind = self.hover_key[1] if hover_group else None
-        scr.blit(glass.traffic_lights(active, hover_group, hover_kind), (win.x + 8, win.y + (T.TITLE_H - 20) // 2))
+        if not getattr(self, "setup", False):
+            scr.blit(glass.traffic_lights(active, hover_group, hover_kind), (win.x + 8, win.y + (T.TITLE_H - 20) // 2))
 
         # Centered icon + title (clamped to avoid traffic lights)
         f = ui.font(13, bold=True)
