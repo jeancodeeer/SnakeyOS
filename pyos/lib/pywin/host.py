@@ -11,7 +11,6 @@ import _thread
 import time
 import pygame
 from desktop import theme as T, ui
-from desktop.dialog import Menu
 from desktop.wm import App
 from pywin import gui
 from pywin.process import Process
@@ -59,7 +58,7 @@ def menu_entries(menu, on_pick, pos=None, back=None):
             continue
         mark = "\u2713 " if it.flags & gui.MF_CHECKED else "   "
         if it.flags & (gui.MF_GRAYED | gui.MF_DISABLED):
-            out.append(("   " + it.label, lambda: None, "gris"))
+            out.append(("   " + it.label, None))          # grey
         elif it.popup is not None:
             sub = lambda m=it.popup: menu_entries(m, on_pick, pos, here)        # noqa: E731
             out.append((mark + it.label + "  >", lambda e=sub: show(e)))
@@ -70,25 +69,12 @@ def menu_entries(menu, on_pick, pos=None, back=None):
     return out or [("(vac\u00edo)", lambda: None)]
 
 
-class Win32Menu(Menu):
-    """The desktop's menu, with disabled entries in grey."""
-
-    def draw(self, scr):
-        items = self.items
-        self.items = [("", i[1]) if i and len(i) > 2 else i for i in items]
-        rows = list(self.rows())
-        Menu.draw(self, scr)
-        self.items = items
-        for (i, r), real in zip(rows, items):
-            if real and len(real) > 2:
-                ui.text(scr, real[0], r.x + 12, r.y + 5, (140, 140, 140))
-
-
 def show_menu(pos, items):
-    w = _wm()
-    w.context_menu(pos, items)
-    w.menu = Win32Menu(w, pos, items)
-    w.dirty = True
+    rows = []
+    for i in items:                      # "Open\tCtrl+O": the keys go on the right
+        name, _, key = i[0].partition("\t") if i else ("", "", "")
+        rows.append((name, i[1], {"key": key}) if i else None)
+    _wm().context_menu(pos, rows)
 
 
 def vk_of(key):

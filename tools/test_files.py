@@ -234,7 +234,7 @@ check("undo move", get(D+"/lista.csv") is not None)
 click("notas.txt"); r.press("f2"); time.sleep_ms(600); r.type("apuntes"); 
 for _ in range(1): pass
 r.press("enter"); idle()
-check("rename with F2", "notasapuntes.txt" in names(), names())
+check("rename with F2", "apuntes.txt" in names() and "notas.txt" not in names(), names())
 r.combo("ctrl","z"); idle()
 check("undo rename", "notas.txt" in names(), names())
 r.combo("ctrl","n"); time.sleep_ms(600); r.press("enter"); idle()
