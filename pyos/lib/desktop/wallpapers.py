@@ -8,12 +8,14 @@
 # Number 0 follows the theme: "Serpiente" by day in the light theme, by night in the dark one.
 import math
 import micropython
+from kernel import arch
 import pygame
 from desktop import theme as T
 
 BIAS = 1 << 20              # curve heights travel as unsigned: y * 256 + BIAS
 
 
+@arch.pixels("wiiwii")
 @micropython.viper
 def _sky(px: ptr32, w: int, h: int, stops: ptr32, n: int, slope: int):
     """A gradient through n colours (each 0xRRGGBB, evenly spaced), dithered so it has no
@@ -36,6 +38,7 @@ def _sky(px: ptr32, w: int, h: int, stops: ptr32, n: int, slope: int):
             px[o + x] = 0xFF000000 | ((r >> 12) << 16) | ((g >> 12) << 8) | (u >> 12)
 
 
+@arch.pixels("wiiiiiii")
 @micropython.viper
 def _glow(px: ptr32, w: int, h: int, cx: int, cy: int, rad: int, color: int, power: int):
     """A soft light: mixes `color` around (cx, cy), power/256 at the centre."""
@@ -65,6 +68,7 @@ def _glow(px: ptr32, w: int, h: int, cx: int, cy: int, rad: int, color: int, pow
                 px[y * w + x] = 0xFF000000 | (r << 16) | (g << 8) | b
 
 
+@arch.pixels("wiiwwwwii")
 @micropython.viper
 def _ribbon(px: ptr32, w: int, h: int, top: ptr32, bot: ptr32, light: ptr32, along: ptr32, size: int, shade: int):
     """The body of the snake between two curves. light: 256 colours across it; along: how far
@@ -144,6 +148,7 @@ def _ribbon(px: ptr32, w: int, h: int, top: ptr32, bot: ptr32, light: ptr32, alo
             px[y * w + x] = 0xFF000000 | (r << 16) | (g << 8) | b
 
 
+@arch.pixels("wiiii")
 @micropython.viper
 def _stars(px: ptr32, w: int, h: int, count: int, seed: int):
     for k in range(count):
@@ -359,8 +364,12 @@ def names():
 
 
 def paint(index, size):
-    s = pygame.Surface(size)
+    small = arch.ARM and size[0] > 400                  # its Python is slower: fewer pixels, then smoothed
+    s = pygame.Surface((size[0] // 3, size[1] // 3) if small else size)
     SET[index % len(SET)][1](s)
+    if small:
+        from desktop import soft
+        return soft.piece(s, (0, 0) + tuple(size), size)
     return s
 
 

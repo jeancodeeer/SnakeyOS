@@ -89,3 +89,30 @@ def fast(fn, name):
         return getattr(_fast, name)
     except (ImportError, AttributeError):
         return fn
+
+
+def pixels(kinds):
+    """For viper functions with ptr32 arguments. On ARM64 the same function runs as
+    bytecode, which ignores the types and would read single bytes: this hands those
+    buffers over as arrays of 32-bit words. On a PC the function stays as it is.
+
+        @arch.pixels("wii wi b")     w: 32-bit words, b: bytes, i: a number
+        @micropython.viper
+        def f(src: ptr32, w: int, h: int, dst: ptr32, n: int, table: ptr8): ...
+    """
+    kinds = kinds.replace(" ", "")
+
+    def wrap(f):
+        if not ARM:
+            return f
+        import uctypes
+
+        def call(*args):
+            out = []
+            for k, a in zip(kinds, args):
+                if k == "w" and isinstance(a, (bytearray, memoryview, bytes)):   # an array("I") already is one
+                    a = uctypes.struct(uctypes.addressof(a), (uctypes.ARRAY | 0, len(a) // 4 | uctypes.UINT32))
+                out.append(a)
+            return f(*out)
+        return call
+    return wrap

@@ -3,10 +3,13 @@
 # corners with soft edges. Everything here is Python (viper), and every result is
 # cached by its caller (glass, ui, icons, wallpapers): nothing runs per frame.
 import micropython
+from kernel import arch
+import _gfx
 import pygame
 from pygame.constants import SRCALPHA
 
 
+@arch.pixels("wiiwiii")
 @micropython.viper
 def _shrink(src: ptr32, sw: int, sh: int, dst: ptr32, dw: int, dh: int, step: int):
     """Each destination pixel is the mean of the source pixels it covers
@@ -44,6 +47,7 @@ def _shrink(src: ptr32, sw: int, sh: int, dst: ptr32, dw: int, dh: int, step: in
                 dst[y * dw + x] = 0
 
 
+@arch.pixels("wwiiiii")
 @micropython.viper
 def _tent(src: ptr32, dst: ptr32, w: int, h: int, stride: int, rows: int, line: int):
     """One 1-2-1 pass along lines of `w` pixels `stride` apart (opaque pixels)."""
@@ -58,6 +62,7 @@ def _tent(src: ptr32, dst: ptr32, w: int, h: int, stride: int, rows: int, line: 
             dst[o + i * stride] = 0xFF000000 | (rb & 0xFF00FF) | (g & 0xFF00)
 
 
+@arch.pixels("wiiwiiiiii")
 @micropython.viper
 def _grow(src: ptr32, sw: int, sh: int, dst: ptr32, dw: int, dh: int, x0: int, y0: int, fw: int, fh: int):
     """The dw x dh piece at (x0, y0) of `src` stretched to fw x fh, bilinear, opaque."""
@@ -124,6 +129,7 @@ def _quarter(dst: ptr8, r: int, size: int, off: int):
             dst[y * size + x] = (n * 255) >> 6
 
 
+@arch.pixels("wiiibi")
 @micropython.viper
 def _trim(px: ptr32, w: int, h: int, r: int, cov: ptr8, which: int):
     """Multiply the alpha of the corners by `cov`. which: 1 = top, 2 = bottom, 3 = all."""
@@ -143,6 +149,7 @@ def _trim(px: ptr32, w: int, h: int, r: int, cov: ptr8, which: int):
                 px[o] = (a << 24) | (p & 0xFFFFFF)
 
 
+@arch.pixels("wiiibbi")
 @micropython.viper
 def _ring(px: ptr32, w: int, h: int, r: int, out: ptr8, inn: ptr8, color: int):
     """Mix `color` (its alpha too) into the corners, where the outline passes."""
@@ -164,6 +171,7 @@ def _ring(px: ptr32, w: int, h: int, r: int, out: ptr8, inn: ptr8, color: int):
                 px[o] = v
 
 
+@arch.pixels("wiiiiwibi")
 @micropython.viper
 def _keep(scr: ptr32, sw: int, sh: int, x0: int, y0: int, dst: ptr32, r: int, cov: ptr8, right: int):
     """Copy the r x r pixels at (x0, y0), opaque where a round bottom corner leaves them bare."""
@@ -198,6 +206,9 @@ def quarter(r, size=None, off=0):
 def shrink(surf, w, h, step=1):
     w, h = max(1, int(w)), max(1, int(h))
     out = pygame.Surface((w, h), surf._flags)
+    if arch.ARM and not surf._flags:                  # no native Python there: the kernel's version
+        _gfx.smooth(surf._buf, surf._w, surf._h, out._buf, w, h, 0)
+        return out
     _shrink(surf._buf, surf._w, surf._h, out._buf, w, h, step)
     return out
 
@@ -220,6 +231,9 @@ def piece(low, rect, full):
     """The part `rect` of the picture `low` stretched to the size `full`."""
     x, y, w, h = rect
     out = pygame.Surface((w, h))
+    if arch.ARM and (x, y, w, h) == (0, 0) + tuple(full):
+        _gfx.smooth(low._buf, low._w, low._h, out._buf, w, h, 0)
+        return out
     _grow(low._buf, low._w, low._h, out._buf, w, h, x, y, full[0], full[1])
     return out
 
@@ -279,6 +293,7 @@ def tile(w, h, r, fill, rim=None, bottom=None, which=3):
     return finish(s, r, rim, which)
 
 
+@arch.pixels("wiiiib")
 @micropython.viper
 def _shade(px: ptr32, w: int, h: int, cr: int, pad: int, lut: ptr8):
     """Black with the alpha lut[distance] around a rounded rectangle of corner radius cr

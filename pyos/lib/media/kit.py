@@ -10,6 +10,7 @@ import json
 import math
 import time
 import micropython
+from kernel import arch
 import pygame
 from pygame.constants import SRCALPHA
 from desktop import theme as T, ui
@@ -33,6 +34,7 @@ def dark():
 
 # ---- smooth shapes: drawn a few times bigger, then averaged ----
 
+@arch.pixels("wiwiii")
 @micropython.viper
 def _shrink(src: ptr32, sw: int, dst: ptr32, w: int, h: int, k: int):
     kk = k * k

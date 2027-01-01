@@ -2,16 +2,16 @@
 
 <img src="assets/snakeyos-logo.png" alt="SnakeyOS" width="128">
 
-<img src="assets/pyos-preview.svg" alt="SnakeyOS, un sistema operativo escrito en Python: escritorio, navegador, 34 apps con pygame, OpenGL y PyWin para ejecutar programas de Windows, incluso DOOM" width="100%">
+<img src="assets/pyos-preview.svg" alt="SnakeyOS, un sistema operativo escrito en Python: escritorio, navegador, 40 apps con pygame, OpenGL y PyWin para ejecutar programas de Windows, incluso DOOM" width="100%">
 
 <br>
 
 # SnakeyOS — un sistema operativo escrito en Python
 
-**Un escritorio, un navegador web, 34 apps, OpenGL y PyWin: archivos `.exe` de Windows ejecutándose de forma nativa, DOOM incluido.**<br>
+**Un escritorio, un navegador web, 40 apps, OpenGL y PyWin: archivos `.exe` de Windows ejecutándose de forma nativa, DOOM incluido.**<br>
 Arranca en un PC x86_64 sin nada debajo: ni Linux ni Windows, solo [PyKernel](PYKERNEL.es.md), unos cientos de líneas de Rust que ponen en marcha MicroPython. Todo lo que ves es Python que puedes leer y cambiar.
 
-[![DESCARGAR](https://img.shields.io/badge/DESCARGAR-x86_%C2%B7_ARM64_ISO-000000?style=for-the-badge&labelColor=ffffff)](https://github.com/jeancodeeer/SnakeyOS/releases/latest)
+[![DESCARGAR](https://img.shields.io/badge/DESCARGAR-x86_%C2%B7_ARM64_ISO-000000?style=for-the-badge&labelColor=ffffff)](https://github.com/jeancodeeer/SnakeyOS/releases)
 [![VER](https://img.shields.io/badge/VER-EL_TOUR_DE_9_MIN-ffffff?style=for-the-badge&labelColor=000000)](docs/video/pyos-demo.mp4)
 [![NÚCLEO](https://img.shields.io/badge/N%C3%9ACLEO-PYKERNEL-ffffff?style=for-the-badge&labelColor=000000)](PYKERNEL.es.md)
 [![LICENCIA](https://img.shields.io/badge/LICENCIA-MIT-ffffff?style=for-the-badge&labelColor=000000)](LICENSE)
@@ -21,10 +21,15 @@ Arranca en un PC x86_64 sin nada debajo: ni Linux ni Windows, solo [PyKernel](PY
 </div>
 
 ```
-N° 003 — PYOS                                                         REF. 1.0
+N° 003 — PYOS                                                         REF. 2.0
 x86_64 · PyKernel + MicroPython 1.25 · cada driver, ventana y app es un archivo .py
 Probado en QEMU, no en hardware · MicroPython, no CPython · compatible con pygame, no el pygame de SDL
 ```
+
+<p align="center">
+  <img src="docs/screenshots/desktop.png" alt="El escritorio de SnakeyOS 2.0 con el Escritor abierto" width="90%">
+  <br><sub>SnakeyOS 2.0: el Escritor sobre el escritorio nuevo. Se puede probar desde la ISO o instalar en el disco.</sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/doom-pywin.gif" alt="DOOM (1993) en PyWin, en el escritorio de SnakeyOS: recorriendo E1M1 y disparando la pistola, junto a la consola de arranque de DOOM" width="80%">
@@ -38,7 +43,7 @@ Probado en QEMU, no en hardware · MicroPython, no CPython · compatible con pyg
 Enciendes la máquina. GRUB carga PyKernel, el procesador pasa a 64 bits, arranca un intérprete de Python, y ese intérprete **es** el sistema operativo. SnakeyOS es lo que se usa encima:
 
 - un **escritorio** con ventanas, dock, lanzador, iconos, menús de clic derecho, carpetas, papelera, inicio de sesión y fondos;
-- **34 apps**, cada una un archivo `.py` que dibuja con pygame: un navegador web con su propio motor HTML/CSS, archivos, terminal, editor de código, música, dibujo, juegos, y las apps de Windows de todos los días hechas de nuevo (Bloc de notas, procesador de textos, hoja de cálculo, presentaciones, Solitario…);
+- **40 apps**, cada una un archivo `.py` que dibuja con pygame: un navegador web con su propio motor HTML/CSS, archivos, terminal, editor de código, música, dibujo, juegos, y las apps de Windows de todos los días hechas de nuevo (Bloc de notas, procesador de textos, hoja de cálculo, presentaciones, Solitario…);
 - **OpenGL 1.x** dibujado por software, con los nombres de PyOpenGL: los programas PyOpenGL + pygame funcionan sin cambios;
 - **PyWin**, un pequeño Wine: carga programas de Windows x64 y los ejecuta, de consola y con ventanas, con hilos, DLL, excepciones de C++, OpenGL… y DOOM.
 
@@ -69,7 +74,7 @@ Hay sistemas operativos escritos en lenguajes de alto nivel (Singularity en C#, 
 - **Velocidad.** Es Python (MicroPython) de arriba abajo. Los bucles de píxeles usan viper (el código nativo de MicroPython), pero QEMU sin KVM mueve la demo 3D a pocos fotogramas por segundo.
 - **Hardware.** Probado en QEMU. Hay drivers para dispositivos reales (AHCI, NVMe, USB xHCI, e1000, RTL8139, virtio, AC'97), pero SnakeyOS no se ha probado en muchos PCs reales.
 - **PyWin** está lejos de Wine. Ejecuta programas de consola de 32 y 64 bits, aislados de la memoria del sistema, y programas de ventanas de 64 bits: Notepad++ abre y escribe (tarda en arrancar). Las ventanas de programas de 32 bits todavía no funcionan, muchos programas fallan y los instaladores no se han probado.
-- **Sin C propio**: el kernel es Rust y todo lo demás es Python, también los decodificadores WebP, MP3, AAC y H.264. Solo la VM de MicroPython y QuickJS (hasta que el motor de JavaScript en Python esté listo) son C.
+- **Sin C propio**: el kernel es Rust y todo lo demás es Python, también los decodificadores WebP, MP3, AAC y H.264. Solo la VM de MicroPython es C.
 - **Python** es MicroPython 1.25, no CPython: las extensiones en C (numpy…) no se cargan.
 - **El navegador** dibuja HTML y buena parte de CSS y ejecuta JavaScript con un motor propio en Python. Las webs modernas grandes no se ven bien.
 - **El instalador** convive con otros sistemas en discos con tabla MBR. En discos GPT (la mayoría de los PCs con Windows 10 u 11) solo puede usar el disco entero, borrándolo todo. Solo se ha probado en máquinas virtuales: haz una copia de tus datos antes.
@@ -78,7 +83,7 @@ Hay sistemas operativos escritos en lenguajes de alto nivel (Singularity en C#, 
 
 | TIENES | HAZ ESTO |
 |---|---|
-| **QEMU** | Descarga `pyos-1.0.iso` de [Releases](https://github.com/jeancodeeer/SnakeyOS/releases/latest), ejecuta `qemu-system-x86_64 -m 768 -cdrom pyos-1.0.iso -nic user,model=virtio-net-pci -device AC97` y escribe `desktop` (o `tour()` para el tour guiado). |
+| **QEMU** | Descarga `SnakeyOSx86.iso` de [Releases](https://github.com/jeancodeeer/SnakeyOS/releases), ejecuta `qemu-system-x86_64 -m 768 -cdrom SnakeyOSx86.iso -nic user,model=virtio-net-pci -device AC97` y escribe `desktop` (o `tour()` para el tour guiado). |
 | **Un pendrive** | Graba la ISO con Rufus (modo DD), balenaEtcher o `dd` y arranca con él. El menú deja **probar SnakeyOS sin instalar** o **instalarlo en el equipo**. |
 | **El código fuente** | `python tools/build.py && python tools/run.py` (ver [Compílalo tú](#07--compílalo-tú)). |
 

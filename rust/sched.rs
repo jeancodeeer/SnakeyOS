@@ -11,6 +11,7 @@ struct Thread {
     tls: u64,
     ticks: u64,
     switches: u64,
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     guest: u64,
 }
 
@@ -141,6 +142,7 @@ unsafe fn switch_to(next: usize) {
 }
 
 /// The guest context (guest.rs) the current thread is running, or 0.
+#[cfg(target_arch = "x86_64")]
 pub unsafe fn set_guest(ctx: u64) { table()[CURRENT].guest = ctx; }
 
 pub unsafe fn reset(main_stack_top: u64) {

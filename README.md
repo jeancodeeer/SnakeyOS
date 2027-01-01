@@ -2,16 +2,16 @@
 
 <img src="assets/snakeyos-logo.png" alt="SnakeyOS" width="128">
 
-<img src="assets/pyos-preview.svg" alt="SnakeyOS — an operating system written in Python: desktop, browser, 34 pygame apps, OpenGL, and PyWin to run Windows programs, even DOOM" width="100%">
+<img src="assets/pyos-preview.svg" alt="SnakeyOS — an operating system written in Python: desktop, browser, 40 pygame apps, OpenGL, and PyWin to run Windows programs, even DOOM" width="100%">
 
 <br>
 
 # SnakeyOS — an operating system written in Python
 
-**A desktop, a web browser, 34 apps, OpenGL, and PyWin: Windows `.exe` files running natively — DOOM included.**<br>
+**A desktop, a web browser, 40 apps, OpenGL, and PyWin: Windows `.exe` files running natively — DOOM included.**<br>
 It boots on a bare x86_64 machine. Under it there is no Linux and no Windows: only [PyKernel](PYKERNEL.md), a few hundred lines of Rust that start MicroPython. Everything you see is Python you can read and change.
 
-[![DOWNLOAD](https://img.shields.io/badge/DOWNLOAD-x86_%C2%B7_ARM64_ISO-000000?style=for-the-badge&labelColor=ffffff)](https://github.com/jeancodeeer/SnakeyOS/releases/latest)
+[![DOWNLOAD](https://img.shields.io/badge/DOWNLOAD-x86_%C2%B7_ARM64_ISO-000000?style=for-the-badge&labelColor=ffffff)](https://github.com/jeancodeeer/SnakeyOS/releases)
 [![WATCH](https://img.shields.io/badge/WATCH-THE_9_MIN_TOUR-ffffff?style=for-the-badge&labelColor=000000)](docs/video/pyos-demo.mp4)
 [![KERNEL](https://img.shields.io/badge/KERNEL-PYKERNEL-ffffff?style=for-the-badge&labelColor=000000)](PYKERNEL.md)
 [![LICENSE](https://img.shields.io/badge/LICENSE-MIT-ffffff?style=for-the-badge&labelColor=000000)](LICENSE)
@@ -21,10 +21,15 @@ It boots on a bare x86_64 machine. Under it there is no Linux and no Windows: on
 </div>
 
 ```
-N° 003 — SNAKEYOS                                                         REF. 1.0
+N° 003 — SNAKEYOS                                                         REF. 2.0
 x86_64 · PyKernel + MicroPython 1.25 · every driver, window and app is a .py file
 QEMU-tested, not hardware-tested · MicroPython, not CPython · pygame-compatible, not SDL pygame
 ```
+
+<p align="center">
+  <img src="docs/screenshots/desktop.png" alt="The SnakeyOS 2.0 desktop with its word processor open" width="90%">
+  <br><sub>SnakeyOS 2.0: the word processor on the new desktop. Try it from the ISO or install it on the disk.</sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/doom-pywin.gif" alt="DOOM (1993) running in PyWin on the SnakeyOS desktop: walking through E1M1 and firing the pistol, next to DOOM's start-up console" width="80%">
@@ -38,7 +43,7 @@ QEMU-tested, not hardware-tested · MicroPython, not CPython · pygame-compatibl
 Turn the machine on. GRUB loads PyKernel, the CPU goes to 64-bit mode, a Python interpreter starts — and that interpreter **is** the operating system. SnakeyOS is what people use on top of it:
 
 - a **desktop** with windows, a dock, a launcher, desktop icons, right-click menus, folders, a trash can, a login screen and wallpapers;
-- **34 apps**, every one a `.py` file drawing with pygame — a web browser with its own HTML/CSS engine, files, terminal, code editor, music, paint, games, and the everyday Windows apps rebuilt (Notepad, a word processor, a spreadsheet, slides, Solitaire…);
+- **40 apps**, every one a `.py` file drawing with pygame — a web browser with its own HTML/CSS engine, files, terminal, code editor, music, paint, games, and the everyday Windows apps rebuilt (Notepad, a word processor, a spreadsheet, slides, Solitaire…);
 - **OpenGL 1.x** drawn by software, with PyOpenGL's names, so PyOpenGL + pygame programs run unchanged;
 - **PyWin**, a small Wine: it loads Windows x64 programs and runs them, consoles and windows, threads, DLLs, C++ exceptions, OpenGL — and DOOM.
 
@@ -69,7 +74,7 @@ Operating systems written in high-level languages exist (Singularity in C#, Redo
 - **Speed.** It is Python (MicroPython) all the way. Pixel loops use viper (MicroPython's native code), but QEMU without KVM runs the 3D demo at a few frames per second.
 - **Hardware.** Tested in QEMU. Drivers exist for real devices (AHCI, NVMe, xHCI USB, e1000, RTL8139, virtio, AC'97), but SnakeyOS has not been tried on many real PCs.
 - **PyWin** is far from Wine. It runs 32 and 64-bit console programs, kept apart from the system's memory, and 64-bit programs with windows: Notepad++ opens and writes (it is slow to start). Windows of 32-bit programs do not work yet, many programs fail and installers are untested.
-- **No C of its own**: the kernel is Rust, everything above it is Python — the WebP, MP3, AAC and H.264 decoders too. Only MicroPython's VM and QuickJS (until the JavaScript engine in Python is done) are C.
+- **No C of its own**: the kernel is Rust, everything above it is Python — the WebP, MP3, AAC and H.264 decoders too. Only MicroPython's VM is C.
 - **Python** is MicroPython 1.25, not CPython: C extensions (numpy…) do not load.
 - **The browser** draws HTML and a good part of CSS and runs JavaScript with its own engine in Python. Big modern sites do not look right.
 - **The installer** can share a disk that has an MBR table. On GPT disks (most PCs with Windows 10 or 11) it can only use the whole disk, erasing everything. It has only been tested in virtual machines: back up your data first.
@@ -78,7 +83,7 @@ Operating systems written in high-level languages exist (Singularity in C#, Redo
 
 | YOU HAVE | DO THIS |
 |---|---|
-| **A PC, or QEMU** | Download `SnakeyOSx86.iso` from [Releases](https://github.com/jeancodeeer/SnakeyOS/releases/latest), then `qemu-system-x86_64 -m 768 -cdrom SnakeyOSx86.iso -nic user,model=virtio-net-pci -device AC97`. It boots straight into the desktop. |
+| **A PC, or QEMU** | Download `SnakeyOSx86.iso` from [Releases](https://github.com/jeancodeeer/SnakeyOS/releases), then `qemu-system-x86_64 -m 768 -cdrom SnakeyOSx86.iso -nic user,model=virtio-net-pci -device AC97`. It boots straight into the desktop. |
 | **An ARM64 machine** (UEFI) | Download `SnakeyOSARM64.iso`. It runs on QEMU `virt` (`tools/run_arm64.sh`), ARM servers, and Raspberry Pi 4/5 with UEFI firmware. See the [1.2.0 notes](docs/releases/v1.2.0.md). |
 | **A USB stick** | Write the ISO with Rufus (DD mode), balenaEtcher or `dd`. On PCs, boot it in BIOS/CSM or UEFI mode; on ARM64, the firmware finds it through UEFI. On PCs the menu offers to **try SnakeyOS without installing** or to **install it**. |
 | **The source** | `python tools/build.py && python tools/run.py` (see [Build it yourself](#07--build-it-yourself)). |

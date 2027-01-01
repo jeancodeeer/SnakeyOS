@@ -76,7 +76,7 @@ def build_iso_arm64() -> Path:
     kernel, loader = out / "kernel.elf", out / "BOOTAA64.EFI"
     if not kernel.is_file() or not loader.is_file():
         sys.exit("build/aarch64 is missing: run  python tools/build.py --arch aarch64")
-    mkfs.pack(ROOT / "pyfs", ROOT / "build" / "pyfs.img")
+    mkfs.pack(ROOT / "pyfs", ROOT / "build" / "pyfs.img", installer=False)      # that one is for PCs
     tree = ROOT / "build" / "iso-arm64"
     shutil.rmtree(tree, ignore_errors=True)
     tree.mkdir(parents=True)

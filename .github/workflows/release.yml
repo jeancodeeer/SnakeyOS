@@ -86,12 +86,17 @@ jobs:
             echo "no UPDATE_SIGNING_KEY secret: the release has the ISO only"
           fi
 
+      - name: Is it a pre-release? (its notes say so in the title)
+        run: |
+          if head -1 "docs/releases/$TAG.md" 2>/dev/null | grep -qi "pre-release"; then echo "PRE=true"; else echo "PRE=false"; fi >> "$GITHUB_ENV"
+
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}         # the tag points at the code the ISO was built from
           name: SnakeyOS ${{ env.TAG }}
+          prerelease: ${{ env.PRE }}
           body_path: docs/releases/${{ env.TAG }}.md
           files: |
             SnakeyOSx86.iso

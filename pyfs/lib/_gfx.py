@@ -1,6 +1,7 @@
 # _gfx: fast pixel operations for pygame (Python memoryview/viper + _kernel SIMD primitives).
 import _kernel
 import micropython
+from kernel import arch
 import struct
 from array import array
 
@@ -120,6 +121,7 @@ def blit(dbuf, dw, dh, dx, dy, sbuf, sw, sh, sx, sy, cw, ch, flags, key, alpha):
         _kernel.gfx_blend(dbuf, dw, dx, dy, sbuf, sw, sx, sy, cw, ch, flags, key, alpha)
 
 
+@arch.pixels("wiiiiiiii")
 @micropython.viper
 def _line(dp: ptr32, w: int, h: int, x0: int, y0: int, x1: int, y1: int, c: int, width: int):
     adx = x1 - x0
@@ -177,6 +179,7 @@ def line(buf, w, h, x0, y0, x1, y1, c, width=1):
     _line(buf, w, h, x0, y0, x1, y1, c, width)
 
 
+@arch.pixels("wiiiiiiii")
 @micropython.viper
 def _ellipse(dp: ptr32, w: int, h: int, bx: int, by: int, ew: int, eh: int, c: int, width: int):
     eh2 = eh * eh
@@ -297,6 +300,7 @@ def ellipse(buf, w, h, bx, by, ew, eh, c, width):
     _ellipse(buf, w, h, bx, by, ew, eh, c, width)
 
 
+@arch.pixels("wiiwwiiiiw")
 @micropython.viper
 def _polygon(dp: ptr32, w: int, h: int, xs: ptr32, ys: ptr32, count: int,
              ymin: int, ymax: int, c: int, cross: ptr32):
@@ -371,6 +375,7 @@ def scale(sbuf, sw, sh, dbuf, dw, dh):
     _kernel.gfx_scale(sbuf, sw, sh, dbuf, dw, dh)
 
 
+@arch.pixels("wwiii")
 @micropython.viper
 def _flip_x(sp: ptr32, dp: ptr32, w: int, h: int, fy: int):
     for y in range(h):
@@ -404,6 +409,7 @@ def rotate(sbuf, sw, sh, dbuf, dw, dh, ca, sa, fillc):
     _kernel.gfx_rotate(sbuf, sw, sh, dbuf, dw, dh, ca, sa, fillc)
 
 
+@arch.pixels("wiiiibbiiiii")
 @micropython.viper
 def _text(dp: ptr32, w: int, h: int, x0: int, y0: int,
           font: ptr8, chars: ptr8, nchars: int, fg: int, sx: int, sy: int, bg: int):

@@ -17,7 +17,7 @@ from pathlib import Path
 TEXT = {".py", ".txt", ".md", ".html", ".htm", ".css", ".json", ".pem", ".csv", ".svg", ""}
 
 
-def pack(src: Path, out: Path, os_tree: Path = None) -> int:
+def pack(src: Path, out: Path, os_tree: Path = None, installer: bool = True) -> int:
     if not (src / "init.py").is_file():
         sys.exit(f"{src}/init.py is missing")
     trees = [src]
@@ -35,7 +35,7 @@ def pack(src: Path, out: Path, os_tree: Path = None) -> int:
                 entries[p.relative_to(tree).as_posix()] = p
     # what the installer puts on a disk (tools/mkinstall.py), with the kernel of this build
     extra, kernel = out.parent / "install", out.parent / "kernel.bin"
-    if extra.is_dir() and kernel.is_file() and not os.environ.get("PYKERNEL_ONLY"):
+    if installer and extra.is_dir() and kernel.is_file() and not os.environ.get("PYKERNEL_ONLY"):
         for p in list(extra.iterdir()) + [kernel]:
             entries["share/install/" + p.name] = p
     blob = bytearray(b"PYFS" + struct.pack("<I", len(entries)))

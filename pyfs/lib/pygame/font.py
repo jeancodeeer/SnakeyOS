@@ -12,6 +12,7 @@ import json
 from kernel import arch as _arch   # ARM64: C versions of the viper functions
 import struct
 import micropython
+from kernel import arch
 import _gfx
 from pygame.surface import Surface
 from pygame.constants import SRCALPHA
@@ -59,6 +60,7 @@ def _family(name):
     return "mono" if any(k in n for k in ("mono", "courier", "consol", "menlo", "code", "fixed")) else "sans"
 
 
+@arch.pixels("wiiiibiiiiiiii")
 @micropython.viper
 def _put(dst: ptr32, dw: int, dh: int, dx: int, dy: int, src: ptr8, sw: int, sx: int, sy: int,
          w: int, h: int, b: int, g: int, r: int):
