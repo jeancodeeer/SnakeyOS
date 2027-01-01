@@ -133,6 +133,11 @@ def done():
 def ready():
     s = app('Notas')
     return s and s.wnd.children
+import os
+try:
+    os.remove('/disk/Documentos/prueba_notas.txt')    # the last run's: "saved" must mean this one
+except OSError:
+    pass
 TODO = [(lambda: True, lambda: start('notas.exe')), (ready, type_and_menu), (lambda: wm.wm.menu, save),
         (lambda: wm.wm.dialog, answer), (saved, keep), (drawn, done)]
 N = len(TODO)
