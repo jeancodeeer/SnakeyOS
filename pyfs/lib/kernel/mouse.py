@@ -16,8 +16,10 @@ bounds = (640, 480)
 speed = 1.0                # pointer speed (Settings): 0.5 slower ... 2.0 faster
 left_handed = False        # swap the left and right buttons
 listener = None          # fn(dx, dy, buttons)
+on_wheel = None          # fn(steps): the wheel turned; positive = towards the user (down)
 present = False
 _packet = []
+_packet_len = 3          # 4 on a mouse with a wheel (see _find_wheel)
 
 
 def _wait_write():
@@ -60,7 +62,7 @@ def _config_locked(update):
     outb(0x60, cfg)
 
 
-def move(dx, dy, new_buttons, absolute=False):
+def move(dx, dy, new_buttons, absolute=False, wheel=0):
     """Any pointing device (PS/2 here, USB in usb.py) reports movement here
     (absolute: a tablet or touch screen, which the speed setting must not scale)."""
     global x, y, buttons, present
@@ -77,6 +79,11 @@ def move(dx, dy, new_buttons, absolute=False):
             listener(dx, dy, buttons)
         except Exception:
             pass
+    if wheel and on_wheel is not None:
+        try:
+            on_wheel(wheel)
+        except Exception:
+            pass
 
 
 def _on_irq(vector):
@@ -88,9 +95,10 @@ def _on_irq(vector):
             if not _packet and not b & 0x08:
                 continue                 # not the first byte of a packet: resync
             _packet.append(b)
-            if len(_packet) < 3:
+            if len(_packet) < _packet_len:
                 continue
-            flags, dx, dy = _packet
+            flags, dx, dy = _packet[:3]
+            wheel = _packet[3] & 0x0F if _packet_len == 4 else 0
             _packet.clear()
             if flags & 0xC0:             # overflow: drop the packet
                 continue
@@ -98,12 +106,35 @@ def _on_irq(vector):
                 dx -= 256
             if flags & 0x20:
                 dy -= 256
-            move(dx, -dy, flags & 7)     # the mouse counts up; the screen counts down
+            move(dx, -dy, flags & 7, wheel=wheel - 16 if wheel > 7 else wheel)     # the mouse counts up; the screen counts down
+
+
+def _find_wheel():
+    """The IntelliMouse knock: after these three sample rates a wheel mouse says it is
+    number 3 and sends a fourth byte (the wheel) in every packet."""
+    for rate in (200, 100, 80):
+        if _send(0xF3) != 0xFA or _send(rate) != 0xFA:
+            return False
+    from kernel import timer
+    vector = pic.vector(IRQ)
+    _wait_write()
+    outb(0x64, 0xD4)
+    _wait_write()
+    outb(0x60, 0xF2)                 # who are you? the answer is 0xFA and then the number
+    reply = b""
+    end = timer.ms() + 100
+    while len(reply) < 2 and timer.ms() < end:
+        reply += _kernel.irq_read(vector) or b""
+        if len(reply) < 2:
+            _kernel.wait()
+    _send(0xF3)
+    _send(100)                       # back to the usual 100 reports a second
+    return len(reply) > 1 and reply[1] == 3
 
 
 def init():
     """Find and switch on the mouse. Returns True if there is one."""
-    global present
+    global present, _packet_len
     from kernel.arch import ARM
     if ARM:                          # no PS/2: a USB mouse (kernel/usb.py) moves this one
         present = False
@@ -116,7 +147,9 @@ def init():
     _wait_write()
     outb(0x64, 0xA8)                 # enable the second port
     _config(lambda c: (c | 0x02) & ~0x20)    # its interrupt on, its clock on
-    present = _send(0xF6) == 0xFA and _send(0xF4) == 0xFA   # defaults, start reporting
+    present = _send(0xF6) == 0xFA                           # defaults
+    _packet_len = 4 if present and _find_wheel() else 3
+    present = present and _send(0xF4) == 0xFA               # start reporting
     _kernel.irq_read(vector)
     irq.register(vector, _on_irq)
     return present

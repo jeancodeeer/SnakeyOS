@@ -82,11 +82,17 @@ def _on_mouse(dx, dy, buttons):
     mouse._moved(dx, dy, buttons, _add, Event)
 
 
+def _on_wheel(steps):
+    from pygame import mouse
+    mouse._wheel(steps, _add, Event)
+
+
 def _attach():
     global _attached
     from kernel import keyboard, mouse
     keyboard.listener = _on_key
     mouse.listener = _on_mouse
+    mouse.on_wheel = _on_wheel
     _attached = True
 
 
@@ -97,6 +103,7 @@ def _detach():
         keyboard.listener = None
     if mouse.listener is _on_mouse:
         mouse.listener = None
+        mouse.on_wheel = None
     _attached = False
 
 

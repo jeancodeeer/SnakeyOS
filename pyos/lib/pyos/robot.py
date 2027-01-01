@@ -17,7 +17,8 @@ from kernel import mouse, keyboard
 SPECIAL = {"enter": (0x1C, 0), "esc": (0x01, 0), "backspace": (0x0E, 0), "tab": (0x0F, 0), "space": (0x39, 0),
            "shift": (0x2A, 0), "ctrl": (0x1D, 0), "alt": (0x38, 0), "up": (0x48, 1), "down": (0x50, 1),
            "left": (0x4B, 1), "right": (0x4D, 1), "delete": (0x53, 1), "home": (0x47, 1), "end": (0x4F, 1),
-           "pageup": (0x49, 1), "pagedown": (0x51, 1), "f2": (0x3C, 0), "f3": (0x3D, 0), "f5": (0x3F, 0)}
+           "pageup": (0x49, 1), "pagedown": (0x51, 1), "f1": (0x3B, 0), "f2": (0x3C, 0), "f3": (0x3D, 0), "f4": (0x3E, 0),
+           "f5": (0x3F, 0), "super": (0x5B, 1)}
 
 
 def _wm():
@@ -68,6 +69,13 @@ class Robot:
             time.sleep_ms(60)
             self.up(button)
             time.sleep_ms(90)
+        self.wait(150)
+
+    def wheel(self, steps):
+        """Turn the wheel: positive is towards you (down)."""
+        for _ in range(abs(steps)):
+            mouse.move(0, 0, self.buttons, wheel=1 if steps > 0 else -1)
+            time.sleep_ms(60)
         self.wait(150)
 
     def drag(self, points, ms=250):
